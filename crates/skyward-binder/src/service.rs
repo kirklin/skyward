@@ -44,13 +44,35 @@ fn methods_of(sdk: u32) -> Methods {
 /// The recovery's own version, which its property files give.
 const SDK: &str = "ro.build.version.sdk";
 
+/// The SDK of the installed service directory, kept in the property area
+/// before an install unmounts the system that supplied its executable.
+pub const INSTALLED_SDK: &str = "sys.skyward.servicemanager.sdk";
+
+#[cfg(target_os = "android")]
+pub fn installed_directory_sdk() -> Result<String> {
+    directory_sdk(skyward_sys::prop(INSTALLED_SDK), || {
+        std::fs::read_to_string("/mnt/system/system/build.prop")
+            .context("read the installed service directory's SDK before its system is unmounted")
+    })
+}
+
+fn directory_sdk(cached: Option<String>, read: impl FnOnce() -> Result<String>) -> Result<String> {
+    if let Some(sdk) = cached {
+        return Ok(sdk);
+    }
+    let text = read()?;
+    text.lines().find_map(|line| line.strip_prefix("ro.build.version.sdk=").map(str::to_owned))
+        .context("the installed system says no SDK for its service directory")
+}
+
+
+#[cfg(target_os = "android")]
 fn methods() -> Result<Methods> {
-    let installed = if skyward_sys::prop("init.svc.skyward-servicemanager").as_deref() == Some("running") {
-        std::fs::read_to_string("/mnt/system/system/build.prop").ok().and_then(|text| {
-            text.lines().find_map(|line| line.strip_prefix("ro.build.version.sdk=").map(str::to_owned))
-        })
-    } else { None };
-    let sdk = installed.or_else(|| skyward_sys::prop(SDK)).with_context(|| format!("the recovery says no {SDK}"))?;
+    let sdk = if skyward_sys::prop("init.svc.skyward-servicemanager").as_deref() == Some("running") {
+        installed_directory_sdk()?
+    } else {
+        skyward_sys::prop(SDK).with_context(|| format!("the recovery says no {SDK}"))?
+    };
     Ok(methods_of(sdk.parse().with_context(|| format!("{SDK} is {sdk:?}"))?))
 }
 
@@ -170,6 +192,15 @@ mod tests {
     /// registerForNotifications, unregisterForNotifications and isDeclared
     /// in IServiceManager.aidl, and of the two lookups Android 16 put after
     /// the first and the second of them.
+    #[test]
+    fn installed_directory_keeps_its_abi_after_the_system_is_unmounted() {
+        let sdk = directory_sdk(Some("37".into()), || anyhow::bail!("system is unmounted")).unwrap();
+        assert_eq!(methods_of(sdk.parse().unwrap()), methods_of(37));
+        assert_ne!(methods_of(sdk.parse().unwrap()), methods_of(31));
+        assert!(directory_sdk(None, || anyhow::bail!("system is unmounted")).is_err());
+    }
+
+
     #[test]
     fn the_directory_of_android_16_numbers_its_methods_two_and_four_further_on() {
         assert_eq!(methods_of(33), Methods { check_service: 2, add_service: 3, list_services: 4, is_declared: 7 }, "the 13 Ultra's recovery");

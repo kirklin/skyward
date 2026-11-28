@@ -237,6 +237,10 @@ pub fn publish_descriptions(wanted: &[String]) -> Result<()> {
     // knows them already, and is left with what has registered with it
     // since.
     if skyward_sys::prop("init.svc.servicemanager").is_none() {
+        // Keep the running directory's ABI after installation unmounts
+        // the system that supplied it.
+        let sdk = skyward_binder::service::installed_directory_sdk()?;
+        skyward_sys::set_prop(skyward_binder::service::INSTALLED_SDK, &sdk)?;
         fs::create_dir_all(RECOVERY_LABELS)?;
         fs::set_permissions(RECOVERY_LABELS, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
         let labels = Path::new(RECOVERY_LABELS).join("plat_service_contexts");

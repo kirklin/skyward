@@ -45,7 +45,12 @@ fn methods_of(sdk: u32) -> Methods {
 const SDK: &str = "ro.build.version.sdk";
 
 fn methods() -> Result<Methods> {
-    let sdk = skyward_sys::prop(SDK).with_context(|| format!("the recovery says no {SDK}"))?;
+    let installed = if skyward_sys::prop("init.svc.skyward-servicemanager").as_deref() == Some("running") {
+        std::fs::read_to_string("/mnt/system/system/build.prop").ok().and_then(|text| {
+            text.lines().find_map(|line| line.strip_prefix("ro.build.version.sdk=").map(str::to_owned))
+        })
+    } else { None };
+    let sdk = installed.or_else(|| skyward_sys::prop(SDK)).with_context(|| format!("the recovery says no {SDK}"))?;
     Ok(methods_of(sdk.parse().with_context(|| format!("{SDK} is {sdk:?}"))?))
 }
 

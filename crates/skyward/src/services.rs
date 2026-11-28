@@ -107,6 +107,14 @@ fn accounts() -> HashMap<String, u32> {
 /// runs as and what init hands it.
 fn readied(program: &Started, libraries: Option<&Path>, known: &HashMap<String, u32>) -> Result<(Service, Credentials, Given)> {
     let mut s = program.service.clone();
+    // The installed system's KeyMint needs libbinder_ndk and libbinder
+    // from the same build when it registers with that system's directory.
+    if s.ready_service.as_deref() == Some("android.hardware.security.keymint.IKeyMintDevice/default")
+        && skyward_sys::prop("init.svc.skyward-servicemanager").as_deref() == Some("running")
+    {
+        s.libraries.splice(0..0, ["/mnt/system/system/lib64/bootstrap".into(), "/mnt/system/system/lib64".into()]);
+    }
+
     if !Path::new(&s.path).is_file() {
         bail!("{} is missing; is its partition mounted?", s.path);
     }

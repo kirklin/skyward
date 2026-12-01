@@ -627,6 +627,7 @@ fn lp(super_dev: &Path, slot: Option<u32>) -> Result<()> {
 
 /// The folders of the module sources the configuration lists, in the
 /// order a module is looked for in them.
+#[cfg(target_os = "android")]
 fn module_folders(cfg: &DeviceConfig) -> Result<Vec<PathBuf>> {
     cfg.modules.sources.iter().map(|s| skyward_modules::source_dir(s)).collect()
 }

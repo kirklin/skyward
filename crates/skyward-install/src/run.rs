@@ -985,7 +985,7 @@ fn flash_super<S>(ctx: &mut Context, mount: &Mount<S>, partition: &'static str, 
     if sparse {
         image::flash_sparse(&mut file, &device, &mut progress)?;
     } else {
-        image::flash(&mut file, size, &[device.clone()], &mut progress)?;
+        image::flash(&mut file, size, std::slice::from_ref(&device), &mut progress)?;
     }
     let _ = kmsg("install: super written and read back; reboot before using either slot");
     let slot = skyward_vab::current_slot()?.context("not an A/B phone")?;

@@ -143,10 +143,8 @@ pub fn detect<R: Read + Seek>(file: &mut R, head: &[u8]) -> Result<Option<ImageK
         }
         let fs = [(1024, EROFS_MAGIC), (1024, F2FS_MAGIC), (1080, EXT4_MAGIC)];
         for (at, magic) in fs {
-            if let Some(b) = sparse_bytes_at(file, at)? {
-                if b[..magic.len()] == *magic {
-                    return Ok(Some(ImageKind::Logical { sparse: true }));
-                }
+            if sparse_bytes_at(file, at)?.is_some_and(|b| b[..magic.len()] == *magic) {
+                return Ok(Some(ImageKind::Logical { sparse: true }));
             }
         }
         return Ok(None);
@@ -214,7 +212,7 @@ fn sparse_header<R: Read + Seek>(file: &mut R) -> Result<SparseHeader> {
         "a sparse header too short"
     );
     ensure!(
-        header.block > 0 && header.block % 4 == 0,
+        header.block > 0 && header.block.is_multiple_of(4),
         "a sparse block size of {}",
         header.block
     );

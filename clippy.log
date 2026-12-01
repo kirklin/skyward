@@ -1,0 +1,122 @@
+warning: Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: workspace (manifest) generated 1 warning
+warning: crates\skyward-pack\Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: `skyward-pack` (manifest) generated 1 warning
+warning: crates\skyward-system-init\Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: `skyward-system-init` (manifest) generated 1 warning
+warning: crates\skyward-files\Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: `skyward-files` (manifest) generated 1 warning
+warning: crates\skyward-block\Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: `skyward-block` (manifest) generated 1 warning
+warning: crates\skyward\Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: `skyward` (manifest) generated 1 warning
+warning: crates\skyward-lp\Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: `skyward-lp` (manifest) generated 1 warning
+warning: crates\skyward-mtp\Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: `skyward-mtp` (manifest) generated 1 warning
+warning: crates\skyward-vab\Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: `skyward-vab` (manifest) generated 1 warning
+warning: crates\skyward-programs\Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: `skyward-programs` (manifest) generated 1 warning
+warning: crates\skyward-crypto\Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: `skyward-crypto` (manifest) generated 1 warning
+warning: crates\skyward-modules\Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: `skyward-modules` (manifest) generated 1 warning
+warning: crates\skyward-info\Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: `skyward-info` (manifest) generated 1 warning
+warning: crates\skyward-systems\Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: `skyward-systems` (manifest) generated 1 warning
+warning: crates\skyward-omapi\Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: `skyward-omapi` (manifest) generated 1 warning
+warning: crates\skyward-binder\Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: `skyward-binder` (manifest) generated 1 warning
+warning: crates\skyward-sys\Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: `skyward-sys` (manifest) generated 1 warning
+warning: crates\skyward-bootimg\Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: `skyward-bootimg` (manifest) generated 1 warning
+warning: crates\skyward-net\Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: `skyward-net` (manifest) generated 1 warning
+warning: crates\skyward-config\Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: `skyward-config` (manifest) generated 1 warning
+    Checking skyward v0.5.1 (F:\Work\2026-11-29-14-24-31\skyward-for-xuanyuan\crates\skyward)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.39s

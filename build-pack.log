@@ -1,0 +1,235 @@
+warning: Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: workspace (manifest) generated 1 warning
+warning: crates\skyward-pack\Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: `skyward-pack` (manifest) generated 1 warning
+warning: crates\skyward-system-init\Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: `skyward-system-init` (manifest) generated 1 warning
+warning: crates\skyward-files\Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: `skyward-files` (manifest) generated 1 warning
+warning: crates\skyward-block\Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: `skyward-block` (manifest) generated 1 warning
+warning: crates\skyward\Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: `skyward` (manifest) generated 1 warning
+warning: crates\skyward-lp\Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: `skyward-lp` (manifest) generated 1 warning
+warning: crates\skyward-mtp\Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: `skyward-mtp` (manifest) generated 1 warning
+warning: crates\skyward-vab\Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: `skyward-vab` (manifest) generated 1 warning
+warning: crates\skyward-programs\Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: `skyward-programs` (manifest) generated 1 warning
+warning: crates\skyward-crypto\Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: `skyward-crypto` (manifest) generated 1 warning
+warning: crates\skyward-modules\Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: `skyward-modules` (manifest) generated 1 warning
+warning: crates\skyward-info\Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: `skyward-info` (manifest) generated 1 warning
+warning: crates\skyward-systems\Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: `skyward-systems` (manifest) generated 1 warning
+warning: crates\skyward-omapi\Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: `skyward-omapi` (manifest) generated 1 warning
+warning: crates\skyward-binder\Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: `skyward-binder` (manifest) generated 1 warning
+warning: crates\skyward-sys\Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: `skyward-sys` (manifest) generated 1 warning
+warning: crates\skyward-bootimg\Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: `skyward-bootimg` (manifest) generated 1 warning
+warning: crates\skyward-net\Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: `skyward-net` (manifest) generated 1 warning
+warning: crates\skyward-config\Cargo.toml: unused manifest key `lints.cargo` (may be supported in a future version)
+
+this Cargo does not support nightly features, but if you
+switch to nightly channel you can pass
+`-Zcargo-lints` to enable this feature.
+warning: `skyward-config` (manifest) generated 1 warning
+   Compiling zstd-sys v2.1.2+zstd.1.5.7
+   Compiling liblzma-sys v0.4.9
+   Compiling serde_derive v1.0.229
+   Compiling ring v0.17.14
+   Compiling thiserror v2.0.21
+   Compiling lz4-sys v1.11.1+lz4-1.10.0
+   Compiling brotli-decompressor v6.1.1
+   Compiling zip v9.1.0
+   Compiling clap_derive v4.6.7
+   Compiling toml v0.9.12+spec-1.1.0
+   Compiling rayon v1.12.0
+   Compiling clap_builder v4.6.7
+   Compiling zerocopy v0.8.63
+   Compiling object v0.40.0
+   Compiling abootimg-oxide v0.5.2
+   Compiling skyward-bootimg v0.5.1 (F:\Work\2026-11-29-14-24-31\skyward-for-xuanyuan\crates\skyward-bootimg)
+error[E0433]: cannot find `unix` in `os`
+ --> crates\skyward-bootimg\src\ramdisk.rs:6:14
+  |
+6 | use std::os::unix::ffi::OsStrExt;
+  |              ^^^^ could not find `unix` in `os`
+
+error[E0433]: cannot find `unix` in `os`
+ --> crates\skyward-bootimg\src\ramdisk.rs:7:14
+  |
+7 | use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+  |              ^^^^ could not find `unix` in `os`
+
+error[E0433]: cannot find `unix` in `os`
+   --> crates\skyward-bootimg\src\ramdisk.rs:223:29
+    |
+223 |         S_IFLNK => std::os::unix::fs::symlink(OsStr::from_bytes(&e.data), path).context("make the link")?,
+    |                             ^^^^ could not find `unix` in `os`
+
+error[E0433]: cannot find `unix` in `os`
+   --> crates\skyward-bootimg\src\ramdisk.rs:232:14
+    |
+232 |     std::os::unix::fs::lchown(path, Some(e.uid), Some(e.gid)).context("give it its owner")?;
+    |              ^^^^ could not find `unix` in `os`
+
+error[E0425]: cannot find function `makedev` in crate `libc`
+   --> crates\skyward-bootimg\src\ramdisk.rs:225:29
+    |
+225 |             let dev = libc::makedev(e.rdev.0 as _, e.rdev.1 as _);
+    |                             ^^^^^^^ not found in `libc`
+
+error[E0425]: cannot find function `mknod` in crate `libc`
+   --> crates\skyward-bootimg\src\ramdisk.rs:226:31
+    |
+226 |             if unsafe { libc::mknod(c_path(path)?.as_ptr(), e.mode as libc::mode_t, dev) } != 0 {
+    |                               ^^^^^ not found in `libc`
+
+error[E0425]: cannot find type `mode_t` in crate `libc`
+   --> crates\skyward-bootimg\src\ramdisk.rs:226:77
+    |
+226 |             if unsafe { libc::mknod(c_path(path)?.as_ptr(), e.mode as libc::mode_t, dev) } != 0 {
+    |                                                                             ^^^^^^ not found in `libc`
+
+error[E0425]: cannot find function `utimensat` in crate `libc`
+   --> crates\skyward-bootimg\src\ramdisk.rs:249:23
+    |
+249 |     if unsafe { libc::utimensat(libc::AT_FDCWD, c_path(path)?.as_ptr(), times.as_ptr(), libc::AT_SYMLINK_NOFOLLOW) } != 0 {
+    |                       ^^^^^^^^^ not found in `libc`
+
+error[E0425]: cannot find value `AT_FDCWD` in crate `libc`
+   --> crates\skyward-bootimg\src\ramdisk.rs:249:39
+    |
+249 |     if unsafe { libc::utimensat(libc::AT_FDCWD, c_path(path)?.as_ptr(), times.as_ptr(), libc::AT_SYMLINK_NOFOLLOW) } != 0 {
+    |                                       ^^^^^^^^ not found in `libc`
+
+error[E0425]: cannot find value `AT_SYMLINK_NOFOLLOW` in crate `libc`
+   --> crates\skyward-bootimg\src\ramdisk.rs:249:95
+    |
+249 |     if unsafe { libc::utimensat(libc::AT_FDCWD, c_path(path)?.as_ptr(), times.as_ptr(), libc::AT_SYMLINK_NOFOLLOW) } != 0 {
+    |                                                                                               ^^^^^^^^^^^^^^^^^^^ not found in `libc`
+
+error[E0599]: no method named `as_bytes` found for reference `&OsStr` in the current scope
+   --> crates\skyward-bootimg\src\ramdisk.rs:196:35
+    |
+196 |     CString::new(path.as_os_str().as_bytes()).context("a NUL in the path")
+    |                                   ^^^^^^^^
+    |
+help: there is a method `as_encoded_bytes` with a similar name
+    |
+196 |     CString::new(path.as_os_str().as_encoded_bytes()).context("a NUL in the path")
+    |                                      ++++++++
+
+error[E0599]: no method named `mode` found for struct `DirBuilder` in the current scope
+   --> crates\skyward-bootimg\src\ramdisk.rs:218:42
+    |
+218 |         S_IFDIR => fs::DirBuilder::new().mode(mode).create(path).context("make the folder")?,
+    |                                          ^^^^ method not found in `DirBuilder`
+
+error[E0599]: no method named `mode` found for mutable reference `&mut OpenOptions` in the current scope
+   --> crates\skyward-bootimg\src\ramdisk.rs:220:80
+    |
+220 |             let mut file = fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(path).context("make the file")?;
+    |                                                                                ^^^^ method not found in `&mut OpenOptions`
+
+error[E0599]: no associated function or constant named `from_bytes` found for struct `OsStr` in the current scope
+   --> crates\skyward-bootimg\src\ramdisk.rs:223:54
+    |
+223 |         S_IFLNK => std::os::unix::fs::symlink(OsStr::from_bytes(&e.data), path).context("make the link")?,
+    |                                                      ^^^^^^^^^^ associated function or constant not found in `OsStr`
+
+error[E0599]: no associated function or constant named `from_mode` found for struct `Permissions` in the current scope
+   --> crates\skyward-bootimg\src\ramdisk.rs:236:52
+    |
+236 |         fs::set_permissions(path, fs::Permissions::from_mode(mode)).context("give it its mode")?;
+    |                                                    ^^^^^^^^^ associated function or constant not found in `Permissions`
+
+Some errors have detailed explanations: E0425, E0433, E0599.
+For more information about an error, try `rustc --explain E0425`.
+error: could not compile `skyward-bootimg` (lib) due to 15 previous errors
+warning: build failed, waiting for other jobs to finish...

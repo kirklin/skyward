@@ -1931,25 +1931,25 @@ pub fn run(
         for fx in app.tick(now) {
             match fx {
                 Effect::Haptic => {
-                    if let Some(h) = &mut haptics {
-                        if let Err(e) = h.click(app.state.vibration) {
-                            let _ = skyward_sys::kmsg(&format!(
-                                "haptics: click failed, motor disabled: {e:#}"
-                            ));
-                            haptics = None;
-                        }
+                    if let Some(h) = &mut haptics
+                        && let Err(e) = h.click(app.state.vibration)
+                    {
+                        let _ = skyward_sys::kmsg(&format!(
+                            "haptics: click failed, motor disabled: {e:#}"
+                        ));
+                        haptics = None;
                     }
                 }
                 // The power key held past its wait for volume down turns
                 // the screen off.
                 Effect::Ticks => {
-                    if let Some(h) = &mut haptics {
-                        if let Err(e) = h.ticks() {
-                            let _ = skyward_sys::kmsg(&format!(
-                                "haptics: ticks failed, motor disabled: {e:#}"
-                            ));
-                            haptics = None;
-                        }
+                    if let Some(h) = &mut haptics
+                        && let Err(e) = h.ticks()
+                    {
+                        let _ = skyward_sys::kmsg(&format!(
+                            "haptics: ticks failed, motor disabled: {e:#}"
+                        ));
+                        haptics = None;
                     }
                 }
                 other => unreachable!("time passing asks for nothing but the motor, not {other:?}"),
@@ -3190,23 +3190,23 @@ pub fn run(
                         }
                     }
                     Effect::Haptic => {
-                        if let Some(h) = &mut haptics {
-                            if let Err(e) = h.click(app.state.vibration) {
-                                let _ = skyward_sys::kmsg(&format!(
-                                    "haptics: click failed, motor disabled: {e:#}"
-                                ));
-                                haptics = None;
-                            }
+                        if let Some(h) = &mut haptics
+                            && let Err(e) = h.click(app.state.vibration)
+                        {
+                            let _ = skyward_sys::kmsg(&format!(
+                                "haptics: click failed, motor disabled: {e:#}"
+                            ));
+                            haptics = None;
                         }
                     }
                     Effect::Ticks => {
-                        if let Some(h) = &mut haptics {
-                            if let Err(e) = h.ticks() {
-                                let _ = skyward_sys::kmsg(&format!(
-                                    "haptics: ticks failed, motor disabled: {e:#}"
-                                ));
-                                haptics = None;
-                            }
+                        if let Some(h) = &mut haptics
+                            && let Err(e) = h.ticks()
+                        {
+                            let _ = skyward_sys::kmsg(&format!(
+                                "haptics: ticks failed, motor disabled: {e:#}"
+                            ));
+                            haptics = None;
                         }
                     }
                     // The panel shows the last frame drawn, which is what is

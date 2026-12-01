@@ -416,10 +416,8 @@ fn from_files(files: &[&str], name: &str) -> Option<(String, String)> {
         };
         for line in text.lines() {
             let line = line.trim_end_matches('\r');
-            if let Some(value) = line.strip_prefix(&format!("{name}=")) {
-                if !value.is_empty() {
-                    found = Some((value.to_string(), (*file).to_string()));
-                }
+            if let Some(value) = line.strip_prefix(&format!("{name}=")).filter(|v| !v.is_empty()) {
+                found = Some((value.to_string(), (*file).to_string()));
             }
         }
     }
@@ -455,10 +453,8 @@ pub fn keymint_props(fallback: &HashMap<String, String>) -> KeyMintProps {
         "/mnt/vendor/etc/build.prop",
     ];
     let get = |name: &str, override_name: &str, files: &[&str]| -> (String, String) {
-        if let Some(value) = skyward_sys::prop(override_name) {
-            if !value.is_empty() {
-                return (value, override_name.to_string());
-            }
+        if let Some(value) = skyward_sys::prop(override_name).filter(|v| !v.is_empty()) {
+            return (value, override_name.to_string());
         }
         if let Some(found) = from_files(files, name) {
             return found;

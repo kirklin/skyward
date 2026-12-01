@@ -171,7 +171,8 @@ enum Cmd {
     },
     /// Set the system clock from the RTC and the offset Android keeps on
     /// persist, as the recovery does when it starts, and print the time in
-    /// China, the first of the time zones the settings offer.
+    /// China, whose zone the clock keeps until the installed system's is
+    /// known or another is chosen.
     #[cfg(target_os = "android")]
     Clock,
     /// Say whether a service has registered with the phone's service
@@ -319,12 +320,15 @@ fn main() -> Result<()> {
                 .collect();
             let libraries = secure::libraries()?;
             services::start(&services, libraries.as_deref())?;
-            keys::start(&keys::found(
-                slot,
-                libraries.as_deref(),
-                cfg.device.root_key_services,
-            )?
-            .steps?)?;
+            keys::start(
+                &keys::found(
+                    slot,
+                    libraries.as_deref(),
+                    cfg.device.root_key_services,
+                )?
+                .steps?,
+                &module_folders(&cfg)?,
+            )?;
             loop {
                 std::thread::park();
             }
@@ -484,8 +488,13 @@ fn main() -> Result<()> {
         } => {
             use skyward_crypto::data;
             let binder = skyward_binder::driver::Binder::open()?;
-            let service = skyward_crypto::keymint::KeyMint::open(&binder)?;
-            let opening = data::open_without_credential(&service)?;
+            // A partition the phone's table has encrypted in no way opens
+            // with no key service.
+            let service = match data::keyed()? {
+                true => Some(skyward_crypto::keymint::KeyMint::open(&binder)?),
+                false => None,
+            };
+            let opening = data::open_without_credential(service.as_ref())?;
             match &opening.mounted {
                 Some(mounted) => {
                     if let Some(checked) = &mounted.checked {
@@ -507,8 +516,8 @@ fn main() -> Result<()> {
             }
             let mut closed = opening.closed;
             let asked = closed.iter().find(|c| !c.made_up).map(|c| c.user);
-            if let (Some(credential), Some(user)) = (&credential, asked) {
-                closed = data::unlock(&service, &closed, user, credential.as_bytes())?;
+            if let (Some(credential), Some(user), Some(service)) = (&credential, asked, &service) {
+                closed = data::unlock(service, &closed, user, credential.as_bytes())?;
             }
             for c in &closed {
                 match &c.why {
@@ -614,6 +623,12 @@ fn lp(super_dev: &Path, slot: Option<u32>) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The folders of the module sources the configuration lists, in the
+/// order a module is looked for in them.
+fn module_folders(cfg: &DeviceConfig) -> Result<Vec<PathBuf>> {
+    cfg.modules.sources.iter().map(|s| skyward_modules::source_dir(s)).collect()
 }
 
 /// Load `names` from the module sources the configuration lists.
@@ -780,7 +795,7 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
             line.replace("\n  ", ", ")
         ))?;
     }
-    keys::start(&steps)?;
+    keys::start(&steps, &module_folders(cfg)?)?;
     agree_on_the_notes_key(&registering)
 }
 
@@ -1230,7 +1245,7 @@ fn open_data_for_art() -> Result<()> {
     use skyward_crypto::data;
     let binder = skyward_binder::driver::Binder::open()?;
     let service = skyward_crypto::keymint::KeyMint::open(&binder)?;
-    data::open_without_credential(&service)?;
+    data::open_without_credential(Some(&service))?;
     Ok(())
 }
 

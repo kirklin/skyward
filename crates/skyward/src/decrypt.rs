@@ -72,7 +72,7 @@ impl Decryptor {
             .name("decrypt".into())
             .spawn(move || {
                 let ended_as = match job {
-                    Job::Open => Ended::Opened(with_key_service(data::open_without_credential)),
+                    Job::Open => Ended::Opened(with_data_keys(data::open_without_credential)),
                     Job::Unlock {
                         closed,
                         user,
@@ -125,14 +125,25 @@ impl Drop for Decryptor {
     }
 }
 
-/// Do `work` with the phone's key service, reached afresh for it, and say
-/// why it failed in words for the page.
-pub fn with_key_service<T>(work: impl FnOnce(&KeyMint) -> Result<T>) -> Result<T, String> {
-    work_with_key_service(work).map_err(|e| format!("{e:#}"))
-}
-
 fn work_with_key_service<T>(work: impl FnOnce(&KeyMint) -> Result<T>) -> Result<T> {
     let binder = Binder::open()?;
     let service = KeyMint::open(&binder)?;
     work(&service)
+}
+
+/// Do `work` with what reaching the data partition takes: the phone's key
+/// service, reached afresh for it, where the phone's own table has the
+/// partition encrypted, and nothing where it has not, so that a partition
+/// kept as the plain filesystem it is opens on a phone whose key service
+/// does not start. Says why it failed in words for the page.
+pub fn with_data_keys<T>(work: impl FnOnce(Option<&KeyMint>) -> Result<T>) -> Result<T, String> {
+    let done = (|| {
+        if !data::keyed()? {
+            return work(None);
+        }
+        let binder = Binder::open()?;
+        let service = KeyMint::open(&binder)?;
+        work(Some(&service))
+    })();
+    done.map_err(|e| format!("{e:#}"))
 }

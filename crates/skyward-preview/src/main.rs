@@ -1560,6 +1560,7 @@ fn haotian(cfg: &DeviceConfig) -> DeviceInfo {
         os_version: Some("OS4.0.0.19.XOBCNXM".into()),
         android: Some("17".into()),
         locale: Some("zh-CN".into()),
+        time_zone: Some("Asia/Shanghai".into()),
         security_patch: Some(PatchLevel { year: 2026, month: 9, day: 1 }),
         kernel: "6.6.118-android15-8-gb9cc6ec16bc8-abogki536571621-4k".into(),
         storage: Storage { total: 1_024_209_543_168, free: Some(611_375_398_912) },

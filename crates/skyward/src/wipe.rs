@@ -134,8 +134,8 @@ pub enum Refusal {
     /// An update the system has still to finish.
     Update(Hold),
     /// The system does not make an emptied data partition afresh: the
-    /// phone's table does not have it encrypted whole, with its key in
-    /// /metadata, and formattable.
+    /// phone's table does not call it formattable, or has it encrypted
+    /// whole and does not say where its key is kept.
     NotRebuilt,
     /// The phone has no cache partition.
     NoCache,
@@ -340,7 +340,7 @@ impl Parts {
             && !mount::is_mount_point(Path::new(DATA))
                 .map_err(|e| Stop::Closed(format!("{e:#}")))?
         {
-            let opening = crate::decrypt::with_key_service(data::open_without_credential)
+            let opening = crate::decrypt::with_data_keys(data::open_without_credential)
                 .map_err(Stop::Closed)?;
             tell(Event::Opened(opening));
         }

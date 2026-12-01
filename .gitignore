@@ -27,3 +27,6 @@ notes/
 # Built images and the stock partitions they are packed on.
 out/
 stock/
+
+# Build logs kept while working locally.
+*.log

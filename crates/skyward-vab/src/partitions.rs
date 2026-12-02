@@ -401,7 +401,13 @@ pub fn mount_one(slot: Slot, base_name: &str) -> Result<Mounted> {
     match status {
         Some(_) if dm::status(&name)?.is_some() => mount_mapped(p, Path::new("/dev/block").join(dm_node(&name)?), slot),
         Some((s, status)) => mount_snapshot(s, &md, &devices, p, &status, slot),
-        None => map_and_mount(p, &devices, slot),
+        // A partition taken off the tree with its device-mapper device
+        // left, as one a loop device holds a file of is, goes back onto the
+        // device it kept rather than a made one.
+        None => match dm::status(&name)? {
+            Some(_) => mount_mapped(p, Path::new("/dev/block").join(dm_node(&name)?), slot),
+            None => map_and_mount(p, &devices, slot),
+        },
     }
 }
 

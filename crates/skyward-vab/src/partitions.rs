@@ -426,7 +426,7 @@ fn dm_node(name: &str) -> Result<String> {
 /// is left for what the loop reads through.
 fn unmap(name: &str, point: &Path) -> Result<()> {
     let Some(dev) = dm::status(name)? else { return Ok(()) };
-    let held = mount::loop_holding(point)?;
+    let held = mount::loop_holding(point, dev)?;
     if mount::visible(point)?.is_some_and(|v| v.device == dev) {
         match held {
             Some(_) => mount::umount_detach_over(point)?,

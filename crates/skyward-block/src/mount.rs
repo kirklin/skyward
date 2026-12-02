@@ -211,17 +211,26 @@ mod sys {
         Ok(())
     }
 
-    /// The loop device whose file lies under `target`, if one holds a file
-    /// there: a loop keeps its file however no program does, as the runtime
-    /// bundle loop-mounted from a partition keeps that partition busy.
-    pub fn loop_holding(target: &Path) -> Result<Option<String>> {
+    /// The loop device whose file lies under `target` or is kept on
+    /// `device`, if one holds a file there: a loop keeps its file however
+    /// no program does, as the runtime bundle loop-mounted from a partition
+    /// keeps that partition busy. The path a loop's file is named by is
+    /// rendered where the mount of it now is — one taken off the tree at
+    /// once names its files from its own root — and the device its files
+    /// are kept on does not move.
+    pub fn loop_holding(target: &Path, device: (u32, u32)) -> Result<Option<String>> {
+        use std::os::unix::fs::MetadataExt;
+        let on = libc::makedev(device.0, device.1);
         let Ok(blocks) = fs::read_dir("/sys/block") else { return Ok(None) };
         for block in blocks.flatten() {
             if !block.file_name().to_string_lossy().starts_with("loop") {
                 continue;
             }
             let Ok(backing) = fs::read_to_string(block.path().join("loop/backing_file")) else { continue };
-            if Path::new(backing.trim()).starts_with(target) {
+            let backing = backing.trim();
+            let held = Path::new(backing).starts_with(target)
+                || fs::metadata(backing).is_ok_and(|m| m.dev() == on);
+            if held {
                 return Ok(Some(block.file_name().to_string_lossy().into_owned()));
             }
         }
@@ -600,7 +609,7 @@ mod sys {
         bail!("this host does not unmount {}", target.display())
     }
 
-    pub fn loop_holding(_target: &Path) -> Result<Option<String>> {
+    pub fn loop_holding(_target: &Path, _device: (u32, u32)) -> Result<Option<String>> {
         bail!("this host has no loop devices to look up")
     }
 

@@ -50,6 +50,7 @@ fn names(steps: &[Step]) -> Vec<&str> {
             Step::Start(started) => started.service.path.rsplit('/').next().unwrap(),
             Step::Drive(driver) => driver.module,
             Step::ServeElements => "(the secure element service)",
+            Step::ServeWeaver => "(the weaver)",
         })
         .collect()
 }
@@ -165,7 +166,7 @@ fn every_phone_names_one_program_for_each_service() {
             assert!(weaver > 0 && (steps[weaver - 1].contains("secure_element") || steps[weaver - 1] == "(the secure element service)"), "{codename}: {steps:?}");
         }
         let drivers: Vec<(usize, &Driver)> = first.iter().enumerate().filter_map(|(at, step)| if let Step::Drive(driver) = step { Some((at, driver)) } else { None }).collect();
-        match steps.iter().any(|name| name.ends_with("weaver-service.nxp-qti")) {
+        match steps.iter().any(|name| name.ends_with("weaver-service.nxp-qti") || *name == "(the weaver)") {
             true => {
                 let [(at, driver)] = drivers[..] else { panic!("{codename} loads one driver: {steps:?}") };
                 assert_eq!(*driver, Driver { module: "nxp-nci", node: "/dev/nq-nci" }, "{codename}");
@@ -287,6 +288,7 @@ fn ishtar_s_programs_are_found_as_they_were_started_on_the_phone_and_its_opener_
             environment: Vec::new(),
             anew: false,
         },
+        Started::from(program("/vendor/bin/hw/vendor.qti.hardware.qseecom@1.0-service", &ON_VENDOR, "system", &["system", "drmrpc"])),
         Started::from(Service {
             ready_service: Some(KEYS.into()),
             registers: strings(&[SHARED_SECRET, CLOCK, PROVISIONING]),
@@ -348,6 +350,7 @@ fn dada_s_weaver_goes_through_the_secure_element_service_to_the_element_s_own_se
             "qseecomd",
             "ssgtzd",
             "hlosminkdaemon",
+            "vendor.qti.hardware.qseecom@1.0-service",
             "android.hardware.security.keymint-service-qti",
             "android.hardware.gatekeeper-service-qti",
             "android.hardware.secure_element-service.qti",

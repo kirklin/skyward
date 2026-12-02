@@ -309,10 +309,15 @@ fn weaver(phone: &Phone) -> Result<Vec<Step>> {
                     out.push(Step::Start(Box::new(started)));
                 }
             }
-            out.push(Step::ServeElements);
+            // The weaver of NXP's takes its slots on the basic channel of
+            // its secure element, which the recovery serves itself: its
+            // applet answers nothing on the logical channels Android's own
+            // service hands it. The two are kept apart, as both ask the
+            // element to start and one's asking undoes the other's.
             if file.ends_with(".nxp-qti") {
                 out.push(Step::ServeWeaver);
             } else {
+                out.push(Step::ServeElements);
                 let mut weaver = started(phone, program, Ready::Service(WEAVER.into()), besides(phone, program, WEAVER, |_| false));
                 weaver.anew = true;
                 out.push(Step::Start(Box::new(weaver)));

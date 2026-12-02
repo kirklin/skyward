@@ -758,6 +758,9 @@ fn keep_nodes() {
         let _ = kmsg(&format!("install: {} is not made: {e}", held.display()));
         return;
     }
+    // The numbers a write of a phone's own partitions takes are few; one
+    // past this range is kept by its own notice, as it is mapped, rather
+    // than beforehand.
     for minor in 0..=255u32 {
         let name = format!("dm-{minor}");
         let stable = held.join(&name);
@@ -773,24 +776,26 @@ fn keep_nodes() {
     }
 }
 
-/// Give every device-mapper device that is up its node and its names.
-/// The unique name and the name are nodes of their own rather than links
-/// to the device's own: the ueventd takes the device's node away as it
-/// comes to a notice of the device let go of, which may reach it after
-/// the notice of one that took the same number up, and what waits by the
-/// unique name must still open the device that holds it now.
+/// Give every device-mapper device that is up its node and the name it is
+/// known by. The unique name is a node of its own rather than a link to
+/// the device's: the ueventd takes the device's node away as it comes to a
+/// notice of the device let go of, which may reach it after the notice of
+/// one that took the same number up, and what waits by the unique name
+/// must still open the device that holds it now. The name the device is
+/// also known by, at /dev/block/mapper, is the ueventd's alone: nothing
+/// the write waits for is named by it.
 fn keep_mapped() {
     let Ok(blocks) = fs::read_dir("/sys/block") else { return };
     for block in blocks.flatten() {
-        let Ok(name) = fs::read_to_string(block.path().join("dm/name")) else { continue };
+        // Only what device-mapper made has a name of its own here.
+        if !block.path().join("dm/name").exists() {
+            continue;
+        }
         let Some(dev) = fs::read_to_string(block.path().join("dev")).ok() else { continue };
         let Some((major, minor)) = dev.trim().split_once(':') else { continue };
         let (Ok(major), Ok(minor)) = (major.parse::<u32>(), minor.parse::<u32>()) else { continue };
         let node = format!("/dev/block/{}", block.file_name().to_string_lossy());
         ensure_node(&node, major, minor);
-        if !name.trim().is_empty() {
-            ensure_node(&Path::new("/dev/mapper").join(name.trim()).to_string_lossy(), major, minor);
-        }
         if let Ok(uuid) = fs::read_to_string(block.path().join("dm/uuid")) {
             let uuid = uuid.trim();
             if !uuid.is_empty() {
@@ -800,9 +805,9 @@ fn keep_mapped() {
     }
 }
 
-/// Make what one uevent says of a device: its node where it is not, and
-/// the names it is known by as nodes of the same numbers. A device let
-/// go of has its own names taken away, so that what is mapped under them
+/// Make what one uevent says of a device: its node where it is not, and the
+/// unique name it is known by as a node of the same numbers. A device let
+/// go of has its unique name taken away, so that what is mapped under it
 /// next is not a node of what was there before. The device's own node is
 /// left for the ueventd or for the next notice of one that holds its
 /// number: a number may be taken up again before the notice of the one
@@ -812,9 +817,6 @@ fn keep(event: &skyward_sys::uevent::Event) {
     match event.action.as_str() {
         "add" | "change" => {}
         "remove" => {
-            if let Some(name) = event.get("DM_NAME").filter(|n| !n.is_empty()) {
-                let _ = fs::remove_file(Path::new("/dev/mapper").join(name));
-            }
             if let Some(uuid) = event.get("DM_UUID").filter(|u| !u.is_empty()) {
                 let _ = fs::remove_file(Path::new("/dev/block/mapper/by-uuid").join(uuid));
             }
@@ -822,7 +824,10 @@ fn keep(event: &skyward_sys::uevent::Event) {
         }
         _ => return,
     }
-    let Some(name) = event.get("DM_NAME").filter(|n| !n.is_empty()) else { return };
+    // Only what device-mapper made is of interest here.
+    if event.get("DM_NAME").filter(|n| !n.is_empty()).is_none() {
+        return;
+    }
     let major = event.get("MAJOR").or_else(|| event.get("DM_MAJOR"));
     let minor = event.get("MINOR").or_else(|| event.get("DM_MINOR"));
     let (Some(major), Some(minor)) = (major, minor) else { return };
@@ -832,7 +837,6 @@ fn keep(event: &skyward_sys::uevent::Event) {
         .map(|device| format!("/dev/block/{device}"))
         .unwrap_or_else(|| format!("/dev/block/dm-{minor}"));
     ensure_node(&node, major, minor);
-    ensure_node(&Path::new("/dev/mapper").join(name).to_string_lossy(), major, minor);
     if let Some(uuid) = event.get("DM_UUID").filter(|u| !u.is_empty()) {
         ensure_node(&Path::new("/dev/block/mapper/by-uuid").join(uuid).to_string_lossy(), major, minor);
     }

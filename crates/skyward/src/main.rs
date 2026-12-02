@@ -855,6 +855,13 @@ fn prepare(cfg: &DeviceConfig, slot: skyward_vab::Slot) -> Result<Vec<skyward_co
             for m in &mounts.partitions {
                 skyward_sys::kmsg(&format!("mounted {} on {} ({})", m.partition, m.mount_point.display(), m.filesystem))?;
             }
+            // The table of the phone's own filesystems is read here while
+            // the partitions that keep it are mounted: an install takes
+            // them away to write over them, and what asks for the table
+            // afterwards is given the one read here.
+            if let Err(e) = skyward_block::fstab::prime() {
+                skyward_sys::kmsg(&format!("the phone's table is not read: {e:#}"))?;
+            }
             let found = secure::libraries().and_then(|libraries| keys::found(slot, libraries.as_deref()));
             let steps = found.as_ref().ok().and_then(|found| found.steps.as_deref().ok());
             let programs = steps.map(keys::programs).unwrap_or_default();

@@ -3,6 +3,7 @@
 
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 /// Where the phone's own partitions keep the table.
 pub const FILES: [&str; 2] = ["/vendor/etc/fstab.qcom", "/odm/etc/fstab.qcom"];
@@ -52,6 +53,9 @@ pub fn entries(text: &str) -> Vec<Entry> {
 }
 
 /// Every entry of the phone's own table, read from wherever the table is.
+/// What is read once is kept: a partition the table lies on is unmounted
+/// for an install to write over it, and what then asks for the table is
+/// given the one the phone keeps, which changes not from one write to it.
 fn table() -> Result<Vec<Entry>> {
     let mut out = Vec::new();
     for file in FILES {
@@ -59,13 +63,27 @@ fn table() -> Result<Vec<Entry>> {
             Ok(text) => text,
             // A table the phone keeps on a partition that is not mounted
             // is not there: the recovery's own folders show where the mount
-            // would cover them, symlinks of the ramdisk's that lead nowhere.
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound || matches!(e.raw_os_error(), Some(libc::ENOTDIR | libc::ELOOP)) => continue,
+            // would cover them, and their symlinks of the ramdisk's lead
+            // nowhere.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound || matches!(e.raw_os_error(), Some(libc::ENOTDIR) | Some(libc::ELOOP)) => continue,
             Err(e) => return Err(e).with_context(|| format!("read {file}")),
         };
         out.extend(entries(&text));
     }
-    Ok(out)
+    if !out.is_empty() {
+        *KEPT.lock().expect("nothing panics while it is held") = out.clone();
+    }
+    Ok(if out.is_empty() { KEPT.lock().expect("nothing panics while it is held").clone() } else { out })
+}
+
+/// The entries the table held when it was last read whole.
+static KEPT: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
+
+/// Read the table where the phone keeps it while that is there, so that
+/// what asks for it later finds it after the partition it lies on is
+/// taken away for an install to write over it.
+pub fn prime() -> Result<Vec<Entry>> {
+    table()
 }
 
 /// What the phone's own table says about `mount_point`.

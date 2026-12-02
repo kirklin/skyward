@@ -26,7 +26,13 @@ impl Event {
             if part.is_empty() {
                 continue;
             }
-            let pair = std::str::from_utf8(part).ok()?;
+            let pair = match std::str::from_utf8(part) {
+                Ok(pair) => pair,
+                // A field that is not text is left out rather than the
+                // whole event with it: what the others say of the device
+                // is what is needed of it.
+                Err(_) => continue,
+            };
             if let Some((key, value)) = pair.split_once('=') {
                 fields.insert(key.to_string(), value.to_string());
             }
@@ -192,5 +198,16 @@ mod tests {
         let event = Event::parse(&raw(&["add@/devices/virtual/block/dm-0", "ACTION=add", "STRAY"])).unwrap();
         assert_eq!(event.action, "add");
         assert_eq!(event.get("STRAY"), None);
+    }
+
+    #[test]
+    fn a_field_that_is_not_text_leaves_the_rest_of_the_event() {
+        let mut bytes = raw(&["add@/devices/virtual/block/dm-0", "ACTION=add", "MAJOR=254", "MINOR=0"]);
+        bytes.extend_from_slice(b"DM_NAME=\xff\xfe");
+        bytes.push(0);
+        let event = Event::parse(&bytes).expect("a field that is not text does not cost the event");
+        assert_eq!(event.action, "add");
+        assert_eq!(event.get("MAJOR"), Some("254"));
+        assert_eq!(event.get("DM_NAME"), None, "the field that is not text is left out");
     }
 }

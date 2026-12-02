@@ -57,7 +57,10 @@ fn table() -> Result<Vec<Entry>> {
     for file in FILES {
         let text = match std::fs::read_to_string(file) {
             Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            // A table the phone keeps on a partition that is not mounted
+            // is not there: the recovery's own folders show where the mount
+            // would cover them, symlinks of the ramdisk's that lead nowhere.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound || matches!(e.raw_os_error(), Some(libc::ENOTDIR | libc::ELOOP)) => continue,
             Err(e) => return Err(e).with_context(|| format!("read {file}")),
         };
         out.extend(entries(&text));

@@ -788,9 +788,14 @@ fn keep_mapped() {
         let (Ok(major), Ok(minor)) = (major.parse::<u32>(), minor.parse::<u32>()) else { continue };
         let node = format!("/dev/block/{}", block.file_name().to_string_lossy());
         ensure_node(&node, major, minor);
-        ensure_node(&Path::new("/dev/mapper").join(name.trim()).to_string_lossy(), major, minor);
+        if !name.trim().is_empty() {
+            ensure_node(&Path::new("/dev/mapper").join(name.trim()).to_string_lossy(), major, minor);
+        }
         if let Ok(uuid) = fs::read_to_string(block.path().join("dm/uuid")) {
-            ensure_node(&Path::new("/dev/block/mapper/by-uuid").join(uuid.trim()).to_string_lossy(), major, minor);
+            let uuid = uuid.trim();
+            if !uuid.is_empty() {
+                ensure_node(&Path::new("/dev/block/mapper/by-uuid").join(uuid).to_string_lossy(), major, minor);
+            }
         }
     }
 }

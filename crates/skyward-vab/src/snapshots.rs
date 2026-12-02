@@ -423,9 +423,15 @@ fn reports_overflow(kind: &str) -> Result<bool> {
 
 /// Remove device-mapper device `name`, where there is one.
 fn remove_if_mapped(name: &str) -> Result<()> {
-    if dm::status(name)?.is_some() {
-        dm::remove(name)?;
+    if dm::status(name)?.is_some()
+        && let Err(e) = dm::remove(name)
+        && e.root_cause().downcast_ref::<std::io::Error>().and_then(|e| e.raw_os_error()) != Some(libc::EBUSY)
+    {
+        return Err(e);
     }
+    // One that is held yet keeps its mapping for what holds it to read
+    // through, and for the write that is to come to make over it as one
+    // already there.
     Ok(())
 }
 

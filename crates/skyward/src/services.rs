@@ -489,6 +489,18 @@ fn command(s: &Service, who: &Credentials, given: &Given, handed: &[(String, Own
 /// locked mappings stay for the rest of the recovery's life.
 pub fn pin(services: &[Service], mounted: &[Mounted]) -> Result<Vec<PathBuf>> {
     let mut files = BTreeSet::new();
+    // The mappings this recovery itself locked in place for an earlier
+    // pass stay for the rest of its life, and what it holds is what is in
+    // use however the programs that asked for it are found again.
+    if let Ok(me) = Process::myself()
+        && let Ok(maps) = me.maps()
+    {
+        for map in maps {
+            if let MMapPath::Path(p) = map.pathname {
+                files.insert(p);
+            }
+        }
+    }
     // A program run once has ended, and one between restarts has nothing in
     // memory to keep either.
     for s in services.iter().filter(|s| !s.oneshot) {
@@ -515,6 +527,19 @@ pub fn pin(services: &[Service], mounted: &[Mounted]) -> Result<Vec<PathBuf>> {
         let _ = skyward_sys::kmsg(&format!("kept {} in memory", file.display()));
         if !busy.contains(&m.mount_point) {
             busy.push(m.mount_point.clone());
+        }
+    }
+    // A loop device holds its file however no program does: the runtime
+    // bundle the recovery opens for the phone's own programs lies on a
+    // partition of the phone's, and the loop keeps that partition busy
+    // where nothing in `services` shows it. Such a partition leaves as one
+    // whose files are in use, detached rather than unmounted whole.
+    for m in mounted {
+        if let Some(looped) = skyward_block::mount::loop_holding(&m.mount_point, skyward_block::devnum(&m.device)?)?
+            && !busy.contains(&m.mount_point)
+        {
+            busy.push(m.mount_point.clone());
+            let _ = skyward_sys::kmsg(&format!("{} is held by the loop of {}", m.mount_point.display(), looped));
         }
     }
     Ok(busy)

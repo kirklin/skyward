@@ -826,6 +826,16 @@ fn recovery() -> Result<()> {
             let mut programs = cfg.services.clone();
             if !matches!(request.work, bcb::Work::Fastboot | bcb::Work::WipeAb { .. } | bcb::Work::UnshareBlocks) {
                 programs.extend(prepare(&cfg, booted_slot()?)?);
+                // The folders an update keeps its state in, made as Android's
+                // init makes them as it starts: the program that writes an
+                // update writes each snapshot's state into snapshots/ without
+                // making the folder, so a phone whose /metadata was made
+                // afresh would find its first snapshot refused. A failure
+                // goes to the kernel log: the recovery works without them,
+                // and only an install over dynamic partitions needs them.
+                if let Err(e) = skyward_vab::make_ota_dirs() {
+                    skyward_sys::kmsg(&format!("the folders an update keeps its state in are not made: {e:#}"))?;
+                }
             }
             let root = Path::new("/");
             ui::run(&cfg, &programs, &root.join(ramdisk::FONT), &root.join(ramdisk::MONO), request, Screen::Home, None)
@@ -854,6 +864,13 @@ fn prepare(cfg: &DeviceConfig, slot: skyward_vab::Slot) -> Result<Vec<skyward_co
             }
             for m in &mounts.partitions {
                 skyward_sys::kmsg(&format!("mounted {} on {} ({})", m.partition, m.mount_point.display(), m.filesystem))?;
+            }
+            // The table of the phone's own filesystems is read here while
+            // the partitions that keep it are mounted: an install takes
+            // them away to write over them, and what asks for the table
+            // afterwards is given the one read here.
+            if let Err(e) = skyward_block::fstab::prime() {
+                skyward_sys::kmsg(&format!("the phone's table is not read: {e:#}"))?;
             }
             let found = secure::libraries().and_then(|libraries| keys::found(slot, libraries.as_deref()));
             let steps = found.as_ref().ok().and_then(|found| found.steps.as_deref().ok());

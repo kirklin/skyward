@@ -11,7 +11,13 @@ pub mod element;
 mod service;
 
 #[cfg(target_os = "android")]
+mod weaver;
+
+#[cfg(target_os = "android")]
 pub use service::start;
+
+#[cfg(target_os = "android")]
+pub use weaver::start as start_weaver;
 
 /// The name the service registers under, which is the one a phone's
 /// description gives where its programs expect the service.

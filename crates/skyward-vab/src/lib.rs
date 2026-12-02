@@ -393,6 +393,74 @@ pub fn metadata_writable(writable: bool) -> Result<()> {
     skyward_block::mount::remount_writable(Path::new(METADATA), writable)
 }
 
+/// What the folders an update keeps its state in are labelled, that the
+/// system which reads them next finds them its own.
+#[cfg(target_os = "android")]
+const OTA_LABEL: &str = "u:object_r:ota_metadata_file:s0";
+
+/// The group those folders are given, as Android's init gives them: system.
+#[cfg(target_os = "android")]
+const SYSTEM: libc::gid_t = 1000;
+
+/// What those folders are given permission-wise, as Android's init makes
+/// them: its own account may write in them, and the system's may read them,
+/// which the accounts the system's own services run as need to see how an
+/// update stands.
+#[cfg(target_os = "android")]
+const OTA_MODE: u32 = 0o750;
+
+/// The folders an update keeps its state in on /metadata, made where they
+/// are not, as Android's init makes them as it starts: the program that
+/// writes an update writes each snapshot's state into snapshots/ without
+/// making the folder, so a phone whose /metadata was made afresh, or one
+/// whose leftover state was cleaned away by hand, would find its first
+/// snapshot refused.
+#[cfg(target_os = "android")]
+pub fn make_ota_dirs() -> Result<()> {
+    let at = Path::new(METADATA);
+    if skyward_block::mount::is_mount_point(at)? {
+        return make_ota_dirs_at();
+    }
+    skyward_block::mount::mount_ro(&Path::new(skyward_block::BY_NAME).join("metadata"), at)?;
+    let made = make_ota_dirs_at();
+    let gone = skyward_block::mount::umount(at);
+    made?;
+    gone?;
+    Ok(())
+}
+
+/// [`make_ota_dirs`], /metadata being mounted. Nothing is written where
+/// both folders are there already.
+#[cfg(target_os = "android")]
+fn make_ota_dirs_at() -> Result<()> {
+    if Path::new(OTA_DIR).join("snapshots").is_dir() {
+        return Ok(());
+    }
+    let metadata = Path::new(METADATA);
+    skyward_block::mount::remount_writable(metadata, true).context("make /metadata writable to keep an update's state")?;
+    let made = (|| -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        for dir in [Path::new(OTA_DIR), &Path::new(OTA_DIR).join("snapshots")] {
+            fs::create_dir_all(dir).with_context(|| format!("make {}", dir.display()))?;
+            let path = std::ffi::CString::new(dir.to_string_lossy().as_bytes()).expect("a path holds no nul");
+            if unsafe { libc::chown(path.as_ptr(), 0, SYSTEM) } != 0 {
+                return Err(std::io::Error::last_os_error()).with_context(|| format!("give {} to system", dir.display()));
+            }
+            fs::set_permissions(dir, fs::Permissions::from_mode(OTA_MODE)).with_context(|| format!("set the mode of {}", dir.display()))?;
+            let name = c"security.selinux";
+            let label = OTA_LABEL.as_bytes();
+            if unsafe { libc::lsetxattr(path.as_ptr(), name.as_ptr(), label.as_ptr().cast(), label.len(), 0) } != 0 {
+                return Err(std::io::Error::last_os_error()).with_context(|| format!("label {} {OTA_LABEL}", dir.display()));
+            }
+        }
+        Ok(())
+    })();
+    let back = skyward_block::mount::remount_writable(metadata, false).context("make /metadata read-only again");
+    made?;
+    back?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

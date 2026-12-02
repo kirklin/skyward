@@ -21,10 +21,11 @@ use skyward_sys::worker::{Teller, Worker};
 use skyward_sys::{kmsg, prop};
 use skyward_vab::{Slot, SlotMaps, SnapshotState};
 use std::collections::HashSet;
+use std::ffi::CString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
-use std::os::unix::fs::{symlink, PermissionsExt};
+use std::os::unix::fs::{symlink, FileTypeExt, PermissionsExt};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -687,9 +688,212 @@ enum Line {
     Log(Log),
 }
 
+/// Keep what device-mapper's devices need made of them, from the kernel's
+/// uevents: a program that maps a device and opens its node at once finds
+/// no node where the ueventd has yet to come to its notice, and what
+/// waits for a device by the path its unique name makes waits for one
+/// that is not there. What the uevent says of a device — its numbers, its
+/// name, its unique name — is enough to make all of them as it is told,
+/// rather than the whole of /dev guessed at beforehand or the ueventd
+/// held out of the way.
+fn keep_from_uevents(listener: skyward_sys::uevent::Listener, done: Arc<std::sync::atomic::AtomicBool>) -> thread::JoinHandle<()> {
+    thread::spawn(move || {
+        use std::sync::atomic::Ordering;
+        // What is already up has its names before any new device is mapped.
+        keep_mapped();
+        while !done.load(Ordering::Relaxed) {
+            let mut fds = [libc::pollfd { fd: listener.fd(), events: libc::POLLIN, revents: 0 }];
+            let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, 50) };
+            if ready < 0 {
+                let waited = io::Error::last_os_error();
+                if waited.raw_os_error() == Some(libc::EINTR) {
+                    continue;
+                }
+                let _ = kmsg(&format!("install: waiting for uevents failed: {waited}"));
+                break;
+            }
+            if ready == 0 {
+                continue;
+            }
+            let (events, lost) = match listener.events() {
+                Ok(found) => found,
+                Err(e) => {
+                    let _ = kmsg(&format!("install: uevents are not read: {e:#}"));
+                    break;
+                }
+            };
+            // Where so many came that some were lost, what is there is
+            // read anew rather than what the lost ones said.
+            if lost {
+                keep_mapped();
+            }
+            for event in &events {
+                keep(event);
+            }
+        }
+    })
+}
+
+/// Make every device-mapper number's node beforehand and hold it there
+/// with a mount: a program that maps a device and opens its node at once
+/// cannot wait for a notice of the kernel, and the ueventd's notice of
+/// one that let go of a number may come after its notice of one that took
+/// the same number up, taking the node away where a node of that number
+/// is needed right then. A mount does not come away at an unlink, so the
+/// node stays for whoever holds the number now — a node of the number
+/// alone opens whatever holds it, which is what should open.
+fn keep_nodes() {
+    let major = match fs::read_to_string("/proc/devices") {
+        Ok(devices) => devices
+            .lines()
+            .find_map(|l| l.split_once(" device-mapper").and_then(|(n, _)| n.trim().parse::<u32>().ok())),
+        Err(_) => None,
+    };
+    let Some(major) = major else {
+        let _ = kmsg("install: the number of device-mapper is not known, and its nodes are the ueventd's alone");
+        return;
+    };
+    let held = Path::new("/dev/.held");
+    if let Err(e) = fs::create_dir_all(held) {
+        let _ = kmsg(&format!("install: {} is not made: {e}", held.display()));
+        return;
+    }
+    // The numbers a write of a phone's own partitions takes are few; one
+    // past this range is kept by its own notice, as it is mapped, rather
+    // than beforehand.
+    for minor in 0..=255u32 {
+        let name = format!("dm-{minor}");
+        let stable = held.join(&name);
+        let live = Path::new("/dev/block").join(&name);
+        ensure_node(&stable.to_string_lossy(), major, minor);
+        ensure_node(&live.to_string_lossy(), major, minor);
+        if skyward_block::mount::is_mount_point(&live).unwrap_or(false) {
+            continue;
+        }
+        if let Err(e) = skyward_block::mount::bind(&stable, &live) {
+            let _ = kmsg(&format!("install: {} is not held: {e:#}", live.display()));
+        }
+    }
+}
+
+/// Give every device-mapper device that is up its node and the name it is
+/// known by. The unique name is a node of its own rather than a link to
+/// the device's: the ueventd takes the device's node away as it comes to a
+/// notice of the device let go of, which may reach it after the notice of
+/// one that took the same number up, and what waits by the unique name
+/// must still open the device that holds it now. The name the device is
+/// also known by, at /dev/block/mapper, is the ueventd's alone: nothing
+/// the write waits for is named by it.
+fn keep_mapped() {
+    let Ok(blocks) = fs::read_dir("/sys/block") else { return };
+    for block in blocks.flatten() {
+        // Only what device-mapper made has a name of its own here.
+        if !block.path().join("dm/name").exists() {
+            continue;
+        }
+        let Some(dev) = fs::read_to_string(block.path().join("dev")).ok() else { continue };
+        let Some((major, minor)) = dev.trim().split_once(':') else { continue };
+        let (Ok(major), Ok(minor)) = (major.parse::<u32>(), minor.parse::<u32>()) else { continue };
+        let node = format!("/dev/block/{}", block.file_name().to_string_lossy());
+        ensure_node(&node, major, minor);
+        if let Ok(uuid) = fs::read_to_string(block.path().join("dm/uuid")) {
+            let uuid = uuid.trim();
+            if !uuid.is_empty() {
+                ensure_node(&Path::new("/dev/block/mapper/by-uuid").join(uuid).to_string_lossy(), major, minor);
+            }
+        }
+    }
+}
+
+/// Make what one uevent says of a device: its node where it is not, and the
+/// unique name it is known by as a node of the same numbers. A device let
+/// go of has its unique name taken away, so that what is mapped under it
+/// next is not a node of what was there before. The device's own node is
+/// left for the ueventd or for the next notice of one that holds its
+/// number: a number may be taken up again before the notice of the one
+/// that let go of it is read, and taking the node away then would take
+/// away the node of the device that holds the number now.
+fn keep(event: &skyward_sys::uevent::Event) {
+    match event.action.as_str() {
+        "add" | "change" => {}
+        "remove" => {
+            if let Some(uuid) = event.get("DM_UUID").filter(|u| !u.is_empty()) {
+                let _ = fs::remove_file(Path::new("/dev/block/mapper/by-uuid").join(uuid));
+            }
+            return;
+        }
+        _ => return,
+    }
+    // Only what device-mapper made is of interest here.
+    if event.get("DM_NAME").filter(|n| !n.is_empty()).is_none() {
+        return;
+    }
+    let major = event.get("MAJOR").or_else(|| event.get("DM_MAJOR"));
+    let minor = event.get("MINOR").or_else(|| event.get("DM_MINOR"));
+    let (Some(major), Some(minor)) = (major, minor) else { return };
+    let (Ok(major), Ok(minor)) = (major.parse::<u32>(), minor.parse::<u32>()) else { return };
+    let node = event
+        .get("DEVNAME")
+        .map(|device| format!("/dev/block/{device}"))
+        .unwrap_or_else(|| format!("/dev/block/dm-{minor}"));
+    ensure_node(&node, major, minor);
+    if let Some(uuid) = event.get("DM_UUID").filter(|u| !u.is_empty()) {
+        ensure_node(&Path::new("/dev/block/mapper/by-uuid").join(uuid).to_string_lossy(), major, minor);
+    }
+}
+
+/// Make the block node at `path` of the numbers it is given, where it is
+/// not there or is there of other numbers: a node left over from another
+/// device of the same number opens whatever holds that number now, which
+/// is what it should do, but one of other numbers opens nothing of the
+/// device the path is named for.
+fn ensure_node(path: &str, major: u32, minor: u32) {
+    use std::os::unix::fs::MetadataExt;
+    let want = libc::makedev(major, minor);
+    if let Ok(made) = fs::symlink_metadata(path) {
+        if made.file_type().is_block_device() && made.rdev() == want {
+            return;
+        }
+        let _ = fs::remove_file(path);
+    }
+    if let Some(parent) = Path::new(path).parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let node = CString::new(path).expect("a path holds no nul");
+    if unsafe { libc::mknod(node.as_ptr(), libc::S_IFBLK | 0o600, want) } != 0 {
+        let made = io::Error::last_os_error();
+        if made.kind() != io::ErrorKind::AlreadyExists {
+            let _ = kmsg(&format!("install: {path} is not made: {made}"));
+        }
+    }
+}
+
 /// Run update_engine on the package, telling the screen how far it is,
 /// and give its exit code.
 fn apply<S>(ctx: &Context, mount: &Mount<S>, update: &Update) -> Result<i32> {
+    // The numbers' nodes are made and held before the write begins, so
+    // that a device mapped and opened at once finds its node there.
+    keep_nodes();
+    // The listener is open before the write begins, so that no notice of
+    // a device falls outside it.
+    let listener = match skyward_sys::uevent::Listener::open() {
+        Ok(listener) => listener,
+        Err(e) => {
+            let _ = kmsg(&format!("install: no listener for the kernel's uevents: {e:#}"));
+            return apply_held(ctx, mount, update);
+        }
+    };
+    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let keeping = keep_from_uevents(listener, done.clone());
+    let result = apply_held(ctx, mount, update);
+    done.store(true, std::sync::atomic::Ordering::Relaxed);
+    let _ = keeping.join();
+    result
+}
+
+/// Run update_engine on the package, telling the screen how far it is,
+/// and give its exit code.
+fn apply_held<S>(ctx: &Context, mount: &Mount<S>, update: &Update) -> Result<i32> {
     // How far the program is in writing the system is how much of the
     // payload it has read, followed from before it starts so that none of
     // its reads is missed.

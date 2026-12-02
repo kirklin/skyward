@@ -401,7 +401,13 @@ pub fn mount_one(slot: Slot, base_name: &str) -> Result<Mounted> {
     match status {
         Some(_) if dm::status(&name)?.is_some() => mount_mapped(p, Path::new("/dev/block").join(dm_node(&name)?), slot),
         Some((s, status)) => mount_snapshot(s, &md, &devices, p, &status, slot),
-        None => map_and_mount(p, &devices, slot),
+        // A partition taken off the tree with its device-mapper device
+        // left, as one a loop device holds a file of is, goes back onto the
+        // device it kept rather than a made one.
+        None => match dm::status(&name)? {
+            Some(_) => mount_mapped(p, Path::new("/dev/block").join(dm_node(&name)?), slot),
+            None => map_and_mount(p, &devices, slot),
+        },
     }
 }
 
@@ -414,11 +420,21 @@ fn dm_node(name: &str) -> Result<String> {
 /// Unmount the partition mapped as `name` where its own device is what
 /// shows on `point`, and take it apart: its device-mapper device, and where
 /// it reads through a snapshot, the snapshot's own devices too. A partition
-/// that is not mapped is left as it is.
+/// that is not mapped is left as it is. One that a loop device holds a file
+/// of, as the runtime bundle loop-mounted from system_ext is, only leaves
+/// the tree at once: the loop keeps its file, and the device-mapper device
+/// is left for what the loop reads through.
 fn unmap(name: &str, point: &Path) -> Result<()> {
     let Some(dev) = dm::status(name)? else { return Ok(()) };
+    let held = mount::loop_holding(point, dev)?;
     if mount::visible(point)?.is_some_and(|v| v.device == dev) {
-        mount::umount_over(point)?;
+        match held {
+            Some(_) => mount::umount_detach_over(point)?,
+            None => mount::umount_over(point)?,
+        }
+    }
+    if held.is_some() {
+        return Ok(());
     }
     snapshots::unmap_snapshot(name)
 }

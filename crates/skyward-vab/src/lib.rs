@@ -402,6 +402,13 @@ const OTA_LABEL: &str = "u:object_r:ota_metadata_file:s0";
 #[cfg(target_os = "android")]
 const SYSTEM: libc::gid_t = 1000;
 
+/// What those folders are given permission-wise, as Android's init makes
+/// them: its own account may write in them, and the system's may read them,
+/// which the accounts the system's own services run as need to see how an
+/// update stands.
+#[cfg(target_os = "android")]
+const OTA_MODE: u32 = 0o750;
+
 /// The folders an update keeps its state in on /metadata, made where they
 /// are not, as Android's init makes them as it starts: the program that
 /// writes an update writes each snapshot's state into snapshots/ without
@@ -439,7 +446,7 @@ fn make_ota_dirs_at() -> Result<()> {
             if unsafe { libc::chown(path.as_ptr(), 0, SYSTEM) } != 0 {
                 return Err(std::io::Error::last_os_error()).with_context(|| format!("give {} to system", dir.display()));
             }
-            fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).with_context(|| format!("set the mode of {}", dir.display()))?;
+            fs::set_permissions(dir, fs::Permissions::from_mode(OTA_MODE)).with_context(|| format!("set the mode of {}", dir.display()))?;
             let name = c"security.selinux";
             let label = OTA_LABEL.as_bytes();
             if unsafe { libc::lsetxattr(path.as_ptr(), name.as_ptr(), label.as_ptr().cast(), label.len(), 0) } != 0 {

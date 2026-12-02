@@ -517,6 +517,31 @@ pub fn pin(services: &[Service], mounted: &[Mounted]) -> Result<Vec<PathBuf>> {
             busy.push(m.mount_point.clone());
         }
     }
+    // A loop device holds its file however no program does: the runtime
+    // bundle the recovery opens for the phone's own programs lies on a
+    // partition of the phone's, and the loop keeps that partition busy
+    // where nothing in `services` shows it. Such a partition leaves as one
+    // whose files are in use, detached rather than unmounted whole.
+    if let Ok(blocks) = fs::read_dir("/sys/block") {
+        for block in blocks.flatten() {
+            if !block.file_name().to_string_lossy().starts_with("loop") {
+                continue;
+            }
+            let Ok(backing) = fs::read_to_string(block.path().join("loop/backing_file")) else { continue };
+            let backing = backing.trim();
+            if let Some(m) = mounted.iter().find(|m| Path::new(backing).starts_with(&m.mount_point))
+                && !busy.contains(&m.mount_point)
+            {
+                busy.push(m.mount_point.clone());
+                let _ = skyward_sys::kmsg(&format!(
+                    "{} is held by the loop of {}: {}",
+                    m.mount_point.display(),
+                    block.file_name().to_string_lossy(),
+                    backing
+                ));
+            }
+        }
+    }
     Ok(busy)
 }
 

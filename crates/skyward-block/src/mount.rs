@@ -211,6 +211,23 @@ mod sys {
         Ok(())
     }
 
+    /// The loop device whose file lies under `target`, if one holds a file
+    /// there: a loop keeps its file however no program does, as the runtime
+    /// bundle loop-mounted from a partition keeps that partition busy.
+    pub fn loop_holding(target: &Path) -> Result<Option<String>> {
+        let Ok(blocks) = fs::read_dir("/sys/block") else { return Ok(None) };
+        for block in blocks.flatten() {
+            if !block.file_name().to_string_lossy().starts_with("loop") {
+                continue;
+            }
+            let Ok(backing) = fs::read_to_string(block.path().join("loop/backing_file")) else { continue };
+            if Path::new(backing.trim()).starts_with(target) {
+                return Ok(Some(block.file_name().to_string_lossy().into_owned()));
+            }
+        }
+        Ok(None)
+    }
+
     /// Take the mount at `target` out of the tree at once; whatever still
     /// has files open on it keeps them until it closes them.
     pub fn umount_detach(target: &Path) -> Result<()> {
@@ -583,6 +600,10 @@ mod sys {
         bail!("this host does not unmount {}", target.display())
     }
 
+    pub fn loop_holding(_target: &Path) -> Result<Option<String>> {
+        bail!("this host has no loop devices to look up")
+    }
+
     pub fn is_mount_point(path: &Path) -> Result<bool> {
         bail!("this host has no mount table to look up {}", path.display())
     }
@@ -621,8 +642,8 @@ mod sys {
 }
 
 pub use sys::{
-    bind, holders, holding, is_mount_point, mount, mount_ids, mount_ro, mount_ro_over, points_of, release, remount_writable, restore,
-    umount, umount_detach, umount_detach_over, umount_over, visible,
+    bind, holders, holding, is_mount_point, loop_holding, mount, mount_ids, mount_ro, mount_ro_over, points_of, release,
+    remount_writable, restore, umount, umount_detach, umount_detach_over, umount_over, visible,
 };
 
 #[cfg(test)]

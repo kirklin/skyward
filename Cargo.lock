@@ -2793,6 +2793,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "skyward-tools"
+version = "0.5.1"
+dependencies = [
+ "anyhow",
+ "png",
+ "skyward-net",
+]
+
+[[package]]
 name = "skyward-ui"
 version = "0.5.2"
 dependencies = [

@@ -25,6 +25,7 @@ members = [
     "crates/skyward-lp",
     "crates/skyward-bootimg",
     "crates/skyward-systems",
+    "crates/skyward-tools",
     "crates/skyward-system-init",
 ]
 

@@ -1,0 +1,38 @@
+//! Showing a picture on the page that ran this: what the picture module the
+//! recovery carries does.
+//!
+//! It is given the path of a picture where it starts, in `picture.txt`
+//! beside it, or as the first word a terminal runs it with. What it reads
+//! is written whole to `out/screen.png`, the picture Skyward shows under
+//! what a module printed, so that the page has nothing to decode but what
+//! this one wrote.
+
+use anyhow::{Context, Result};
+use std::fs::{self, File};
+use std::io::BufWriter;
+use std::path::Path;
+
+fn main() -> Result<()> {
+    let mut words = std::env::args().skip(1);
+    let path = match words.next() {
+        Some(word) => word,
+        None => fs::read_to_string("picture.txt").context("read picture.txt")?.trim().to_string(),
+    };
+    if path.is_empty() {
+        anyhow::bail!("no picture: put a path in picture.txt, or give one to run it with");
+    }
+    let at = Path::new(&path);
+    println!("showing {}", at.display());
+    let file = File::open(at).with_context(|| format!("open {}", at.display()))?;
+    let mut reader = png::Decoder::new(file).read_info().with_context(|| format!("read {}", at.display()))?;
+    let mut pixels = vec![0u8; reader.output_buffer_size()];
+    let frame = reader.next_frame(&mut pixels).with_context(|| format!("read {}", at.display()))?;
+    fs::create_dir_all("out").context("make out")?;
+    let shot = File::create("out/screen.png").context("make out/screen.png")?;
+    let mut encoder = png::Encoder::new(BufWriter::new(shot), frame.width, frame.height);
+    encoder.set_color(frame.color_type);
+    encoder.set_depth(frame.bit_depth);
+    encoder.write_header().context("write the picture")?.write_image_data(&pixels[..frame.buffer_size()]).context("write the picture")?;
+    println!("{} by {}, shown", frame.width, frame.height);
+    Ok(())
+}

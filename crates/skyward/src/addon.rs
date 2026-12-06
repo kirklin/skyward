@@ -214,6 +214,13 @@ fn prepare(root: &Path, access: Access, bound: &mut Vec<PathBuf>) -> Result<()> 
         give(root, &Path::new("/").join(name), name, false, bound)?;
     }
     give(root, Path::new(STORAGE), "sdcard", access != Access::Readonly, bound)?;
+    // The phone's own resolver keeps the names it looks up in a file, and a
+    // module reaching out needs the same one: read-only, never written.
+    let etc = root.join("etc");
+    fs::create_dir_all(&etc).with_context(|| format!("make {}", etc.display()))?;
+    for name in ["resolv.conf", "hosts"] {
+        give_file(root, &Path::new("/etc").join(name), &format!("etc/{name}"), bound)?;
+    }
     if access == Access::Full {
         give(root, Path::new("/data"), "data", true, bound)?;
         for name in PHONE {
@@ -239,6 +246,25 @@ fn give(root: &Path, from: &Path, name: &str, writable: bool, bound: &mut Vec<Pa
     if !writable {
         read_only(&into)?;
     }
+    Ok(())
+}
+
+/// Put the phone's `from` in the module's folder as the file `name`, where
+/// the phone has one: read-only, so that what it says is the phone's own.
+fn give_file(root: &Path, from: &Path, name: &str, bound: &mut Vec<PathBuf>) -> Result<()> {
+    if !from.is_file() {
+        return Ok(());
+    }
+    let into = root.join(name);
+    if let Some(dir) = into.parent() {
+        fs::create_dir_all(dir).with_context(|| format!("make {}", dir.display()))?;
+    }
+    if !into.is_file() {
+        fs::write(&into, []).with_context(|| format!("make {}", into.display()))?;
+    }
+    bind(from, &into)?;
+    bound.push(into.clone());
+    read_only(&into)?;
     Ok(())
 }
 

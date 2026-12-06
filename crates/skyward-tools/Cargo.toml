@@ -1,0 +1,22 @@
+[package]
+name = "skyward-tools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The programs the modules the recovery carries run: a downloader and a look at a picture."
+
+[[bin]]
+name = "download"
+path = "src/bin/download.rs"
+
+[[bin]]
+name = "view"
+path = "src/bin/view.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+skyward-net = { path = "../skyward-net" }
+png = "0.17.16"
+
+[lints]
+workspace = true

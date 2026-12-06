@@ -548,6 +548,12 @@ merging_note = "Les partitions de super ne sont pas flashées avant la fin de la
 cant_go_back = "Une fois la fusion terminée, il est impossible de revenir au système d’avant la mise à jour."
 
 [relabel]
+look = "Chercher les erreurs de contexte SELinux"
+looking = "Recherche des erreurs de contexte SELinux…"
+looked = "Les contextes des fichiers ont été examinés"
+found = "{found} entrées portent un contexte que les règles du système ne leur donnent pas."
+fix = "Corriger ces contextes"
+log_note = "Les erreurs trouvées sont dans sdcard/Skyward/logs/SELinux.log."
 rules_unread = "Impossible de lire les règles SELinux du système\u00A0: {why}"
 what = "Attribue aux fichiers de la partition data les contextes SELinux prévus par les règles du système installé. Les données des applications restent inchangées."
 data_erased = "La partition data a été effacée."

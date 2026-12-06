@@ -542,6 +542,12 @@ merging_note = "合并完成前，暂不刷写 super 中的分区。返回后将
 cant_go_back = "合并后无法回到更新前的系统。"
 
 [relabel]
+look = "查找 SELinux 上下文问题"
+looking = "正在查找 SELinux 上下文问题…"
+looked = "已检查文件的上下文"
+found = "有 {found} 个条目的上下文与系统规则不符。"
+fix = "修复这些上下文"
+log_note = "错误日志已提供在 sdcard/Skyward/logs/SELinux.log。"
 rules_unread = "未能读取系统的 SELinux 规则：{why}"
 what = "按已安装系统的规则，重新设置 data 分区中文件的 SELinux 上下文，应用数据保持不变。"
 data_erased = "data 分区已清除。"

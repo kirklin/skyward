@@ -20,6 +20,8 @@ pub enum Task {
     /// Give the data partition's files the labels the rules in `rules`
     /// give them.
     Relabel { rules: Vec<PathBuf> },
+    /// Look at the data partition's labels without changing them.
+    Look { rules: Vec<PathBuf> },
 }
 
 #[derive(Clone)]
@@ -34,6 +36,9 @@ pub enum End {
 pub enum Event {
     Progress(Progress),
     Relabeling(Relabeling),
+    /// A look at the labels ended: how many entries the rules disagree
+    /// about.
+    Looked(u64),
     Ended(End),
 }
 
@@ -65,6 +70,13 @@ impl Worker {
                 }
                 Task::Delete { path } => skyward_files::delete(&[path], &stop, &mut progress),
                 Task::Relabel { rules } => relabel::run(&rules, &stop, &mut |r| report(Event::Relabeling(r))),
+                Task::Look { rules } => {
+                    let looked = relabel::look(&rules, &stop, &mut |r| report(Event::Relabeling(r)));
+                    if let Ok(found) = looked {
+                        tell.tell(Event::Looked(found));
+                    }
+                    looked.map(|_| ())
+                }
             };
             // Work that stops or fails shows how far it came in the end.
             if let Some(event) = last {

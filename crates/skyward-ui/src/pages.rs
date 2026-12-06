@@ -1,7 +1,7 @@
 use crate::app::{
     Action, AddonJob, AvbCheck, BackupAt, BackupEnd, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
     FileOp, FileTask, Fold, Folder, Frame, FsAction, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, Keys, Pick, Place, Region, Rows,
-    Ended, Screen, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, Target, UsbDrive, UsbLink, Wipe,
+    Ended, RelabelPhase, Screen, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, Target, UsbDrive, UsbLink, Wipe,
     ADDABLE, BACKUP_PARTS, DATA_PART, DATA_PARTITION, DOWNLOADS, FASTBOOT_CHOICES, MEDIA_PART, SCREEN_OFF, TARGETS, TIME_ZONES, UTC, WIPES, installs, listed, starting,
 };
 use crate::canvas::Canvas;
@@ -1989,10 +1989,13 @@ pub fn advanced(cx: &Ctx) -> Frame {
 /// how far it has come, a way to stop it, and how it ended.
 pub fn relabel(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
-    let mut c = page(cx);
+    let mut c = long_page(cx);
     let mut out = Vec::new();
     let top = t.m.content_top;
     let title = l.pick(texts::page::RELABEL);
+    // Nothing is done until a look says there is something to do: the page
+    // asks for one first, and offers the repair only where it found
+    // something.
     let Some(job) = &s.relabel else {
         let mut y = widgets::paragraph(&mut c, t, f, top, l.pick(texts::relabel::WHAT));
         let note = match s.data {
@@ -2003,23 +2006,39 @@ pub fn relabel(cx: &Ctx) -> Frame {
         if let Some(note) = note {
             y = widgets::footnote(&mut c, t, f, y, l.pick(note));
         }
-        let (label, danger) = confirm_label(Confirm::Relabel, cx.state);
-        let track = widgets::confirm(&mut c, t, f, y + t.m.dp(24.0), label, danger, s.confirm);
-        out.push(Hit { rect: track, action: Action::Confirm(Confirm::Relabel) });
-        return Frame::new(t, c, out, title, top);
+        let look = widgets::button(&mut c, t, f, y + t.m.dp(24.0), l.pick(texts::relabel::LOOK));
+        out.push(Hit { rect: look, action: Action::LookRelabel });
+        return Frame::new(t, fit(c, t, look.y + look.h), out, title, top);
     };
     let repair = Verb::of(&crate::app::PartKind::Repair);
-    let heading = match &job.outcome {
-        None => repair.going(l),
-        Some(JobEnd::Done) => repair.complete(l),
-        Some(JobEnd::Stopped) => l.pick(texts::common::STOPPED).into(),
-        Some(JobEnd::Failed(_)) => repair.failed(l),
+    let heading = match (&job.outcome, job.phase, job.found) {
+        (None, RelabelPhase::Fix, _) => repair.going(l),
+        (None, RelabelPhase::Look, None) => l.pick(texts::relabel::LOOKING).to_string(),
+        (None, RelabelPhase::Look, Some(_)) => l.pick(texts::relabel::LOOKED).to_string(),
+        (Some(JobEnd::Done), _, _) => repair.complete(l),
+        (Some(JobEnd::Stopped), _, _) => l.pick(texts::common::STOPPED).into(),
+        (Some(JobEnd::Failed(_)), _, _) => repair.failed(l),
     };
     let detail = match (job.total, job.checked) {
-        (0, _) if job.outcome.is_none() => l.pick(texts::installing::GETTING_READY).to_string(),
+        (0, _) if job.outcome.is_none() && job.found.is_none() => l.pick(texts::installing::GETTING_READY).to_string(),
         (total, checked) => texts::relabel::checked(l, checked, total),
     };
     let y = widgets::progress_card(&mut c, t, f, top, &heading, &detail, Some(share(job.checked, job.total)));
+    // What a look found is the page's to say, and then whether to repair it.
+    if let Some(found) = job.found {
+        let y = if found == 0 {
+            widgets::footnote(&mut c, t, f, y, l.pick(texts::relabel::NOTHING_NEEDED))
+        } else {
+            let y = widgets::footnote(&mut c, t, f, y, &texts::relabel::found(l, found));
+            let y = widgets::footnote(&mut c, t, f, y, l.pick(texts::relabel::LOG_NOTE));
+            let fix = widgets::button(&mut c, t, f, y + t.m.dp(24.0), l.pick(texts::relabel::FIX));
+            out.push(Hit { rect: fix, action: Action::FixRelabel });
+            fix.y + fix.h
+        };
+        let finish = widgets::list(&mut c, t, f, y + t.m.card_gap, &[Row::new(l.pick(texts::common::DONE)).trail(Trail::None)]);
+        out.extend(hits(&finish.rows, &[Action::Back]));
+        return Frame::new(t, fit(c, t, finish.bottom), out, title, top);
+    }
     match &job.outcome {
         None => {
             let label = l.pick(if job.stopping { texts::common::STOPPING } else { texts::common::STOP });

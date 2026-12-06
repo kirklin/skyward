@@ -2279,7 +2279,7 @@ impl Pages<'_> {
         for ev in told {
             match ev {
                 filework::Event::Progress(p) => self.app.file_progress((p.bytes, p.total_bytes), (p.entries, p.total_entries)),
-                filework::Event::Relabeling(_) => unreachable!("work on files gives no labels"),
+                filework::Event::Relabeling(_) | filework::Event::Looked(_) => unreachable!("work on files gives no labels"),
                 filework::Event::Ended(end) => {
                     self.app.file_job_ended(job_end(end), now);
                     worked = true;
@@ -2302,6 +2302,7 @@ impl Pages<'_> {
             match ev {
                 filework::Event::Relabeling(p) => self.app.relabel_progress(p.checked, p.total, p.changed),
                 filework::Event::Progress(_) => unreachable!("relabeling moves no bytes"),
+                filework::Event::Looked(found) => self.app.relabel_looked(found, now),
                 filework::Event::Ended(end) => {
                     self.app.relabel_ended(job_end(end), now);
                     relabeled = true;
@@ -2953,6 +2954,7 @@ impl Pages<'_> {
                 self.app.file_job_started(FileTask::Delete { path });
             }
             Effect::StopJob => self.worker.as_ref().context("there is no work on files to stop")?.stop(),
+            Effect::LookRelabel => self.look(now)?,
             Effect::Relabel => self.relabel(now)?,
             Effect::StopRelabel => self.relabeler.as_ref().context("there is no relabeling to stop")?.stop(),
             // Partitions that cannot be read are the page's to say.
@@ -3218,18 +3220,42 @@ impl Pages<'_> {
     /// the page's to report, with what to do first.
     fn relabel(&mut self, now: u64) -> Result<()> {
         ensure!(self.relabeler.is_none(), "relabeling is under way already");
-        let slot = skyward_vab::current_slot()?.context("not an A/B phone")?;
-        match relabel::rule_files(slot) {
-            Ok(rules) => {
-                self.relabeler = Some(filework::Worker::start(filework::Task::Relabel { rules })?);
-                self.app.relabel_started();
-            }
-            Err(e) => match e.downcast_ref::<relabel::Unmounted>() {
-                Some(relabel::Unmounted(base)) => self.app.report(&skyward_ui::fmt::mount_first(self.app.state.lang, base), now),
-                None => self.app.report(&skyward_ui::fmt::rules_unread(self.app.state.lang, &format!("{e:#}")), now),
-            },
+        if let Some(rules) = self.rules(now)? {
+            self.relabeler = Some(filework::Worker::start(filework::Task::Relabel { rules })?);
+            self.app.relabel_started();
         }
         Ok(())
+    }
+
+    /// Look at the data partition's files without changing any, so that the
+    /// page says whether there is anything to repair. The rules are the
+    /// same as a repair reads, and a partition that keeps them unmounted is
+    /// reported the same way.
+    fn look(&mut self, now: u64) -> Result<()> {
+        ensure!(self.relabeler.is_none(), "the labels are being looked at already");
+        if let Some(rules) = self.rules(now)? {
+            self.relabeler = Some(filework::Worker::start(filework::Task::Look { rules })?);
+            self.app.relabel_looking();
+        }
+        Ok(())
+    }
+
+    /// The rules the installed system labels its files by, or none where a
+    /// partition that keeps some is not mounted: the page is told why, with
+    /// what to do first.
+    fn rules(&mut self, now: u64) -> Result<Option<Vec<std::path::PathBuf>>> {
+        let slot = skyward_vab::current_slot()?.context("not an A/B phone")?;
+        match relabel::rule_files(slot) {
+            Ok(rules) => Ok(Some(rules)),
+            Err(e) => {
+                let said = match e.downcast_ref::<relabel::Unmounted>() {
+                    Some(relabel::Unmounted(base)) => skyward_ui::fmt::mount_first(self.app.state.lang, base),
+                    None => skyward_ui::fmt::rules_unread(self.app.state.lang, &format!("{e:#}")),
+                };
+                self.app.report(&said, now);
+                Ok(None)
+            }
+        }
     }
 
     /// Repair the filesystem of the partition `name`, or make it afresh.

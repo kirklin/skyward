@@ -542,6 +542,12 @@ merging_note = "Partisi di super tidak di-flash sampai penggabungan selesai. Pen
 cant_go_back = "Setelah digabungkan, sistem sebelum update tidak dapat dikembalikan."
 
 [relabel]
+look = "Cari masalah konteks SELinux"
+looking = "Mencari masalah konteks SELinux…"
+looked = "Konteks berkas sudah diperiksa"
+found = "{found} entri memiliki konteks yang tidak diberikan aturan sistem kepadanya."
+fix = "Perbaiki konteks ini"
+log_note = "Kesalahan yang ditemukan ada di sdcard/Skyward/logs/SELinux.log."
 rules_unread = "Tidak dapat membaca aturan SELinux sistem: {why}"
 what = "Memberi file di partisi data konteks SELinux sesuai aturan sistem yang terinstal. Data aplikasi tetap seperti semula."
 data_erased = "Partisi data sudah dihapus."

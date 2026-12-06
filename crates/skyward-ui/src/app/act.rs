@@ -243,6 +243,17 @@ impl App {
                     return vec![Effect::StopJob];
                 }
             }
+            // The labels are looked at first, and repaired only where what
+            // was found is the owner's to see.
+            Action::LookRelabel | Action::FixRelabel => {
+                let fix = action == Action::FixRelabel;
+                match self.state.data {
+                    Data::Open | Data::Locked { .. } => return vec![if fix { Effect::Relabel } else { Effect::LookRelabel }],
+                    Data::Opening => self.say(l.pick(DATA_OPENING), now),
+                    Data::Erased => self.say(l.pick(DATA_ERASED), now),
+                    Data::Closed | Data::Failed(_) => self.say(l.pick(texts::toast::OPEN_DATA_FIRST), now),
+                }
+            }
             Action::StopRelabel => {
                 let job = self.state.relabel.as_mut().expect("only work under way is stopped");
                 if job.outcome.is_none() && !job.stopping {

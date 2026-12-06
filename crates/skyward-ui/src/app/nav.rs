@@ -212,7 +212,7 @@ impl App {
                 self.state.job = None;
             }
             Screen::Relabel => {
-                if self.state.relabel.as_ref().is_some_and(|j| j.outcome.is_none()) {
+                if self.state.relabel.as_ref().is_some_and(|j| j.outcome.is_none() && j.found.is_none()) {
                     self.say(l.pick(WAIT_OR_STOP), now);
                     return false;
                 }

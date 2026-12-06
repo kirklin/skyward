@@ -551,6 +551,12 @@ merging_note = "Partycje w super nie są flashowane do zakończenia scalania. Po
 cant_go_back = "Po scaleniu nie da się wrócić do systemu sprzed aktualizacji."
 
 [relabel]
+look = "Znajdź problemy z kontekstem SELinux"
+looking = "Szukanie problemów z kontekstem SELinux…"
+looked = "Konteksty plików zostały sprawdzone"
+found = "{found} wpisów ma kontekst, którego nie dają im reguły systemu."
+fix = "Napraw te konteksty"
+log_note = "Znalezione błędy są w sdcard/Skyward/logs/SELinux.log."
 rules_unread = "Nie udało się odczytać reguł SELinux systemu: {why}"
 what = "Nadaje plikom na partycji data konteksty SELinux zgodne z regułami zainstalowanego systemu. Dane aplikacji pozostają bez zmian."
 data_erased = "Partycja data została wyczyszczona."

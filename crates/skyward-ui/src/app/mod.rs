@@ -380,6 +380,11 @@ pub enum Action {
     AskDelete,
     /// How to go on when a name is taken where an entry goes.
     Resolve(ClashChoice),
+    /// Look for entries whose SELinux context the installed system's rules
+    /// do not give them, without changing any.
+    LookRelabel,
+    /// Give the entries a look found the contexts the rules give them.
+    FixRelabel,
     /// Stop giving the data partition's files their labels.
     StopRelabel,
     /// Open the page of the filesystem page's partition at this place.
@@ -600,6 +605,10 @@ pub enum Effect {
     Delete(String),
     /// Stop the work on files under way.
     StopJob,
+    /// Look at the data partition's files for SELinux contexts the rules do
+    /// not give them, telling how it goes with [`App::relabel_looking`],
+    /// [`App::relabel_progress`] and [`App::relabel_looked`].
+    LookRelabel,
     /// Give the data partition's files the SELinux labels the installed
     /// system's rules give them, telling how it goes with
     /// [`App::relabel_started`], [`App::relabel_progress`] and

@@ -545,6 +545,12 @@ merging_note = "Phân vùng trong super chỉ được flash sau khi hợp nhấ
 cant_go_back = "Sau khi hợp nhất, không thể trở về hệ thống trước bản cập nhật."
 
 [relabel]
+look = "Tìm lỗi ngữ cảnh SELinux"
+looking = "Đang tìm lỗi ngữ cảnh SELinux…"
+looked = "Đã xem ngữ cảnh của các tệp"
+found = "{found} mục có ngữ cảnh mà quy tắc của hệ thống không dành cho chúng."
+fix = "Sửa các ngữ cảnh này"
+log_note = "Các lỗi tìm thấy nằm trong sdcard/Skyward/logs/SELinux.log."
 rules_unread = "Không đọc được quy tắc SELinux của hệ thống: {why}"
 what = "Đặt cho các tệp trong phân vùng data ngữ cảnh SELinux theo quy tắc của hệ thống đã cài. Dữ liệu ứng dụng được giữ nguyên."
 data_erased = "Phân vùng data đã bị xóa."

@@ -542,6 +542,12 @@ merging_note = "マージが完了するまで、super 内のパーティショ�
 cant_go_back = "マージ後は、アップデート前のシステムに戻せません。"
 
 [relabel]
+look = "SELinux コンテキストの問題を探す"
+looking = "SELinux コンテキストの問題を探しています…"
+looked = "ファイルのコンテキストを調べました"
+found = "{found} 件がシステムの規則と異なるコンテキストを持っています。"
+fix = "これらのコンテキストを修復"
+log_note = "見つかったエラーは sdcard/Skyward/logs/SELinux.log にあります。"
 rules_unread = "システムの SELinux ルールを読み取れませんでした：{why}"
 what = "インストール済みシステムのルールに従って、data パーティション内のファイルに SELinux コンテキストを設定し直します。アプリのデータは変更されません。"
 data_erased = "data パーティションは消去されました。"

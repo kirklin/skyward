@@ -548,6 +548,12 @@ merging_note = "As partições em super não são flashadas até o fim da mescla
 cant_go_back = "Depois da mesclagem, não é possível voltar ao sistema anterior à atualização."
 
 [relabel]
+look = "Procurar erros de contexto do SELinux"
+looking = "Procurando erros de contexto do SELinux…"
+looked = "Os contextos dos arquivos foram verificados"
+found = "{found} entradas têm um contexto que as regras do sistema não lhes dão."
+fix = "Corrigir estes contextos"
+log_note = "Os erros encontrados estão em sdcard/Skyward/logs/SELinux.log."
 rules_unread = "Falha ao ler as regras SELinux do sistema: {why}"
 what = "Dá aos arquivos da partição data os contextos SELinux definidos pelas regras do sistema instalado. Os dados de apps ficam como estão."
 data_erased = "A partição data foi limpa."

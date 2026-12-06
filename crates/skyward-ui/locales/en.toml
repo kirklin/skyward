@@ -623,6 +623,12 @@ merging_note = "Partitions in super aren't flashed until it merges. Merging goes
 cant_go_back = "Once merged, the system from before the update can't come back."
 
 [relabel]
+look = "Find SELinux context problems"
+looking = "Looking for SELinux context problems…"
+looked = "The files' contexts have been looked at"
+found = "{found} entries carry a context the system's rules do not give them."
+fix = "Fix these contexts"
+log_note = "The errors found are listed in sdcard/Skyward/logs/SELinux.log."
 rules_unread = "Couldn't read the system's SELinux rules: {why}"
 what = "Gives the files in the data partition the SELinux contexts the installed system's rules give them. App data stays as it is."
 data_erased = "The data partition was wiped."

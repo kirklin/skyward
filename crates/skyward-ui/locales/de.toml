@@ -545,6 +545,12 @@ merging_note = "Partitionen in super werden erst nach dem Merge geflasht. Der Me
 cant_go_back = "Nach dem Merge gibt es keinen Weg zurück zum System vor dem Update."
 
 [relabel]
+look = "SELinux-Kontextfehler suchen"
+looking = "SELinux-Kontextfehler werden gesucht…"
+looked = "Die Kontexte der Dateien wurden geprüft"
+found = "{found} Einträge tragen einen Kontext, den die Regeln des Systems ihnen nicht geben."
+fix = "Diese Kontexte reparieren"
+log_note = "Die gefundenen Fehler stehen in sdcard/Skyward/logs/SELinux.log."
 rules_unread = "Die SELinux-Regeln des Systems konnten nicht gelesen werden: {why}"
 what = "Gibt den Dateien in der data-Partition die SELinux-Kontexte, die die Regeln des installierten Systems für sie vorsehen. App-Daten bleiben unverändert."
 data_erased = "Die data-Partition wurde gelöscht."

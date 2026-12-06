@@ -548,6 +548,12 @@ merging_note = "Le partizioni in super non vengono flashate finché l'unione non
 cant_go_back = "Dopo l'unione non si può tornare al sistema precedente all'aggiornamento."
 
 [relabel]
+look = "Cerca errori di contesto SELinux"
+looking = "Ricerca degli errori di contesto SELinux…"
+looked = "I contesti dei file sono stati esaminati"
+found = "{found} voci hanno un contesto che le regole del sistema non danno loro."
+fix = "Correggi questi contesti"
+log_note = "Gli errori trovati sono in sdcard/Skyward/logs/SELinux.log."
 rules_unread = "Impossibile leggere le regole SELinux del sistema: {why}"
 what = "Assegna ai file nella partizione data i contesti SELinux previsti dalle regole del sistema installato. I dati delle app restano invariati."
 data_erased = "La partizione data è stata cancellata."

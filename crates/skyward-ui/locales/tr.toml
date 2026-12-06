@@ -545,6 +545,12 @@ merging_note = "Birleştirme bitene kadar super içindeki bölümler flashlanmaz
 cant_go_back = "Birleştirildikten sonra güncelleme öncesindeki sisteme dönülemez."
 
 [relabel]
+look = "SELinux bağlam sorunlarını bul"
+looking = "SELinux bağlam sorunları aranıyor…"
+looked = "Dosyaların bağlamlarına bakıldı"
+found = "{found} öğe, sistemin kurallarının vermediği bir bağlam taşıyor."
+fix = "Bu bağlamları onar"
+log_note = "Bulunan hatalar sdcard/Skyward/logs/SELinux.log içinde."
 rules_unread = "Sistemin SELinux kuralları okunamadı: {why}"
 what = "Yüklü sistemin kurallarına göre data bölümündeki dosyalara SELinux bağlamlarını yeniden verir. Uygulama verileri olduğu gibi kalır."
 data_erased = "data bölümü temizlendi."

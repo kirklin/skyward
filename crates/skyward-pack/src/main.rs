@@ -358,12 +358,12 @@ fn main() -> Result<()> {
 /// The partition a recovery is made on, as a full update package names it.
 const RECOVERY: &str = "recovery";
 
-/// The screen the stock recovery drew, which a recovery that draws its own
-/// leaves out: the pictures under `res` and the libraries only that screen
-/// loaded. `libpng` is here because the two libraries above are its only
-/// users. `libtinyxml2` and `librecovery_updater` are not, though only the
-/// stock screen loads them through those two: `libvintf` needs the first
-/// and `libboot_control_qti`, which keeps the slots, the second.
+/// The screen the stock recovery drew: the pictures under `res` and the
+/// libraries it loaded. A recovery that draws its own may be tempted to
+/// leave them out, but they are not its alone: the phone shows the stock
+/// screen again on the way back from a restart, and `libpng` is in the chain
+/// the vendor's wpa_supplicant links. Pruning these broke WiFi and left the
+/// screen dark after a restart on the dada, so a device has to ask for it.
 const STOCK_UI: [&str; 4] = ["res", "system/lib64/librecovery_ui.so", "system/lib64/librecovery_ui_ext.so", "system/lib64/libpng.so"];
 
 /// Patch the boot image at `image` with KernelSU, for the kernel module

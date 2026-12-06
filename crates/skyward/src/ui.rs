@@ -1772,6 +1772,17 @@ impl<'a> Pages<'a> {
                 wlan_worker(&self.wlan)?.send(wlan::Command::On);
             }
         }
+        // The code kept at a start before opens the phone's own files here,
+        // before anything waits on them: the pages find them open, and what
+        // the system asked for finds its package. A start with nothing kept
+        // opens nothing, and the decrypt page asks as it did.
+        if self.decryptor.is_none()
+            && self.app.state.secrets.credential.is_some()
+            && !self.app.state.data.storage_open()
+        {
+            skyward_sys::kmsg("opening the data partition with the code kept from a start before")?;
+            self.decryptor = Some(Decryptor::start(decrypt::Job::Open)?);
+        }
         self.scanned_at = Instant::now();
         self.app.state.update_server = cfg.update.is_some();
         self.drive_at = Instant::now();

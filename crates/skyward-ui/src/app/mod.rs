@@ -1124,6 +1124,10 @@ fn keyboard_strip(t: &Theme, frame: &Frame) -> (Canvas, i32) {
 
 pub struct App {
     pub state: State,
+    /// The password sent for a network, and to which, until the WLAN says how
+    /// joining went. It is kept of the settings only where the network took
+    /// it.
+    pending: Option<wlan::Pending>,
     /// The pages open, the one shown last: each with how far it is
     /// scrolled and where the keys are on it.
     stack: Vec<(Screen, f32, Focus)>,

@@ -431,9 +431,9 @@ impl App {
                     Security::Enterprise => self.say(l.pick(texts::toast::ENTERPRISE_UNSUPPORTED), now),
                     s if s.password() => self.ask_password(network),
                     _ => {
-                        // What is joined is kept, to be joined again at a
-                        // start after.
-                        self.keep_network(network.ssid.clone(), network.name.clone(), network.security, String::new());
+                        // What joins is kept, to be joined again at a start
+                        // after.
+                        self.pend(network.ssid.clone(), network.name.clone(), network.security, String::new());
                         return vec![Effect::JoinWlan {
                             ssid: network.ssid,
                             name: network.name,
@@ -680,7 +680,7 @@ impl App {
                         Some(why) => self.say(why, now),
                         None => {
                             let password = Secret(std::mem::take(&mut self.state.password));
-                            self.keep_network(network.ssid.clone(), network.name.clone(), network.security, password.0.clone());
+                            self.pend(network.ssid.clone(), network.name.clone(), network.security, password.0.clone());
                             let mut fx = self.back(now);
                             fx.push(Effect::JoinWlan { ssid: network.ssid, name: network.name, security: network.security, password });
                             return fx;
@@ -711,7 +711,7 @@ impl App {
                                 true => Secret(std::mem::take(&mut self.state.password)),
                                 false => Secret::default(),
                             };
-                            self.keep_network(name.clone().into_bytes(), name.clone(), security, password.0.clone());
+                            self.pend(name.clone().into_bytes(), name.clone(), security, password.0.clone());
                             let mut fx = self.back(now);
                             fx.push(Effect::JoinWlan { ssid: name.clone().into_bytes(), name, security, password });
                             return fx;

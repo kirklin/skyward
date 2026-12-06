@@ -42,6 +42,20 @@ Skyward 是使用 Rust 编写的 recovery，从零开始编写。
 
 ![系统、应用、照片和 IMEI 都可以备份](slides/zh-CN/out/06-backup.png)
 
+备份放在 `Skyward/backups/<名字>/` 里，`backup.toml` 记录每一部分、大小和 SHA-256。每一部分是一个 tar 流，按 1 GiB 切成 `<部分>.000`、`<部分>.001`……（FAT 装不下 4 GiB 的文件，取 1 GiB 稳妥）；勾了压缩的部分是 LZ4 frame。
+
+所以电脑上不需要 Skyward 也能打开，`tar` 和 `lz4` 就够：
+
+```sh
+cat data.0* > data.tar.lz4
+lz4 -d data.tar.lz4 data.tar
+tar -xf data.tar -C 解压到的地方
+```
+
+没有勾压缩的部分去掉 `lz4` 那一步，直接用 `cat` 的结果当 tar。分卷要按序拼接，`data.0*` 的顺序就是写入的顺序。
+
+属主、权限、时间和 SELinux 标签在 tar 的 pax 扩展头里（`SCHILY.xattr.*`），GNU tar 解开时保留；其他工具可能只取文件内容，标签和属主留不下。
+
 ### 文件管理
 
 ![在 Skyward 中管理手机里的文件](slides/zh-CN/out/07-files.png)

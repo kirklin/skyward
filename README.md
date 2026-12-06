@@ -54,6 +54,26 @@ merged, super and the logical partitions in it are not flashed.
 
 ![Back up the system, apps, photos and IMEI](slides/en/out/06-backup.png)
 
+A backup is kept in `Skyward/backups/<name>/`, with `backup.toml` recording each part,
+its size and its SHA-256. A part is a tar stream cut into `<part>.000`, `<part>.001`
+and on at 1 GiB, which FAT takes where 4 GiB it would not; a part that
+was compressed is an LZ4 frame.
+
+So a computer opens one without Skyward, needing only `tar` and `lz4`:
+
+```sh
+cat data.0* > data.tar.lz4
+lz4 -d data.tar.lz4 data.tar
+tar -xf data.tar -C where-it-goes
+```
+
+A part that was not compressed skips `lz4`, and the `cat` of it is the tar itself.
+The pieces are joined in order, which is the order they were written in.
+
+The owner, permissions, times and SELinux label are in the tar's pax extended headers
+(`SCHILY.xattr.*`), which GNU tar keeps on the way out. Other tools may take the file
+contents alone, leaving the labels and owners behind.
+
 ### File manager
 
 ![Manage the phone's files in Skyward](slides/en/out/07-files.png)

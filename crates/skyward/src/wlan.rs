@@ -70,6 +70,11 @@ pub enum Command {
     Leave,
 }
 
+/// How often a kept network is joined again by itself before it is left
+/// alone until it is chosen again: a network that comes back into range is
+/// joined once more, one that keeps failing is not tried for ever.
+const JOINS: u8 = 3;
+
 /// A network the WLAN joins again by itself: one kept from a start before,
 /// and one joined now, with what was typed for it.
 #[derive(Clone)]
@@ -120,7 +125,7 @@ impl Worker {
         let (inbox, asked) = worker::telling().context("make the WLAN thread's inbox")?;
         let back = inbox.clone();
         let worker = worker::Worker::start("wlan", move |tell| {
-            let mut s = Station { cfg, modules, libraries, servers, state: Wlan::default(), kept, running: None, back, tell };
+            let mut s = Station { cfg, modules, libraries, servers, state: Wlan::default(), kept, tries: Vec::new(), running: None, back, tell };
             s.run(&asked);
         })?;
         Ok(Worker { inbox, worker })
@@ -215,6 +220,9 @@ struct Station {
     state: Wlan,
     /// The networks joined again by itself, the one kept last at the end.
     kept: Vec<Kept>,
+    /// How often each of them has been joined again by itself since it was
+    /// chosen, which is not once the phone keeps a network it cannot reach.
+    tries: Vec<(Vec<u8>, u8)>,
     running: Option<Running>,
     /// What a thread asking for an address, or looking how far the
     /// network reaches, answers to: the thread's own inbox.
@@ -275,13 +283,10 @@ impl Station {
             }
             Command::Join { ssid, name, security, password } => {
                 self.remember(Kept { ssid: ssid.clone(), name: name.clone(), security, password: password.clone() });
-                self.unaddress();
-                let mut joined = Joined { ssid, name, security, stage: Stage::Joining };
-                if let Err(e) = self.join(&joined, &password) {
-                    let _ = skyward_sys::kmsg(&format!("joining {} failed: {e:#}", joined.name));
-                    joined.stage = Stage::Failed;
-                }
-                self.state.joined = Some(joined);
+                // A network the pages join is one the user chose: what it took
+                // to join it again by itself starts over.
+                self.tries.retain(|(kept, _)| kept != &ssid);
+                self.start_join(ssid, name, security, password);
             }
             Command::Leave => {
                 self.unaddress();
@@ -426,17 +431,50 @@ impl Station {
         Ok(())
     }
 
-    /// Join the network kept that is in range, where none is joined or being
-    /// joined: the one kept last is tried first.
+    /// Join the network kept that is in range and has not been tried too
+    /// often, where none is joined or being joined: the one kept last is
+    /// tried first.
     fn join_kept(&mut self) {
         if self.state.joined.is_some() {
             return;
         }
         let Some(r) = &self.running else { return };
-        let kept = self.kept.iter().rev().find(|kept| r.found.iter().any(|bss| bss.ssid == kept.ssid));
+        let kept = self.kept.iter().rev().find(|kept| {
+            self.tries_of(&kept.ssid) < JOINS && r.found.iter().any(|bss| bss.ssid == kept.ssid)
+        });
         let Some(kept) = kept.cloned() else { return };
-        let _ = skyward_sys::kmsg(&format!("joining {} again, as it was joined before", kept.name));
-        self.command(Command::Join { ssid: kept.ssid, name: kept.name, security: kept.security, password: kept.password });
+        let left = self.tried(&kept.ssid);
+        let _ = skyward_sys::kmsg(&format!("joining {} again, as it was joined before ({left} of {JOINS} left)", kept.name));
+        self.start_join(kept.ssid, kept.name, kept.security, kept.password);
+    }
+
+    /// How often `ssid` has been joined again by itself since it was chosen.
+    fn tries_of(&self, ssid: &[u8]) -> u8 {
+        self.tries.iter().find(|(kept, _)| kept == ssid).map_or(0, |(_, n)| *n)
+    }
+
+    /// `ssid` is joined again by itself once more: how many tries are left of
+    /// it.
+    fn tried(&mut self, ssid: &[u8]) -> u8 {
+        if let Some((_, n)) = self.tries.iter_mut().find(|(kept, _)| kept == ssid) {
+            *n = n.saturating_add(1);
+            JOINS.saturating_sub(*n)
+        } else {
+            self.tries.push((ssid.to_vec(), 1));
+            JOINS - 1
+        }
+    }
+
+    /// Join `ssid` with `password`, told to the supplicant: what the pages
+    /// ask for, and what a kept network is joined with again.
+    fn start_join(&mut self, ssid: Vec<u8>, name: String, security: Security, password: String) {
+        self.unaddress();
+        let mut joined = Joined { ssid, name, security, stage: Stage::Joining };
+        if let Err(e) = self.join(&joined, &password) {
+            let _ = skyward_sys::kmsg(&format!("joining {} failed: {e:#}", joined.name));
+            joined.stage = Stage::Failed;
+        }
+        self.state.joined = Some(joined);
     }
 
     fn joining(&mut self, told: &Told) {
@@ -473,6 +511,7 @@ impl Station {
     /// The network `ssid` is not joined again by itself.
     fn forget(&mut self, ssid: &[u8]) {
         self.kept.retain(|kept| kept.ssid != ssid);
+        self.tries.retain(|(kept, _)| kept != ssid);
     }
 
     /// Ask the network for an address, on a thread of its own.

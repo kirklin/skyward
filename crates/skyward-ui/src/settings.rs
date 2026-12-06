@@ -602,6 +602,22 @@ mod tests {
     }
 
     #[test]
+    fn a_module_turned_off_stays_off_through_the_file() {
+        let mut state = State::default();
+        state.addons_off.insert("download".to_string());
+        state.addons_off.insert("view".to_string());
+        let text = Settings::of(&state).text();
+        let back = Settings::read(&text).unwrap();
+        let mut restored = State::default();
+        back.apply(&mut restored);
+        assert_eq!(restored.addons_off, state.addons_off, "the switches come back from the file");
+        assert!(restored.addons_off.contains("download"));
+        assert!(restored.addons_off.contains("view"));
+        // A module not named in the file is on.
+        assert!(!restored.addons_off.contains("other"));
+    }
+
+    #[test]
     fn a_file_that_could_not_be_read_is_left_alone_until_its_place_is_made_afresh() {
         let mut keeper = Keeper::new(&Kept::Unreadable);
         let dark = Settings { dark: true, ..Settings::default() };

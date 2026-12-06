@@ -1182,6 +1182,12 @@ pub fn search_bar_held(c: &mut Canvas, t: &Theme, r: Rect) {
     c.fill_round_rect(r.x, r.y, r.w, r.h, r.h / 2.0, t.pal.button_press);
 }
 
+/// The home page's search bar in `r` while the search it opens is shown
+/// beside the list: tinted as the row of the page shown is.
+pub fn search_bar_active(c: &mut Canvas, t: &Theme, r: Rect) {
+    c.fill_round_rect(r.x, r.y, r.w, r.h, r.h / 2.0, active_tint(t));
+}
+
 fn draw_disc(c: &mut Canvas, r: Rect, color: Rgba) {
     let (cx, cy) = r.centre();
     c.fill_circle(cx, cy, r.w / 2.0, color);
@@ -1814,11 +1820,15 @@ const ROUND_MARK_W: f32 = 4.0;
 const ROUND_MARK_H: f32 = 7.5;
 const ROUND_MARK_STROKE: f32 = 1.7;
 
+/// The tint laid over what the list of pages marks as shown beside it.
+fn active_tint(t: &Theme) -> Rgba {
+    t.pal.accent.with_alpha(if t.dark { 52 } else { 28 })
+}
+
 fn draw_active_pill(c: &mut Canvas, t: &Theme, card_x: f32, row_y: f32, card_w: f32, row_h: f32) {
     let m = &t.m;
-    let alpha = if t.dark { 52 } else { 28 };
     let r = (m.card_radius - m.dp(4.0)).max(0.0);
-    c.fill_round_rect(card_x + m.dp(4.0), row_y + m.dp(3.0), card_w - m.dp(8.0), row_h - m.dp(6.0), r, t.pal.accent.with_alpha(alpha));
+    c.fill_round_rect(card_x + m.dp(4.0), row_y + m.dp(3.0), card_w - m.dp(8.0), row_h - m.dp(6.0), r, active_tint(t));
 }
 
 /// A flat settings card holding `rows`.

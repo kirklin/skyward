@@ -273,6 +273,7 @@ impl App {
     /// Compose the left navigation sidebar onto `sp.canvas`.
     pub(super) fn compose_sidebar(&mut self, f: &Fonts, info: &DeviceInfo, now: u64) {
         let desired_active = self.sidebar_active();
+        let searching = self.stack.get(1).is_some_and(|&(s, _, _)| s == Screen::Search);
         let t = self.sidebar_theme();
         let m = t.m;
         let dark = self.state.dark;
@@ -357,6 +358,14 @@ impl App {
         if frame.header {
             let level = (1.0 - frame.title_lift(scroll) / m.dp(TITLE_FADE_DP)).clamp(0.0, 1.0);
             draw_faded(out, big, 0.0, -frame.title_lift(offset), t.pal.text, level, (1.0 - level) * m.dp(TITLE_BLUR_DP));
+        }
+        // The search bar is marked as a row is while the pane beside the
+        // list shows the search it opens.
+        if searching {
+            let r = frame.hits.iter().find(|h| h.action == Action::Open(Screen::Search)).expect("the list has its search bar").rect;
+            if let Some(r) = frame.shown(r, offset) {
+                widgets::search_bar_active(out, &t, r);
+            }
         }
         if let Some(a) = pressing {
             let r = frame.hits.iter().find(|h| h.action == a).expect("search bar held").rect;
@@ -1143,6 +1152,31 @@ mod tests {
         assert!(at(&mid, 5, TH / 2) < at(&settled, 5, TH / 2), "split view is dimmed under sliding decrypt page");
         assert_eq!(at(&mid, front + 5, TH / 2), at(&decrypt, 5, TH / 2), "outgoing decrypt edge slides over split view");
         assert!(at(&mid, front + 5, TH - 3) < at(&decrypt, 5, TH - 3), "rounded fullscreen corner reveals dimmed split view behind");
+    }
+
+    #[test]
+    fn the_sidebar_search_bar_is_marked_while_the_search_shows() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, TW, TH, TPPD);
+        let mut out = Canvas::new(TW, TH);
+        app.compose(&mut out, &f, &i, "12:00", 0);
+        let bar = app.split.as_ref().unwrap().frame.as_ref().unwrap().hits.iter().find(|h| h.action == Action::Open(Screen::Search)).unwrap().rect;
+        // Past the bar's words, where only the bar itself is drawn.
+        let (x, y) = (bar.x + bar.w - bar.h, bar.centre().1);
+        let blue = |c: &Canvas| {
+            let k = ((y as u32 * TW + x as u32) * 4) as usize;
+            c.data[k + 2] as i32 - c.data[k] as i32
+        };
+        let plain = blue(&out);
+
+        app.open_from_sidebar(Screen::Search, 100);
+        app.compose(&mut out, &f, &i, "12:00", 2000);
+        assert_eq!(app.sidebar_active(), None, "no row is the search's");
+        assert!(blue(&out) > plain, "the bar takes the accent's tint");
+
+        app.open_from_sidebar(Screen::Settings, 3000);
+        app.compose(&mut out, &f, &i, "12:00", 5000);
+        assert_eq!(blue(&out), plain);
     }
 
     #[test]

@@ -1419,5 +1419,5 @@ based = "Skyward 由 Kirk Lin 编写；本版本由 FurryXinkong 基于 Skyward 
 
 [credits]
 title = "贡献者"
-thanks = "感谢以下贡献者为 Skyward 的开发提供了不同程度的帮助（排名顺序不分先后）"
+thanks = "感谢下列开发者为 Skyward 开发出了不同的功能"
 reference = "模块的组织方式参考了 @Rinrroy/skyward-plugins 的做法。"

@@ -1649,8 +1649,13 @@ impl App {
     }
 
     /// Whether the About page's field is on screen, moving.
+    /// Whether the field is on screen, moving: under the credits page it
+    /// moves however far the page is scrolled, since it runs that whole
+    /// screen; the About page's sits at the top and leaves as it goes.
     fn glowing(&self) -> bool {
-        self.glow.is_some() && self.display_on && self.top().1 < self.theme().m.dp(ABOUT_FIELD_DP)
+        self.glow.is_some()
+            && self.display_on
+            && (self.screen() == Screen::Credits || self.top().1 < self.theme().m.dp(ABOUT_FIELD_DP))
     }
 
     /// Whether the bar's title and the bar belong over the rendered page

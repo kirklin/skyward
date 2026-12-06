@@ -1592,5 +1592,5 @@ based = "Skyward is Kirk Lin's work. This build was made from Skyward 0.5.1 by F
 
 [credits]
 title = "Contributors"
-thanks = "Thanks to these contributors for helping Skyward in ways small and large, in no particular order."
+thanks = "Thanks to the developers below for the features they built into Skyward."
 reference = "How a module is put together follows the pattern of @Rinrroy/skyward-plugins."

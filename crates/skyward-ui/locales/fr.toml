@@ -1433,5 +1433,5 @@ based = "Skyward est l'œuvre de Kirk Lin. Cette compilation a été réalisée 
 
 [credits]
 title = "Contributeurs"
-thanks = "Merci à ces contributeurs d'avoir aidé Skyward, peu ou beaucoup, sans ordre particulier."
+thanks = "Merci aux développeurs ci-dessous pour les différentes fonctions qu'ils ont créées dans Skyward."
 reference = "L'organisation d'un module suit le modèle de @Rinrroy/skyward-plugins."

@@ -39,6 +39,10 @@ pub mod ramdisk {
     /// kernel module interface the image carries one for.
     pub const KSU: &str = "skyward/ksu";
 
+    /// The modules the image carries: read-only, always there, and not the
+    /// owner's to take away.
+    pub const MODULES: &str = "system/skyward/module";
+
     /// Whether the running root is Skyward's recovery ramdisk.
     pub fn in_recovery() -> bool {
         std::path::Path::new("/").join(CONFIG).exists()

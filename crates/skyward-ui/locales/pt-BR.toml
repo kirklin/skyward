@@ -1443,6 +1443,7 @@ title = "Colaboradores"
 thanks = "Agradecemos aos desenvolvedores abaixo pelas diferentes funções que criaram no Skyward."
 
 [modules]
+builtin = "Incluído no recovery"
 running = "Em execução…"
 nothing = "Não imprimiu nada."
 ended = "Terminou."

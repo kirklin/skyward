@@ -1429,6 +1429,7 @@ title = "贡献者"
 thanks = "感谢下列开发者为 Skyward 开发出了不同的功能"
 
 [modules]
+builtin = "recovery 内置"
 running = "正在运行…"
 nothing = "它没有输出任何内容。"
 ended = "已结束。"

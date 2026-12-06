@@ -1429,6 +1429,7 @@ title = "コントリビューター"
 thanks = "以下の開発者が Skyward にさまざまな機能をもたらしました。"
 
 [modules]
+builtin = "Recovery に同梱"
 running = "実行中…"
 nothing = "何も出力していません。"
 ended = "終了しました。"

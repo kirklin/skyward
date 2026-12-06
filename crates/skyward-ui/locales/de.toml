@@ -1436,6 +1436,7 @@ title = "Mitwirkende"
 thanks = "Dank an die Entwickler unten für die verschiedenen Funktionen, die sie in Skyward gebaut haben."
 
 [modules]
+builtin = "Vom Recovery mitgebracht"
 running = "Läuft…"
 nothing = "Es hat nichts ausgegeben."
 ended = "Es ist beendet."

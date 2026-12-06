@@ -1436,6 +1436,7 @@ title = "Katkıda bulunanlar"
 thanks = "Aşağıdaki geliştiricilere Skyward'a kattıkları farklı işlevler için teşekkürler."
 
 [modules]
+builtin = "Recovery ile birlikte"
 running = "Çalışıyor…"
 nothing = "Hiçbir şey yazdırmadı."
 ended = "Sonlandı."

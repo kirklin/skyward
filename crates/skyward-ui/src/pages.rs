@@ -3427,6 +3427,7 @@ pub fn modules(cx: &Ctx) -> Frame {
                             skyward_addon::State::OtherApi(_) => l.pick(texts::modules::OTHER_API),
                             skyward_addon::State::Broken(_) => l.pick(texts::modules::BROKEN),
                         };
+                        let note = if found.builtin { l.pick(texts::modules::BUILTIN) } else { note };
                         Row::new(found.manifest.as_ref().map_or_else(|| found.name(), |m| m.name.as_str())).subtitle(note)
                     })
                     .collect();
@@ -3473,6 +3474,9 @@ pub fn module(cx: &Ctx) -> Frame {
     };
     let name = found.title();
     let mut said = Vec::new();
+    if found.builtin {
+        said.push(l.pick(texts::modules::BUILTIN).to_string());
+    }
     if let Some(manifest) = &found.manifest {
         if !manifest.description.is_empty() {
             said.push(manifest.description.clone());

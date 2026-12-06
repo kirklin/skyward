@@ -1429,6 +1429,7 @@ title = "Kontributor"
 thanks = "Terima kasih kepada para pengembang berikut yang membangun berbagai fitur di Skyward."
 
 [modules]
+builtin = "Disertakan oleh recovery"
 running = "Berjalan…"
 nothing = "Tidak mencetak apa pun."
 ended = "Sudah berakhir."

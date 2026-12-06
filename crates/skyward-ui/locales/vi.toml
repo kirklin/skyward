@@ -1436,6 +1436,7 @@ title = "Người đóng góp"
 thanks = "Cảm ơn các nhà phát triển bên dưới đã tạo ra những tính năng khác nhau cho Skyward."
 
 [modules]
+builtin = "Đi kèm recovery"
 running = "Đang chạy…"
 nothing = "Nó không in ra gì."
 ended = "Nó đã kết thúc."

@@ -1602,6 +1602,7 @@ title = "Contributors"
 thanks = "Thanks to the developers below for the features they built into Skyward."
 
 [modules]
+builtin = "Carried by the recovery"
 running = "Running…"
 nothing = "It printed nothing."
 ended = "It ended."

@@ -75,6 +75,10 @@ enum Cmd {
         /// image is to patch a phone of.
         #[arg(long)]
         ksu: Option<PathBuf>,
+        /// The modules the recovery carries, one folder each with a
+        /// `main.json` and whatever it runs, laid into the read-only image.
+        #[arg(long)]
+        modules: Option<PathBuf>,
         #[arg(long)]
         out: PathBuf,
     },
@@ -208,7 +212,7 @@ fn main() -> Result<()> {
             img.kernel = BootImage::read(&kernel)?.kernel;
             write(&out, &img, &img.to_bytes()?)
         }
-        Cmd::Recovery { stock, binary, system_init, config, font, mono, mono_license, ksu, out } => {
+        Cmd::Recovery { stock, binary, system_init, config, font, mono, mono_license, ksu, modules, out } => {
             let size = partition_size(&stock)?;
             let mut img = BootImage::read(&stock)?;
             let mut rd = Ramdisk::decode(&img.ramdisk)?;
@@ -268,6 +272,32 @@ fn main() -> Result<()> {
                         let name = module.file_name().context("a module without a name")?.to_string_lossy().into_owned();
                         rd.add(&format!("{}/{}", at, name), 0o644, read(module)?)?;
                         println!("carries {}'s module for {kmi}: {} bytes", flavor.name, module.metadata()?.len());
+                    }
+                }
+            }
+            if let Some(modules) = &modules {
+                // The image carries its own modules beside the recovery's
+                // programs, in folders the owner cannot write to: the
+                // downloader and the look at a picture are there whatever
+                // the phone's shared storage holds.
+                let listing = std::fs::read_dir(modules).with_context(|| format!("read {}", modules.display()))?;
+                for entry in listing {
+                    let folder = entry.with_context(|| format!("read {}", modules.display()))?.path();
+                    if !folder.is_dir() {
+                        continue;
+                    }
+                    let id = folder.file_name().context("a module without a name")?.to_string_lossy().into_owned();
+                    let at = format!("{}/{}", paths::MODULES, id);
+                    let files = std::fs::read_dir(&folder).with_context(|| format!("read {}", folder.display()))?;
+                    for file in files {
+                        let file = file.with_context(|| format!("read {}", folder.display()))?.path();
+                        if !file.is_file() {
+                            continue;
+                        }
+                        let name = file.file_name().context("a file without a name")?.to_string_lossy().into_owned();
+                        let mode = if name == "main.json" { 0o644 } else { 0o755 };
+                        rd.add(&format!("{at}/{name}"), mode, read(&file)?)?;
+                        println!("carries the module {id}/{}: {} bytes", name, file.metadata()?.len());
                     }
                 }
             }

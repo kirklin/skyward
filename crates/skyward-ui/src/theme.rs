@@ -197,12 +197,14 @@ impl Theme {
 fn metrics(w: u32, h: u32, px_per_dp: f32) -> Metrics {
     let dp = |v: f32| v * px_per_dp;
     let w_dp = w as f32 / px_per_dp;
-    let (margin, title_x) = if w_dp > WIDE_THRESHOLD_DP {
+    // The title and the `<` above it stand as far in from the cards' edge
+    // on a wide page as on a phone's.
+    let (margin, title_x, back_x) = if w_dp > WIDE_THRESHOLD_DP {
         let content_w_dp = (w_dp - 48.0).min(CONTENT_MAX_W_DP);
         let margin = dp((w_dp - content_w_dp) / 2.0);
-        (margin, margin + dp(16.6))
+        (margin, margin + dp(16.6), margin + dp(14.3))
     } else {
-        (dp(12.0), dp(28.6))
+        (dp(12.0), dp(28.6), dp(26.3))
     };
     Metrics {
         w,
@@ -222,7 +224,7 @@ fn metrics(w: u32, h: u32, px_per_dp: f32) -> Metrics {
         title_px: dp(32.0),
         title_x,
         title_top: dp(117.7),
-        back_x: dp(26.3),
+        back_x,
         back_cy: dp(75.7),
         back_w: dp(11.7),
         back_h: dp(21.0),
@@ -406,7 +408,8 @@ mod tests {
         let detail = Theme::light(2800 - 864, 1980, 2.25).m;
         assert!((detail.w as f32 - 2.0 * detail.margin - detail.dp(CONTENT_MAX_W_DP)).abs() < 1.0);
         assert!((detail.title_x - (detail.margin + detail.dp(16.6))).abs() < 1e-4);
-        assert!((detail.back_x - detail.dp(26.3)).abs() < 1e-4);
+        assert!((detail.back_x - (detail.margin + detail.dp(14.3))).abs() < 1e-4);
+        assert!((phone.back_x - phone.dp(26.3)).abs() < 1e-4);
 
         // Sidebar itself is 384 dp <= 600 dp, so it uses normal 12 dp phone card margins.
         let side = Theme::light(864, 1980, 2.25).m;

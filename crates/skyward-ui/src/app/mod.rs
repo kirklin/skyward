@@ -36,6 +36,7 @@ use skyward_vab::{BootSlots, Hold, Slot, SnapshotState, Standing};
 
 mod addons;
 mod browser;
+pub use addons::*;
 pub use browser::Browser;
 mod act;
 mod avb;
@@ -180,6 +181,9 @@ pub enum Screen {
     Systems,
     /// The modules put beside the recovery, and what Skyward makes of each.
     Modules,
+    /// One of them: what it says of itself, what it offers, and the way to
+    /// the page it draws with, or to take it away.
+    Module,
     /// The browser the module beside the recovery draws pages with, and
     /// the page it last drew.
     Browser,
@@ -252,6 +256,8 @@ pub enum Confirm {
     SwitchSystem,
     /// Take the other system away.
     RemoveSystem,
+    /// Take the module the module page shows away, whole folder and all.
+    RemoveModule,
     /// Install the system the installer holds with the room chosen.
     InstallSystem,
     /// Change the slot's verified boot flags, as the verified boot page
@@ -313,6 +319,11 @@ pub enum Action {
     BackupTo(Place),
     /// Open a backup found, by its place in the list, to restore it.
     OpenBackup(usize),
+    /// Open the module at this place among those found, to see what it
+    /// offers and what can be done with it.
+    OpenModule(usize),
+    /// Choose a package to put beside the recovery as a module.
+    ImportAddon,
     /// Tick or untick a part of the backup being restored.
     RestorePart(usize),
     /// Stop backing up, or checking a backup before it is restored.
@@ -510,6 +521,13 @@ pub enum Effect {
     /// Read the modules beside the recovery for the modules page, telling
     /// them with [`App::set_addons`].
     ReadAddons,
+    /// Take the package at this path apart and put what it holds beside the
+    /// recovery as a module, telling how it went with
+    /// [`App::addon_imported`].
+    ImportAddon(String),
+    /// Take the module with this name away, whole folder and all, telling
+    /// how it went with [`App::addon_removed`].
+    RemoveAddon(String),
     /// Draw this address with the browser module beside the recovery,
     /// telling the page with [`App::set_page`].
     Render(String),

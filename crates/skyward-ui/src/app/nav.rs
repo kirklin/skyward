@@ -330,7 +330,14 @@ impl App {
             Screen::VerifiedBoot => vec![Effect::ReadAvb],
             Screen::KernelSu => vec![Effect::ReadKsu],
             Screen::Systems => vec![Effect::ReadSystems],
-            Screen::Modules => vec![Effect::ReadAddons],
+            Screen::Modules => {
+                // A page opened afresh says nothing of the last work done in
+                // it, and asks for no package until one is asked for.
+                self.state.importing = false;
+                self.state.addon_job = None;
+                vec![Effect::ReadAddons]
+            }
+            Screen::Module => Vec::new(),
             Screen::Browser => {
                 if self.state.browser.is_none() {
                     self.state.browser = Some(Browser::default());

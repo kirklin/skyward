@@ -2828,6 +2828,31 @@ impl Pages<'_> {
                 let found = skyward_addon::scan(Path::new(skyward_addon::AT));
                 self.app.set_addons(found);
             }
+            // A package put beside the recovery: taken apart in a folder of
+            // its own, looked at, and moved into place under the name it
+            // calls itself.
+            Effect::ImportAddon(path) => {
+                let name = Path::new(&path).file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());
+                match crate::addon::import(Path::new(&path)) {
+                    Ok(_) => {
+                        self.app.addon_placed(name);
+                        let found = skyward_addon::scan(Path::new(skyward_addon::AT));
+                        self.app.set_addons(found);
+                    }
+                    Err(e) => self.app.addon_failed(name, format!("{e:#}")),
+                }
+            }
+            Effect::RemoveAddon(id) => {
+                let name = crate::addon::find(&id).map_or_else(|_| id.clone(), |found| found.title());
+                match crate::addon::remove(&id) {
+                    Ok(()) => {
+                        self.app.addon_removed(name);
+                        let found = skyward_addon::scan(Path::new(skyward_addon::AT));
+                        self.app.set_addons(found);
+                    }
+                    Err(e) => self.app.addon_failed(name, format!("{e:#}")),
+                }
+            }
             // The page is drawn by a browser of its own in a folder of its
             // own, and the recovery reads the picture it wrote.
             Effect::Render(url) => {

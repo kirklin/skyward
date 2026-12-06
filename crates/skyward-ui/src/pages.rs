@@ -1,5 +1,5 @@
 use crate::app::{
-    Action, AvbCheck, BackupAt, BackupEnd, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
+    Action, AddonJob, AvbCheck, BackupAt, BackupEnd, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
     FileOp, FileTask, Fold, Folder, Frame, FsAction, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, Keys, Pick, Place, Region, Rows,
     Screen, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, Target, UsbDrive, UsbLink, Wipe,
     ADDABLE, BACKUP_PARTS, DATA_PART, DATA_PARTITION, DOWNLOADS, FASTBOOT_CHOICES, MEDIA_PART, SCREEN_OFF, TARGETS, TIME_ZONES, UTC, WIPES, installs, listed, starting,
@@ -73,6 +73,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::About => about(cx),
         Screen::Credits => credits(cx),
         Screen::Modules => modules(cx),
+        Screen::Module => module(cx),
         Screen::Browser => browser(cx),
         Screen::BrowserUrl => browser_url(cx),
         Screen::Specs => specs(cx),
@@ -134,7 +135,7 @@ pub fn confirm_label(which: Confirm, s: &State) -> (&'static str, bool) {
         Confirm::Restore => (confirm::RESTORE, true),
         Confirm::Slot => (confirm::SWITCH, true),
         Confirm::FactoryReset => (confirm::FACTORY_RESET, true),
-        Confirm::DeleteEntry | Confirm::DeleteBackup => (confirm::DELETE, true),
+        Confirm::DeleteEntry | Confirm::DeleteBackup | Confirm::RemoveModule => (confirm::DELETE, true),
         Confirm::Install => (confirm::INSTALL, false),
         Confirm::InstallWipe => (confirm::INSTALL_AND_WIPE, true),
         Confirm::RunScript => (confirm::INSTALL, true),
@@ -3423,13 +3424,15 @@ pub fn browser_url(cx: &Ctx) -> Frame {
     Frame { caret: Some(caret), ..Frame::new(t, c, out, l.pick(texts::browser::ADDRESS), top) }
 }
 
-/// The modules put beside the recovery: what each says it is, and what
-/// Skyward makes of it. Nothing here runs one.
+/// The modules put beside the recovery: what each says it is, what Skyward
+/// makes of it, and the way to put another one there. Nothing on this page
+/// runs one: a module is opened on its own page.
 pub fn modules(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let mut c = long_page(cx);
     let top = t.m.content_top;
     let mut y = top;
+    let mut out = Vec::new();
     if !s.data.storage_open() {
         y = widgets::footnote(&mut c, t, f, y - t.m.dp(10.0), l.pick(texts::modules::LOCKED));
     } else {
@@ -3442,22 +3445,92 @@ pub fn modules(cx: &Ctx) -> Frame {
                 let rows: Vec<Row> = found
                     .iter()
                     .map(|found| {
-                        let name = found.manifest.as_ref().map_or_else(|| found.name(), |m| m.name.as_str());
                         let note = match &found.state {
                             skyward_addon::State::Ready => found.manifest.as_ref().map_or("", |m| m.description.as_str()),
                             skyward_addon::State::OtherApi(_) => l.pick(texts::modules::OTHER_API),
                             skyward_addon::State::Broken(_) => l.pick(texts::modules::BROKEN),
                         };
-                        Row::new(name).subtitle(note).trail(Trail::None)
+                        Row::new(found.manifest.as_ref().map_or_else(|| found.name(), |m| m.name.as_str())).subtitle(note)
                     })
                     .collect();
-                y = widgets::list(&mut c, t, f, y, &rows).bottom;
+                let list = widgets::list(&mut c, t, f, y, &rows);
+                let acts: Vec<Action> = (0..found.len()).map(Action::OpenModule).collect();
+                out.extend(hits(&list.rows, &acts));
+                y = list.bottom;
             }
         }
     }
+    // What was done to a module last, said where it was done.
+    if let Some(job) = &s.addon_job {
+        let said = match job {
+            AddonJob::Reading { name } => texts::modules::importing(l, name),
+            AddonJob::Placed { name } => texts::modules::imported(l, name),
+            AddonJob::Failed { name, why } => texts::modules::import_failed(l, name, why),
+            AddonJob::Removing { name } => texts::modules::removing(l, name),
+            AddonJob::Removed { name } => texts::modules::removed(l, name),
+        };
+        y = widgets::footnote(&mut c, t, f, y + t.m.card_gap, &said);
+    }
+    if s.data.storage_open() && s.addon_job.as_ref().is_none_or(|job| job.ended()) {
+        let row = widgets::list(&mut c, t, f, y + t.m.card_gap, &[Row::new(l.pick(texts::modules::IMPORT)).trail(Trail::None)]);
+        out.extend(hits(&row.rows, &[Action::ImportAddon]));
+        y = row.bottom;
+    }
     let hint = widgets::footnote(&mut c, t, f, y + t.m.card_gap, l.pick(texts::modules::HINT));
-    let out = Vec::new();
     Frame::new(t, fit(c, t, hint), out, l.pick(texts::modules::TITLE), top)
+}
+
+/// One module: what it says of itself, who wrote it against which
+/// interface, what it offers, and the way to the page it draws with or to
+/// take it away, whole folder and all.
+pub fn module(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let top = t.m.content_top;
+    let mut out = Vec::new();
+    let mut y = top;
+    let Some(found) = s.addon_shown() else {
+        let said = widgets::footnote(&mut c, t, f, y - t.m.dp(10.0), l.pick(texts::modules::GONE));
+        return Frame::new(t, fit(c, t, said), out, l.pick(texts::modules::TITLE), top);
+    };
+    let name = found.title();
+    let mut said = Vec::new();
+    if let Some(manifest) = &found.manifest {
+        if !manifest.description.is_empty() {
+            said.push(manifest.description.clone());
+        }
+        let mut by = manifest.version.clone();
+        if !manifest.author.is_empty() {
+            if !by.is_empty() {
+                by.push_str(" · ");
+            }
+            by.push_str(&manifest.author);
+        }
+        if !by.is_empty() {
+            said.push(by);
+        }
+    }
+    if let skyward_addon::State::Broken(why) = &found.state {
+        said.push(format!("{}: {why}", l.pick(texts::modules::BROKEN)));
+    }
+    for line in &said {
+        y = widgets::footnote(&mut c, t, f, y, line);
+    }
+    let mut rows = Vec::new();
+    let mut acts = Vec::new();
+    rows.push(Row::new(l.pick(texts::modules::REMOVE)).tint(t.pal.danger).trail(Trail::None));
+    acts.push(Action::AskDelete);
+    let list = widgets::list(&mut c, t, f, y + t.m.card_gap, &rows);
+    out.extend(hits(&list.rows, &acts));
+    let mut y = list.bottom;
+    if s.asking_delete {
+        let (label, danger) = confirm_label(Confirm::RemoveModule, cx.state);
+        let track = widgets::confirm(&mut c, t, f, y + t.m.dp(24.0), label, danger, s.confirm);
+        out.push(Hit { rect: track, action: Action::Confirm(Confirm::RemoveModule) });
+        y = track.y + track.h;
+    }
+    let note = widgets::footnote(&mut c, t, f, y + t.m.card_gap, &name);
+    Frame::new(t, fit(c, t, note), out, l.pick(texts::modules::TITLE), top)
 }
 
 pub fn systems(cx: &Ctx) -> Frame {

@@ -28,6 +28,11 @@ pub const MANIFEST: &str = "main.json";
 /// at the page what may break, and that word is remembered with the module.
 pub const API_VERSION: u32 = 1;
 
+/// What a module offers when it draws the pages of a web view: the only
+/// thing Skyward asks a module for, and the word the browser page looks for
+/// among those found.
+pub const RENDER_WEB: &str = "render.web";
+
 /// What a module says of itself, read from its `main.json`.
 ///
 /// The names are the module's own: `id` is what Skyward calls it when it
@@ -99,6 +104,12 @@ impl Found {
         self.at.file_name().and_then(|name| name.to_str()).unwrap_or_default()
     }
 
+    /// What it calls itself, or the name of its folder where it says
+    /// nothing of its own.
+    pub fn title(&self) -> String {
+        self.manifest.as_ref().map_or_else(|| self.name().to_string(), |m| m.name.clone())
+    }
+
     /// Whether Skyward may run it now, `allowed` being the owner's word for
     /// modules written against another interface.
     pub fn runnable(&self, allowed: bool) -> bool {
@@ -140,6 +151,10 @@ pub fn scan(root: &Path) -> Vec<Found> {
 }
 
 /// What the folder at `at` holds, read and checked.
+pub fn inspect(at: &Path) -> Found {
+    read(at.to_path_buf())
+}
+
 fn read(at: PathBuf) -> Found {
     let text = match fs::read_to_string(at.join(MANIFEST)) {
         Ok(text) => text,

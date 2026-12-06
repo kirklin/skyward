@@ -135,6 +135,14 @@ pub struct State {
     /// The modules found beside the recovery, as the runtime last read
     /// them; none until it has.
     pub addons: Option<Vec<skyward_addon::Found>>,
+    /// The module the module page shows, by its place among those found.
+    pub module_open: Option<usize>,
+    /// Whether a package is being chosen to be put beside the recovery as a
+    /// module, rather than to be installed.
+    pub importing: bool,
+    /// A module being put beside the recovery, or taken away, and how it
+    /// ended.
+    pub addon_job: Option<AddonJob>,
     /// The system picked on the systems page to start next; with none
     /// picked, the page shows the one that starts.
     pub system_pick: Option<Who>,
@@ -288,6 +296,9 @@ impl Default for State {
             dual_boot: false,
             systems: None,
             addons: None,
+            module_open: None,
+            importing: false,
+            addon_job: None,
             system_pick: None,
             systems_work: None,
             system_notice: None,

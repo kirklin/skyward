@@ -6,11 +6,8 @@
 //! the module's business; Skyward shows it and nothing more.
 
 use crate::addon;
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{bail, Context, Result};
 use std::fs;
-
-/// The module a page is drawn with: the browser put beside the recovery.
-const MODULE: &str = "chromium";
 
 /// Where that module writes the page it drew, in its own folder.
 const SHOT: &str = "tmp/skyward-chromium.png";
@@ -21,12 +18,14 @@ pub fn draw(url: &str) -> Result<Vec<u8>, String> {
 }
 
 fn drawn(url: &str) -> Result<Vec<u8>> {
-    let found = addon::find(MODULE).map_err(|e| anyhow!("no browser put beside the recovery: {e}"))?;
+    let found = addon::web()?;
     let shot = found.at.join(SHOT);
     // A picture left by an earlier page is not this page's.
     let _ = fs::remove_file(&shot);
+    addon::noted(&format!("drawing {url} with the module {}", found.name()));
     let run = addon::Run::start(&found, &[url])?;
     let status = run.wait()?;
+    addon::noted(&format!("the module {} ended with {status}", found.name()));
     if !status.success() {
         bail!("the browser module ended with {status}");
     }

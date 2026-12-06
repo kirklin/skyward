@@ -288,6 +288,19 @@ impl App {
                 self.refresh();
             }
             // All a backup holds is ticked to restore at first.
+            Action::OpenModule(i) => {
+                self.state.module_open = Some(i);
+                self.state.asking_delete = false;
+                self.state.confirm = 0.0;
+                // A module is opened on what it does where it does something
+                // Skyward has a page for, and on what it says of itself
+                // where it does not.
+                self.open(if self.state.addon_draws_pages() { Screen::Browser } else { Screen::Module });
+            }
+            Action::ImportAddon => {
+                self.state.importing = true;
+                return self.act(Action::Open(Screen::Choose(Place::Storage)), now);
+            }
             Action::OpenBackup(i) => {
                 let entry = self.state.backups[i].clone();
                 let parts = entry.held.as_ref().map_or([false; 5], |h| h.parts);
@@ -406,7 +419,15 @@ impl App {
                         self.state.folder_mut(screen).leave(scroll);
                         return vec![Effect::ReadPlace(place, path)];
                     }
-                    FileKind::File | FileKind::Link { folder: false, .. } => return self.install_file(place, path, entry.size, now),
+                    FileKind::File | FileKind::Link { folder: false, .. } => {
+                        // A package chosen for a module is taken apart and
+                        // put beside the recovery, not installed: what a
+                        // module is is not what an install package is.
+                        if self.state.importing {
+                            return self.import_addon(entry.name.clone(), path);
+                        }
+                        return self.install_file(place, path, entry.size, now);
+                    }
                     FileKind::Special => unreachable!("a place lists no special files"),
                 }
             }
@@ -852,6 +873,13 @@ impl App {
                 }
             }
             Confirm::DeleteEntry => fx.push(Effect::Delete(self.entry_path())),
+            Confirm::RemoveModule => {
+                if let Some((id, name)) = self.state.addon_shown().map(|found| (found.name().to_string(), found.title())) {
+                    self.state.addon_job = Some(AddonJob::Removing { name });
+                    self.refresh();
+                    fx.push(Effect::RemoveAddon(id));
+                }
+            }
             // The partition has to be open; whether its users have unlocked
             // their own files makes no difference.
             Confirm::Relabel => match self.state.data {

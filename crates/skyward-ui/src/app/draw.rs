@@ -100,6 +100,7 @@ impl App {
     /// for that page to open without making it. Whether any is left to do.
     pub fn draw_ahead(&mut self, f: &Fonts, info: &DeviceInfo) -> bool {
         let w = self.pane_w();
+        let rise = self.field_rise();
         let Some(frame) = &self.frame else { return false };
         let (held, h) = (frame.canvas.held(), frame.canvas.h);
         if self.cols < w {
@@ -108,10 +109,12 @@ impl App {
             self.draw_rows(f, info, held.end as f32, (held.end + 1) as f32);
         } else if held.start > 0 {
             self.draw_rows(f, info, (held.start - 1) as f32, held.start as f32);
-        } else if self.dither.as_ref().is_none_or(|d| !d.matches(w as usize, self.h as usize)) {
-            self.dither = Some(glow::Dither::new(w as usize, self.h as usize));
+        } else if self.dither.as_ref().is_none_or(|d| !d.matches(w as usize, self.h as usize, rise)) {
+            self.dither = Some(glow::Dither::rising(w as usize, self.h as usize, rise));
         }
-        self.cols < w || self.frame.as_ref().is_some_and(|fr| !fr.canvas.whole()) || self.dither.as_ref().is_none_or(|d| !d.matches(w as usize, self.h as usize))
+        self.cols < w
+            || self.frame.as_ref().is_some_and(|fr| !fr.canvas.whole())
+            || self.dither.as_ref().is_none_or(|d| !d.matches(w as usize, self.h as usize, rise))
     }
 
     /// Draw the columns of the current page's rows drawn from where they
@@ -202,7 +205,7 @@ impl App {
                 .charge_dither
                 .get_or_insert_with(|| glow::Dither::new(out.w as usize, out.h as usize)),
             None => {
-                if self.dither.as_ref().is_none_or(|d| !d.matches(out.w as usize, out.h as usize)) {
+                if self.dither.as_ref().is_none_or(|d| !d.matches(out.w as usize, out.h as usize, 0)) {
                     self.dither = Some(glow::Dither::new(out.w as usize, out.h as usize));
                 }
                 self.dither.as_mut().expect("inserted above")
@@ -428,6 +431,7 @@ impl App {
     pub(super) fn paint_page(&mut self, out: &mut Canvas, t: &Theme, fresh: Option<(&Fonts, &DeviceInfo)>, view: &View) {
         let m = t.m;
         let screen = self.screen();
+        let rise = self.field_rise();
         let (scroll, offset, pressing) = (view.scroll, view.offset, view.pressing);
         // The light goes over its control, in the part of the screen the
         // control is drawn in, under whatever is laid over that part.
@@ -456,9 +460,12 @@ impl App {
             let glow = self.glow.as_ref().expect("the About page keeps its field");
             let fade = (1.0 - scroll / m.dp(ABOUT_FIELD_DP)).clamp(0.0, 1.0);
             let top = (widgets::bar_bottom(t) + m.dp(ABOUT_FIELD_DP)) / m.h as f32;
-            let field = glow::sample(glow, out.w as usize, out.h as usize, FIELD_CELL, top, t.pal.bg, fade);
-            if self.dither.as_ref().is_none_or(|d| !d.matches(out.w as usize, out.h as usize)) {
-                self.dither = Some(glow::Dither::new(out.w as usize, out.h as usize));
+            let mut field = glow::sample(glow, out.w as usize, out.h as usize, FIELD_CELL, top, t.pal.bg, fade);
+            if rise > 0 {
+                field.rise(rise, t.pal.bg);
+            }
+            if self.dither.as_ref().is_none_or(|d| !d.matches(out.w as usize, out.h as usize, rise)) {
+                self.dither = Some(glow::Dither::rising(out.w as usize, out.h as usize, rise));
             }
             let dither = self.dither.as_mut().expect("dither initialized above");
             glow::paint(out, &field, fade, &glow::Layer { canvas: &frame.canvas, runs: &art.runs, offset: offset as isize }, dither);

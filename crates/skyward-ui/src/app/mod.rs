@@ -741,6 +741,9 @@ const ABOUT_LOGO_FADE_DP: f32 = 40.0;
 const ABOUT_FIELD_DP: f32 = 389.0;
 /// The field is worked out every this many pixels and filled in between.
 const FIELD_CELL: usize = 24;
+/// Beside the list of pages the field rises out of the page colour over
+/// this much of its pane's width, the list being of that colour.
+const FIELD_RISE: f32 = 0.3;
 /// Before the panel goes off it stays dim this long, in milliseconds, or
 /// a fifth of the screen-off time when that is shorter.
 const DIM_MS: u64 = 7000;
@@ -1294,6 +1297,16 @@ impl App {
         match &self.split {
             Some(sp) if self.stack[0].0 == Screen::Home => sp.detail_w,
             _ => self.w,
+        }
+    }
+
+    /// How far in from its left edge, in pixels, the About page's field
+    /// rises out of the page colour: beside the list of pages, a part of
+    /// its pane; on a page that fills the screen, not at all.
+    pub(super) fn field_rise(&self) -> usize {
+        match &self.split {
+            Some(sp) if self.split_active() => (sp.detail_w as f32 * FIELD_RISE).round() as usize,
+            _ => 0,
         }
     }
 

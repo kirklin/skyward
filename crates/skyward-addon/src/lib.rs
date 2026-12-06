@@ -1,0 +1,300 @@
+//! Modules the phone's owner puts beside Skyward: what each says of itself,
+//! whether Skyward may run it, and what it offers.
+//!
+//! A module is a folder holding a `main.json` and whatever it runs from. The
+//! folder's name is the module's own name, and its `main.json` says the same
+//! name back, so that what the page lists and what the folder is are never
+//! two different things. Nothing here runs a module: what this says is what
+//! the page shows and what the sandbox is told to start.
+
+use serde::Deserialize;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+
+/// Where modules sit below the shared storage: `<storage>/Skyward/module`,
+/// each module a folder of its own in it. `<storage>/Skyward/backups` holds
+/// the backups and no module at all.
+pub const FOLDER: &str = "Skyward/module";
+
+/// The file each module's folder carries, saying what the module is.
+pub const MANIFEST: &str = "main.json";
+
+/// The interface this build of Skyward offers. A module written against
+/// another number is listed but not run: the owner may run it anyway, told
+/// at the page what may break, and that word is remembered with the module.
+pub const API_VERSION: u32 = 1;
+
+/// What a module says of itself, read from its `main.json`.
+///
+/// The names are the module's own: `id` is what Skyward calls it when it
+/// reports what it did, and the folder it sits in. `capabilities` names what
+/// the module offers in the words Skyward knows — `render.web` is the one a
+/// browser asks for — and Skyward's own page decides what to ask of it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Manifest {
+    /// The module's name among modules, and the name of its folder.
+    pub id: String,
+    /// What the page shows above it.
+    pub name: String,
+    /// What the page says under the name, in the module's own words.
+    #[serde(default)]
+    pub description: String,
+    /// The module's own version, shown as written.
+    #[serde(default)]
+    pub version: String,
+    /// The interface the module is written against.
+    pub api_version: u32,
+    /// What the module offers, in the words Skyward knows.
+    #[serde(default)]
+    pub capabilities: Vec<String>,
+    /// What Skyward runs, as a path inside the module's folder.
+    pub entry: String,
+    /// Who wrote it, as the module says: Skyward repeats the name as given.
+    #[serde(default)]
+    pub author: String,
+    /// The terms it is given under, as the module says.
+    #[serde(default)]
+    pub license: String,
+}
+
+impl Manifest {
+    /// Whether the module says it offers `capability`.
+    pub fn offers(&self, capability: &str) -> bool {
+        self.capabilities.iter().any(|offered| offered == capability)
+    }
+}
+
+/// How far a folder found under the modules' root got.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum State {
+    /// Written for this build's interface, and saying where to start.
+    Ready,
+    /// Written for another interface. The owner may still have it run.
+    OtherApi(u32),
+    /// Not a module Skyward can run, and why, in words for the page.
+    Broken(String),
+}
+
+/// A folder found under the modules' root.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    /// The folder itself.
+    pub at: PathBuf,
+    /// What the module said of itself, where it said anything readable.
+    pub manifest: Option<Manifest>,
+    /// How far it got.
+    pub state: State,
+}
+
+impl Found {
+    /// The module's name, where the folder or its manifest gave one.
+    pub fn name(&self) -> &str {
+        if let Some(manifest) = &self.manifest {
+            return &manifest.id;
+        }
+        self.at.file_name().and_then(|name| name.to_str()).unwrap_or_default()
+    }
+
+    /// Whether Skyward may run it now, `allowed` being the owner's word for
+    /// modules written against another interface.
+    pub fn runnable(&self, allowed: bool) -> bool {
+        match self.state {
+            State::Ready => true,
+            State::OtherApi(_) => allowed,
+            State::Broken(_) => false,
+        }
+    }
+
+    /// Why it is not ready, where the page has something to say about it.
+    pub fn why(&self) -> Option<String> {
+        match &self.state {
+            State::Ready => None,
+            State::OtherApi(api) => Some(format!("written for interface {api}, and this build offers {API_VERSION}")),
+            State::Broken(why) => Some(why.clone()),
+        }
+    }
+}
+
+/// Every module folder under `root`, in name order. A folder without a
+/// `main.json` is not a module and is passed over in silence; one with a
+/// `main.json` that cannot be used is reported, so that a module put in
+/// wrongly is said to be rather than hidden. Files and links are passed
+/// over: a package not yet unpacked is the installer's business, and a link
+/// leads out of the root Skyward means to read.
+pub fn scan(root: &Path) -> Vec<Found> {
+    let Ok(entries) = fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut folders: Vec<PathBuf> = entries.filter_map(|entry| entry.ok()).map(|entry| entry.path()).collect();
+    folders.sort();
+    folders
+        .into_iter()
+        .filter(|at| at.is_dir() && !at.is_symlink())
+        .filter(|at| at.join(MANIFEST).is_file())
+        .map(read)
+        .collect()
+}
+
+/// What the folder at `at` holds, read and checked.
+fn read(at: PathBuf) -> Found {
+    let text = match fs::read_to_string(at.join(MANIFEST)) {
+        Ok(text) => text,
+        Err(e) => return broken(at, format!("{MANIFEST} cannot be read: {e}")),
+    };
+    let manifest: Manifest = match serde_json::from_str(&text) {
+        Ok(manifest) => manifest,
+        Err(e) => return broken(at, format!("{MANIFEST} is not what a manifest is: {e}")),
+    };
+    let state = checked(&at, &manifest);
+    Found { at, manifest: Some(manifest), state }
+}
+
+/// How far a manifest that parsed gets, the folder it was found in being
+/// what a manifest's own claims are held against.
+fn checked(at: &Path, manifest: &Manifest) -> State {
+    if !nameable(&manifest.id) {
+        return State::Broken(
+            "its name is not one a folder can be called: letters, digits, dots, dashes and underscores only".into(),
+        );
+    }
+    let folder = at.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+    if folder != manifest.id {
+        return State::Broken(format!("its folder is called {folder} and it calls itself {}", manifest.id));
+    }
+    if !inside(&manifest.entry) {
+        return State::Broken(format!("what it starts, {:?}, is not a path inside its folder", manifest.entry));
+    }
+    if !at.join(&manifest.entry).is_file() {
+        return State::Broken(format!("what it starts, {:?}, is not in its folder", manifest.entry));
+    }
+    if manifest.api_version == API_VERSION {
+        State::Ready
+    } else {
+        State::OtherApi(manifest.api_version)
+    }
+}
+
+fn broken(at: PathBuf, why: String) -> Found {
+    Found { at, manifest: None, state: State::Broken(why) }
+}
+
+/// Whether `id` can be a folder's name: no separators, nothing that leads
+/// out of the folder it names, and not hidden.
+fn nameable(id: &str) -> bool {
+    !id.is_empty()
+        && !id.starts_with('.')
+        && !id.contains("..")
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+}
+
+/// Whether `entry` names something inside the folder, and not the folder it
+/// sits in or anything above it.
+fn inside(entry: &str) -> bool {
+    !entry.is_empty()
+        && Path::new(entry)
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn folder(root: &Path, id: &str, manifest: &str) -> PathBuf {
+        let at = root.join(id);
+        fs::create_dir_all(&at).unwrap();
+        fs::write(at.join(MANIFEST), manifest).unwrap();
+        fs::write(at.join("run.sh"), "#!/bin/sh\n").unwrap();
+        at
+    }
+
+    fn one(root: &Path) -> Found {
+        let mut found = scan(root);
+        assert_eq!(found.len(), 1, "one module was put down");
+        found.remove(0)
+    }
+
+    #[test]
+    fn a_folder_that_says_what_it_is_and_where_to_start_is_ready() {
+        let root = tempfile::tempdir().unwrap();
+        folder(
+            root.path(),
+            "clock",
+            r#"{"id":"clock","name":"Clock","api_version":1,"entry":"run.sh","capabilities":["render.web"]}"#,
+        );
+        let found = one(root.path());
+        assert_eq!(found.state, State::Ready);
+        assert_eq!(found.name(), "clock");
+        assert!(found.runnable(false), "ready needs no one's word");
+        let manifest = found.manifest.expect("it said what it is");
+        assert_eq!(manifest.name, "Clock");
+        assert!(manifest.offers("render.web"));
+        assert!(!manifest.offers("render.audio"));
+    }
+
+    #[test]
+    fn a_folder_named_other_than_its_manifest_is_not_run() {
+        let root = tempfile::tempdir().unwrap();
+        folder(root.path(), "clock", r#"{"id":"timer","name":"Clock","api_version":1,"entry":"run.sh"}"#);
+        let found = one(root.path());
+        assert!(matches!(found.state, State::Broken(_)), "the two names disagree");
+        assert!(!found.runnable(true), "not even the owner's word runs it");
+        assert!(found.why().unwrap().contains("timer"), "it says who it calls itself");
+    }
+
+    #[test]
+    fn what_it_starts_cannot_climb_out_of_its_folder() {
+        let root = tempfile::tempdir().unwrap();
+        folder(root.path(), "clock", r#"{"id":"clock","name":"Clock","api_version":1,"entry":"../../run.sh"}"#);
+        assert!(matches!(one(root.path()).state, State::Broken(_)), "a path above the folder is not in it");
+
+        let root = tempfile::tempdir().unwrap();
+        folder(root.path(), "clock", r#"{"id":"clock","name":"Clock","api_version":1,"entry":"/system/bin/sh"}"#);
+        assert!(matches!(one(root.path()).state, State::Broken(_)), "and neither is one from the root");
+    }
+
+    #[test]
+    fn a_name_a_folder_cannot_be_called_is_not_run() {
+        let root = tempfile::tempdir().unwrap();
+        folder(root.path(), "clock", r#"{"id":"clo ck","name":"Clock","api_version":1,"entry":"run.sh"}"#);
+        assert!(matches!(one(root.path()).state, State::Broken(_)), "a space is not a folder's name");
+    }
+
+    #[test]
+    fn a_module_written_for_another_interface_waits_for_the_owners_word() {
+        let root = tempfile::tempdir().unwrap();
+        folder(root.path(), "clock", r#"{"id":"clock","name":"Clock","api_version":7,"entry":"run.sh"}"#);
+        let found = one(root.path());
+        assert_eq!(found.state, State::OtherApi(7));
+        assert!(!found.runnable(false), "another interface is not run by itself");
+        assert!(found.runnable(true), "the owner may still have it run");
+        assert!(found.why().unwrap().contains('7'), "the page can say which interface it wants");
+    }
+
+    #[test]
+    fn a_folder_without_a_manifest_is_not_a_module() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("somewhere")).unwrap();
+        fs::write(root.path().join("package.zip"), "PK").unwrap();
+        assert!(scan(root.path()).is_empty(), "nothing there says it is a module");
+    }
+
+    #[test]
+    fn a_manifest_that_does_not_parse_says_so_rather_than_vanishing() {
+        let root = tempfile::tempdir().unwrap();
+        folder(root.path(), "clock", "{ not json");
+        let found = one(root.path());
+        assert_eq!(found.name(), "clock", "the folder still names it");
+        assert!(matches!(found.state, State::Broken(_)));
+        assert!(found.manifest.is_none(), "nothing readable came of it");
+    }
+
+    #[test]
+    fn what_it_starts_must_be_there() {
+        let root = tempfile::tempdir().unwrap();
+        let at = folder(root.path(), "clock", r#"{"id":"clock","name":"Clock","api_version":1,"entry":"missing"}"#);
+        assert!(at.join("run.sh").is_file());
+        assert!(matches!(one(root.path()).state, State::Broken(_)), "it names what is not in the folder");
+    }
+}

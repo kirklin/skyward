@@ -2491,6 +2491,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "skyward-addon"
+version = "0.5.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "skyward-backup"
 version = "0.5.2"
 dependencies = [

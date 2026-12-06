@@ -234,19 +234,6 @@ pub fn noted(line: &str) {
 /// Where those lines are kept, beside the modules they are about.
 const NOTES: &str = "/data/media/0/Skyward/modules.log";
 
-/// The module that draws pages: the first beside the recovery that says it
-/// offers to.
-#[cfg(target_os = "android")]
-pub fn web() -> Result<Found> {
-    skyward_addon::scan(Path::new(skyward_addon::AT))
-        .into_iter()
-        .find(|found| {
-            found.state == skyward_addon::State::Ready
-                && found.manifest.as_ref().is_some_and(|m| m.capabilities.iter().any(|c| c.as_str() == skyward_addon::RENDER_WEB))
-        })
-        .ok_or_else(|| anyhow!("no module beside the recovery offers to draw pages"))
-}
-
 /// Put the package at `path` beside the recovery as a module, named by what
 /// it calls itself: taken apart in a folder of its own first, looked at
 /// there, and moved into place only once it says what it is.

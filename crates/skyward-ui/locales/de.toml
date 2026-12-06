@@ -1428,7 +1428,6 @@ based = "Skyward ist Kirk Lins Werk. Dieser Build wurde von FurryXinkong aus Sky
 [credits]
 title = "Mitwirkende"
 thanks = "Dank an die Entwickler unten für die verschiedenen Funktionen, die sie in Skyward gebaut haben."
-reference = "Der Aufbau eines Moduls folgt dem Muster von @Rinrroy/skyward-plugins."
 
 [modules]
 title = "Module"
@@ -1446,10 +1445,3 @@ removing = "{name} wird entfernt"
 removed = "{name} ist entfernt"
 remove = "Dieses Modul löschen"
 gone = "Dieses Modul ist nicht mehr da"
-[browser]
-title = "Browser"
-address = "Adresse"
-open = "Öffnen"
-drawing = "Die Seite wird gezeichnet…"
-failed = "Die Seite lässt sich nicht zeichnen"
-note = "Die Seite zeichnet das Browser-Modul neben der Recovery; Skyward zeigt nur, was es zeichnet."

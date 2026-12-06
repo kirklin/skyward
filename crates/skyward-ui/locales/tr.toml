@@ -1428,7 +1428,6 @@ based = "Skyward, Kirk Lin'in eseridir. Bu derleme FurryXinkong tarafından Skyw
 [credits]
 title = "Katkıda bulunanlar"
 thanks = "Aşağıdaki geliştiricilere Skyward'a kattıkları farklı işlevler için teşekkürler."
-reference = "Bir modülün yapısı @Rinrroy/skyward-plugins düzenini izler."
 
 [modules]
 title = "Modüller"
@@ -1446,10 +1445,3 @@ removing = "{name} kaldırılıyor"
 removed = "{name} kaldırıldı"
 remove = "Bu modülü sil"
 gone = "Bu modül artık yok"
-[browser]
-title = "Tarayıcı"
-address = "Adres"
-open = "Aç"
-drawing = "Sayfa çiziliyor…"
-failed = "Bu sayfa çizilemiyor"
-note = "Sayfayı recovery'nin yanındaki tarayıcı modülü çizer; Skyward yalnızca çizileni gösterir."

@@ -1421,7 +1421,6 @@ based = "Skyward 由 Kirk Lin 编写；本版本由 FurryXinkong 基于 Skyward 
 [credits]
 title = "贡献者"
 thanks = "感谢下列开发者为 Skyward 开发出了不同的功能"
-reference = "模块的组织方式参考了 @Rinrroy/skyward-plugins 的做法。"
 
 [modules]
 title = "模块"
@@ -1439,10 +1438,3 @@ removing = "正在删除 {name}"
 removed = "{name} 已删除"
 remove = "删除这个模块"
 gone = "这个模块已经不在了"
-[browser]
-title = "浏览器"
-address = "地址"
-open = "打开"
-drawing = "正在画页面…"
-failed = "这一页画不出来"
-note = "页面由 recovery 旁边的浏览器模块画，Skyward 只显示它画出的图。"

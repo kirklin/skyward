@@ -1421,7 +1421,6 @@ based = "Skyward は Kirk Lin の著作物です。このビルドは FurryXinko
 [credits]
 title = "コントリビューター"
 thanks = "以下の開発者が Skyward にさまざまな機能をもたらしました。"
-reference = "モジュールの仕組みは @Rinrroy/skyward-plugins の方式を参考にしています。"
 
 [modules]
 title = "モジュール"
@@ -1439,10 +1438,3 @@ removing = "{name} を削除しています"
 removed = "{name} を削除しました"
 remove = "このモジュールを削除"
 gone = "このモジュールはもうありません"
-[browser]
-title = "ブラウザー"
-address = "アドレス"
-open = "開く"
-drawing = "ページを描いています…"
-failed = "このページは描けません"
-note = "ページは recovery の隣のブラウザーモジュールが描きます。Skyward は描かれたものを表示するだけです。"

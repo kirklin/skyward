@@ -1594,7 +1594,6 @@ based = "Skyward is Kirk Lin's work. This build was made from Skyward 0.5.1 by F
 [credits]
 title = "Contributors"
 thanks = "Thanks to the developers below for the features they built into Skyward."
-reference = "How a module is put together follows the pattern of @Rinrroy/skyward-plugins."
 
 [modules]
 title = "Modules"
@@ -1612,10 +1611,3 @@ removing = "Taking {name} away"
 removed = "{name} is gone"
 remove = "Delete this module"
 gone = "This module is not there any more"
-[browser]
-title = "Browser"
-address = "Address"
-open = "Open"
-drawing = "Drawing the page…"
-failed = "The page could not be drawn"
-note = "The page is drawn by the browser module beside the recovery; Skyward only shows what it draws."

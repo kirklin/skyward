@@ -1428,7 +1428,6 @@ based = "Skyward là tác phẩm của Kirk Lin. Bản dựng này do FurryXinko
 [credits]
 title = "Người đóng góp"
 thanks = "Cảm ơn các nhà phát triển bên dưới đã tạo ra những tính năng khác nhau cho Skyward."
-reference = "Cách tổ chức một mô-đun theo mô hình của @Rinrroy/skyward-plugins."
 
 [modules]
 title = "Mô-đun"
@@ -1446,10 +1445,3 @@ removing = "Đang xoá {name}"
 removed = "{name} đã bị xoá"
 remove = "Xoá mô-đun này"
 gone = "Mô-đun này không còn nữa"
-[browser]
-title = "Trình duyệt"
-address = "Địa chỉ"
-open = "Mở"
-drawing = "Đang vẽ trang…"
-failed = "Không vẽ được trang này"
-note = "Trang do mô-đun trình duyệt bên cạnh recovery vẽ; Skyward chỉ hiển thị thứ nó vẽ ra."

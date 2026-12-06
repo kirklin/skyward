@@ -1421,7 +1421,6 @@ based = "Skyward 由 Kirk Lin 編寫；本版本由 FurryXinkong 基於 Skyward 
 [credits]
 title = "貢獻者"
 thanks = "感謝下列開發者為 Skyward 開發出了不同的功能"
-reference = "模組的組織方式參考了 @Rinrroy/skyward-plugins 的做法。"
 
 [modules]
 title = "模組"
@@ -1439,10 +1438,3 @@ removing = "正在刪除 {name}"
 removed = "{name} 已刪除"
 remove = "刪除這個模組"
 gone = "這個模組已經不在了"
-[browser]
-title = "瀏覽器"
-address = "位址"
-open = "開啟"
-drawing = "正在畫頁面…"
-failed = "這一頁畫不出來"
-note = "頁面由 recovery 旁邊的瀏覽器模組畫，Skyward 只顯示它畫出的圖。"

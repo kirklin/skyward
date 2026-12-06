@@ -1421,7 +1421,6 @@ based = "Skyward adalah karya Kirk Lin. Build ini dibuat oleh FurryXinkong dari 
 [credits]
 title = "Kontributor"
 thanks = "Terima kasih kepada para pengembang berikut yang membangun berbagai fitur di Skyward."
-reference = "Cara sebuah modul disusun mengikuti pola @Rinrroy/skyward-plugins."
 
 [modules]
 title = "Modul"
@@ -1439,10 +1438,3 @@ removing = "Menghapus {name}"
 removed = "{name} sudah dihapus"
 remove = "Hapus modul ini"
 gone = "Modul ini sudah tidak ada"
-[browser]
-title = "Peramban"
-address = "Alamat"
-open = "Buka"
-drawing = "Sedang menggambar halaman…"
-failed = "Halaman ini tidak dapat digambar"
-note = "Halaman digambar oleh modul peramban di samping recovery; Skyward hanya menampilkan yang digambarnya."

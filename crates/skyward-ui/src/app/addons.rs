@@ -1,11 +1,6 @@
 use super::*;
 use skyward_addon::Found;
 
-/// What a module offers that a page of Skyward's own asks for: the browser
-/// page asks for this one, and a module that offers it draws the pages it
-/// shows.
-pub use skyward_addon::RENDER_WEB;
-
 /// A module being put beside the recovery, or taken away, and how it ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AddonJob {
@@ -44,15 +39,6 @@ impl State {
     pub fn addon_shown(&self) -> Option<&Found> {
         let at = self.module_open?;
         self.addons.as_ref()?.get(at)
-    }
-
-    /// Whether the module shown draws the pages of the browser, which is the
-    /// only thing Skyward asks a module for.
-    pub fn addon_draws_pages(&self) -> bool {
-        self.addon_shown().is_some_and(|found| {
-            found.state == skyward_addon::State::Ready
-                && found.manifest.as_ref().is_some_and(|m| m.capabilities.iter().any(|c| c.as_str() == RENDER_WEB))
-        })
     }
 }
 

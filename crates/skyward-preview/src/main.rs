@@ -1167,10 +1167,6 @@ fn main() -> Result<()> {
         ("09-credits-light", Screen::Credits, false, &|_, _| 2000),
         ("09-credits-dark", Screen::Credits, true, &|_, _| 2000),
         ("09-credits-scrolled", Screen::Credits, false, &|app, f| drag(app, f, 1900.0, 1150.0)),
-        ("10b-browser-light", Screen::Browser, false, &|app, _| {
-            app.state.browser = Some(Default::default());
-            2000
-        }),
         ("08-about-dark", Screen::About, true, &|_, _| 2000),
         ("08-about-light-later", Screen::About, false, &|_, _| 9000),
         ("21-settings-scrolled", Screen::Settings, false, &|app, f| drag(app, f, 1900.0, 1300.0)),

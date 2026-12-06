@@ -1442,7 +1442,6 @@ based = "Skyward — робота Kirk Lin. Цю збірку зробив Furry
 [credits]
 title = "Учасники"
 thanks = "Дякуємо розробникам нижче за різні функції, які вони створили в Skyward."
-reference = "Будову модуля взято за зразком @Rinrroy/skyward-plugins."
 
 [modules]
 title = "Модулі"
@@ -1460,10 +1459,3 @@ removing = "Видалення {name}"
 removed = "{name} видалено"
 remove = "Видалити цей модуль"
 gone = "Цього модуля більше немає"
-[browser]
-title = "Браузер"
-address = "Адреса"
-open = "Відкрити"
-drawing = "Сторінка малюється…"
-failed = "Цю сторінку не вдається намалювати"
-note = "Сторінку малює модуль браузера поруч із recovery; Skyward показує лише те, що він намалював."

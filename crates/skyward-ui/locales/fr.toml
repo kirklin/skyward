@@ -1435,7 +1435,6 @@ based = "Skyward est l'œuvre de Kirk Lin. Cette compilation a été réalisée 
 [credits]
 title = "Contributeurs"
 thanks = "Merci aux développeurs ci-dessous pour les différentes fonctions qu'ils ont créées dans Skyward."
-reference = "L'organisation d'un module suit le modèle de @Rinrroy/skyward-plugins."
 
 [modules]
 title = "Modules"
@@ -1453,10 +1452,3 @@ removing = "Suppression de {name}"
 removed = "{name} a été supprimé"
 remove = "Supprimer ce module"
 gone = "Ce module n'est plus là"
-[browser]
-title = "Navigateur"
-address = "Adresse"
-open = "Ouvrir"
-drawing = "La page se dessine…"
-failed = "La page ne peut pas être dessinée"
-note = "La page est dessinée par le module de navigateur à côté du recovery ; Skyward n'affiche que ce qu'il dessine."

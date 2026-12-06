@@ -28,17 +28,12 @@ pub const MANIFEST: &str = "main.json";
 /// at the page what may break, and that word is remembered with the module.
 pub const API_VERSION: u32 = 1;
 
-/// What a module offers when it draws the pages of a web view: the only
-/// thing Skyward asks a module for, and the word the browser page looks for
-/// among those found.
-pub const RENDER_WEB: &str = "render.web";
-
 /// What a module says of itself, read from its `main.json`.
 ///
 /// The names are the module's own: `id` is what Skyward calls it when it
 /// reports what it did, and the folder it sits in. `capabilities` names what
-/// the module offers in the words Skyward knows — `render.web` is the one a
-/// browser asks for — and Skyward's own page decides what to ask of it.
+/// the module offers, in the module's own words: Skyward runs every module
+/// the same way and asks nothing in particular of it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Manifest {
     /// The module's name among modules, and the name of its folder.
@@ -240,7 +235,7 @@ mod tests {
         folder(
             root.path(),
             "clock",
-            r#"{"id":"clock","name":"Clock","api_version":1,"entry":"run.sh","capabilities":["render.web"]}"#,
+            r#"{"id":"clock","name":"Clock","api_version":1,"entry":"run.sh","capabilities":["download"]}"#,
         );
         let found = one(root.path());
         assert_eq!(found.state, State::Ready);
@@ -248,7 +243,7 @@ mod tests {
         assert!(found.runnable(false), "ready needs no one's word");
         let manifest = found.manifest.expect("it said what it is");
         assert_eq!(manifest.name, "Clock");
-        assert!(manifest.offers("render.web"));
+        assert!(manifest.offers("download"));
         assert!(!manifest.offers("render.audio"));
     }
 

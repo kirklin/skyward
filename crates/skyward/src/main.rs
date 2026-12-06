@@ -562,6 +562,12 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
         let handed = hand_over(&cfg.owners)?;
         skyward_sys::kmsg(&format!("{handed} of the phone's own files handed to the accounts its init gives them"))?;
     }
+    // The programs that use the phone's keys are linked against libraries
+    // the recovery's own folder does not hold, so these are in place before
+    // any of them starts.
+    if let Some(libraries) = &cfg.libraries {
+        place_libraries(libraries)?;
+    }
     // What the phone describes is known wherever its partitions could be
     // read at all; what they say of its keys may still not be.
     let (described, found) = match found {
@@ -667,6 +673,19 @@ fn start_logd(logd: &skyward_config::Logd) -> Result<()> {
     skyward_sys::set_prop("ctl.start", "logd")?;
     skyward_sys::wait_prop("logd.ready", "true", LOGD_READY)?;
     skyward_sys::kmsg(&format!("logd runs with {} libraries of the installed system", logd.libraries.len()))
+}
+
+/// Put the libraries the phone keeps where a recovery's loader does not
+/// look beside the recovery's own, and say how many are there: the programs
+/// that use the phone's keys are linked against them, and on a phone whose
+/// partitions were built against no bundle of libraries that the recovery
+/// carries, nothing else puts them within reach.
+#[cfg(target_os = "android")]
+fn place_libraries(libraries: &skyward_config::Libraries) -> Result<()> {
+    for library in &libraries.paths {
+        services::place(Path::new(library), Path::new(RECOVERY_LIBRARIES))?;
+    }
+    skyward_sys::kmsg(&format!("{} of the phone's own libraries put beside the recovery's", libraries.paths.len()))
 }
 
 /// Have the parts of the secure world that keep keys agree on the key they

@@ -25,9 +25,12 @@ icu_plurals = "2.4.0"
 jiff = { version = "0.2.38", default-features = false, features = ["std", "tzdb-bundle-always"] }
 # Screenshots are saved as PNG.
 png = "0.17.16"
-# The settings are kept between starts as a JSON file.
+# The settings are kept between starts as a TOML file, which is the
+# recovery's configuration and may be written by hand; one kept as JSON
+# before it is read once.
 serde = { workspace = true }
 serde_json = "1.0.154"
+toml = { workspace = true }
 skyward-info = { path = "../skyward-info" }
 skyward-install = { path = "../skyward-install" }
 skyward-net = { path = "../skyward-net" }

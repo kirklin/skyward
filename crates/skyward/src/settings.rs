@@ -1,8 +1,10 @@
-//! Where the settings the pages keep between starts live: a file of the
-//! recovery's own on /metadata, which every phone here has, which needs no
-//! screen lock to open, and which is there before the data partition opens,
-//! in fastboot too. Skyward keeps /metadata read-only; it is writable only
-//! while the file is written.
+//! Where the settings the pages keep between starts live: the recovery's
+//! configuration, a file of its own on /metadata, which every phone here
+//! has, which needs no screen lock to open, and which is there before the
+//! data partition opens, in fastboot too. It is meant to be written by hand
+//! as well as by the pages, which write back whatever they change. Skyward
+//! keeps /metadata read-only; it is writable only while the file is
+//! written.
 
 use anyhow::{Context, Result};
 use skyward_block::mount;
@@ -13,9 +15,12 @@ use std::path::Path;
 
 const METADATA: &str = "/metadata";
 const FOLDER: &str = "/metadata/skyward";
-const FILE: &str = "/metadata/skyward/settings.json";
+const FILE: &str = "/metadata/skyward/config.toml";
 /// What a write goes into first, to be moved over the file whole.
-const WRITING: &str = "/metadata/skyward/settings.json.new";
+const WRITING: &str = "/metadata/skyward/config.toml.new";
+/// Where a Skyward that kept the settings as JSON kept them, read once and
+/// then left alone.
+const OLDER: &str = "/metadata/skyward/settings.json";
 
 /// What the file holds. The recovery starts as well where it cannot be
 /// read, as with /metadata damaged, so why goes to the kernel log.
@@ -38,9 +43,31 @@ fn read_file() -> Result<Kept> {
                 Ok(Kept::Nothing)
             }
         },
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(Kept::Nothing),
+        Err(e) if e.kind() == ErrorKind::NotFound => read_older(),
         Err(e) => Err(e).with_context(|| format!("read {FILE}")),
     }
+}
+
+/// The settings a Skyward that kept them as JSON left, kept in the file this
+/// one reads from now on, so that a phone keeps the settings it had.
+fn read_older() -> Result<Kept> {
+    let text = match fs::read_to_string(OLDER) {
+        Ok(text) => text,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Kept::Nothing),
+        Err(e) => return Err(e).with_context(|| format!("read {OLDER}")),
+    };
+    let settings = match Settings::read_json(&text) {
+        Ok(settings) => settings,
+        Err(e) => {
+            skyward_sys::kmsg(&format!("{OLDER} does not read as settings: {e:#}"))?;
+            return Ok(Kept::Nothing);
+        }
+    };
+    match write(&settings) {
+        Ok(()) => skyward_sys::kmsg(&format!("the settings {OLDER} held are kept in {FILE} from now on"))?,
+        Err(e) => skyward_sys::kmsg(&format!("the settings {OLDER} held were not kept in {FILE}: {e:#}"))?,
+    }
+    Ok(Kept::Settings(Box::new(settings)))
 }
 
 /// Write `settings` whole: into a file beside theirs, flushed, then moved

@@ -1,9 +1,11 @@
 //! The settings the pages keep from one start of the recovery to the next:
 //! the Settings page's, the install page's options, what a backup takes and
-//! where it goes, and which logs are exported where. They are kept as JSON,
+//! where it goes, and which logs are exported where. They are kept as TOML,
 //! each value as what it means, a language as its locale, a time in seconds,
 //! a time zone by its name in the tz database, a part or a place by its
 //! name, so a later version that lists them otherwise reads them the same.
+//! The file is the recovery's configuration, and is meant to be written by
+//! hand as well as by the pages: what the pages change, they write back.
 
 use crate::app::{Place, State, SystemZone, SCREEN_OFF, TIME_ZONES};
 use crate::Lang;
@@ -13,6 +15,16 @@ use serde::{Deserialize, Serialize};
 /// How long settings stand unchanged before they are written, so a slider
 /// dragged across the page is written once, after the hand stops.
 pub const WAIT_MS: u64 = 2000;
+
+/// What the file opens with: what it is, and that it may be written by hand.
+/// The pages write it whole, so a line written by hand beside these is kept
+/// until a page changes something.
+const OPENS: &str = "\
+# Skyward's configuration: what the recovery does, kept between starts and
+# read at each one. Write any of it by hand; the pages write back what they
+# change. A value left out is the one a recovery starts with.
+
+";
 
 /// The parts a backup takes, by name, in the order of the backup page.
 const PARTS: [&str; 5] = ["boot", "system", "data", "media", "modem"];
@@ -35,6 +47,7 @@ pub struct Settings {
     pub language: Option<String>,
     /// The language the pages last spoke, as a locale, for a start that
     /// names none, as fastboot's does.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub spoken: Option<String>,
     pub dark: bool,
     /// The brightness slider's place, from 0 at its left end to 1.
@@ -49,6 +62,7 @@ pub struct Settings {
     /// The time zone the installed system was last seen set to, by its
     /// name in the tz database, for a start before the data partition
     /// opens.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub system_time_zone: Option<String>,
     pub vibrate: bool,
     /// The vibration slider's place, from 0 at its left end to 1.
@@ -151,12 +165,20 @@ impl Settings {
 
     /// Read settings as [`Settings::text`] writes them.
     pub fn read(text: &str) -> Result<Settings> {
-        serde_json::from_str(text).context("read the settings")
+        toml::from_str(text).context("read the settings")
     }
 
-    /// The settings as their file holds them.
+    /// Read settings as a Skyward that kept them as JSON wrote them, before
+    /// this one kept them as TOML.
+    pub fn read_json(text: &str) -> Result<Settings> {
+        serde_json::from_str(text).context("read the settings as JSON")
+    }
+
+    /// The settings as their file holds them, under what the file says of
+    /// itself.
     pub fn text(&self) -> String {
-        serde_json::to_string_pretty(self).expect("settings always make JSON") + "\n"
+        let settings = toml::to_string(self).expect("settings always make TOML");
+        format!("{OPENS}{}\n", settings.trim_end())
     }
 
     /// The language chosen on the language page.
@@ -352,28 +374,29 @@ mod tests {
         let system = Some(SystemZone::named("Europe/Rome").unwrap());
         let state = State { screen_off: 3, time_zone: zone("Asia/Hong_Kong"), system_zone: system, backup: [true, false, false, false, true], ..State::default() };
         let text = Settings::of(&state).text();
-        let json: serde_json::Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(json["screen_off"], 120, "two minutes, in seconds");
-        assert_eq!(json["time_zone"], "Asia/Hong_Kong");
-        assert_eq!(json["follow_system_time_zone"], true, "the system's zone is followed until one is chosen");
-        assert_eq!(json["system_time_zone"], "Europe/Rome", "by the name the system gives it");
-        assert_eq!(json["backup"]["parts"], serde_json::json!(["boot", "modem"]));
-        assert_eq!(json["logs"]["to"], "temporary");
-        assert_eq!(json["spoken"], "zh-Hans");
-        assert!(json.get("language").is_none(), "no language is chosen until one is");
+        let kept: toml::Value = toml::from_str(&text).unwrap();
+        assert_eq!(kept["screen_off"].as_integer(), Some(120), "two minutes, in seconds");
+        assert_eq!(kept["time_zone"].as_str(), Some("Asia/Hong_Kong"));
+        assert_eq!(kept["follow_system_time_zone"].as_bool(), Some(true), "the system's zone is followed until one is chosen");
+        assert_eq!(kept["system_time_zone"].as_str(), Some("Europe/Rome"), "by the name the system gives it");
+        let parts: Vec<&str> = kept["backup"]["parts"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
+        assert_eq!(parts, ["boot", "modem"]);
+        assert_eq!(kept["logs"]["to"].as_str(), Some("temporary"));
+        assert_eq!(kept["spoken"].as_str(), Some("zh-Hans"));
+        assert!(kept.get("language").is_none(), "no language is chosen until one is");
         let never = Settings::of(&State { screen_off: SCREEN_OFF.len() - 1, ..State::default() });
         assert_eq!(never.screen_off, 0, "a screen that stays on");
     }
 
     #[test]
     fn what_a_file_leaves_out_is_what_a_recovery_starts_with() {
-        let kept = Settings::read(r#"{ "dark": true, "backup": { "compress": true }, "colour": "blue" }"#).unwrap();
+        let kept = Settings::read("dark = true\ncolour = \"blue\"\n\n[backup]\ncompress = true\n").unwrap();
         let mut state = State::default();
         kept.apply(&mut state);
         assert!(state.dark && state.compress);
         assert_eq!(Settings::of(&state), Settings { dark: true, backup: Backup { compress: true, ..Backup::default() }, ..Settings::default() });
         assert!(!state.language_chosen);
-        assert!(Settings::read("dark = true").is_err(), "not JSON");
+        assert!(Settings::read(r#"{ "dark": true }"#).is_err(), "not TOML");
     }
 
     #[test]

@@ -1429,5 +1429,9 @@ connect_usb_drive = "Conecta una unidad USB por OTG para ver aquí sus archivos.
 usb_drive_format = "Usa una unidad USB con formato FAT32 o exFAT. {why}"
 
 [about]
-developers = "Desarrolladores"
 based = "Skyward es obra de Kirk Lin. Esta compilación la hizo FurryXinkong a partir de Skyward 0.5.1, bajo GPL-3.0-or-later."
+
+[credits]
+title = "Colaboradores"
+thanks = "Gracias a estos colaboradores por ayudar a Skyward en mayor o menor medida, sin ningún orden en particular."
+reference = "La forma de organizar un módulo sigue el patrón de @Rinrroy/skyward-plugins."

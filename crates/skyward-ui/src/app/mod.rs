@@ -104,6 +104,9 @@ pub enum Screen {
     /// or which is a file chosen in a place, and how it went.
     Installing,
     About,
+    /// Everyone who helped the recovery be what it is, each named with
+    /// the name they go by on GitHub.
+    Credits,
     Specs,
     /// How long the screen stays on with nothing touched.
     ScreenOff,
@@ -931,6 +934,12 @@ impl Fade {
     }
 }
 
+/// Whether a page is drawn under the moving field: the wordmark, the
+/// version under it, and what is written under them.
+fn under_field(screen: Screen) -> bool {
+    matches!(screen, Screen::About | Screen::Credits)
+}
+
 /// How the bar's title comes and goes: sharpening in on a spring and
 /// blurring away on a quicker one, or on the About page, fading in a
 /// straight line together with the bar.
@@ -1622,7 +1631,7 @@ impl App {
                 self.cue = None;
             }
         }
-        if self.screen() == Screen::About {
+        if under_field(self.screen()) {
             let look = self.theme().hero.glow;
             match &mut self.glow {
                 Some(g) if std::ptr::eq(g.look(), look) => g.advance(now),

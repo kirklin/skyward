@@ -1415,5 +1415,9 @@ connect_usb_drive = "OTG で USB ドライブを接続すると、ここにフ�
 usb_drive_format = "FAT32 または exFAT でフォーマットした USB ドライブを使用してください。{why}"
 
 [about]
-developers = "開発者"
 based = "Skyward は Kirk Lin の著作物です。このビルドは FurryXinkong が Skyward 0.5.1 を元に製作し、GPL-3.0-or-later に従います。"
+
+[credits]
+title = "コントリビューター"
+thanks = "以下の方々が Skyward の開発をさまざまな形で支えてくださいました（順不同）"
+reference = "モジュールの仕組みは @Rinrroy/skyward-plugins の方式を参考にしています。"

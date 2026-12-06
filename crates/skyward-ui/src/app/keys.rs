@@ -516,10 +516,10 @@ mod tests {
         assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::Open(Screen::About))));
         press(&mut app, Key::VolumeUp, 0);
         press(&mut app, Key::VolumeUp, 0);
-        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::Open(Screen::Reboot))), "up from the first goes round to the last");
+        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::Open(Screen::Credits))), "up from the first goes round to the last");
         app.tick(5000);
-        let reboot = app.lit().expect("lit");
-        assert!(app.shows(&reboot, app.top().1), "scrolled into view");
+        let last = app.lit().expect("lit");
+        assert!(app.shows(&last, app.top().1), "scrolled into view");
         press(&mut app, Key::VolumeDown, 6000);
         assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::Open(Screen::Search))), "down from the last goes round to the first");
         app.tick(10_000);

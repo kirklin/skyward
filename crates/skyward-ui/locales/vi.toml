@@ -1422,5 +1422,9 @@ connect_usb_drive = "Kết nối ổ USB qua OTG để xem các tệp của nó 
 usb_drive_format = "Hãy dùng ổ USB định dạng FAT32 hoặc exFAT. {why}"
 
 [about]
-developers = "Nhà phát triển"
 based = "Skyward là tác phẩm của Kirk Lin. Bản dựng này do FurryXinkong làm từ Skyward 0.5.1, theo GPL-3.0-or-later."
+
+[credits]
+title = "Người đóng góp"
+thanks = "Cảm ơn những người đóng góp sau đã giúp Skyward ở những mức độ khác nhau, không theo thứ tự nào."
+reference = "Cách tổ chức một mô-đun theo mô hình của @Rinrroy/skyward-plugins."

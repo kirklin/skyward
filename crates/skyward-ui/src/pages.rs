@@ -71,6 +71,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::Choose(place) => choose(cx, place),
         Screen::Installing => installing(cx),
         Screen::About => about(cx),
+        Screen::Credits => credits(cx),
         Screen::Specs => specs(cx),
         Screen::ScreenOff => screen_off(cx),
         Screen::Search => search(cx),
@@ -479,9 +480,17 @@ pub fn mount(cx: &Ctx) -> Frame {
 /// the one who wrote it, whose copyright the licence keeps.
 const AUTHOR: &str = "© 2026 Kirk Lin";
 
-/// Who has worked on it, as the About page names them: the one who wrote
-/// it, and the one who made this build of it. The licence keeps both.
-const DEVELOPERS: &str = "Kirk Lin, FurryXinkong";
+/// Who has helped the recovery be what it is, each with the name they go
+/// by on GitHub: the one who wrote it, the one who made this build, and
+/// those whose work went in of its own.
+const HELPED: [(&str, &str); 6] = [
+    ("Kirk Lin", "@kirklin"),
+    ("Furry新空", "@FurryXinkong"),
+    ("CGl123", "@CGl123"),
+    ("yinshibai", "@Dingtaiqi"),
+    ("lingdianshiren", "@ldsrwu"),
+    ("GeekerKuan", "@GeekerKuan"),
+];
 
 /// About this device, modelled on the stock「我的设备」: the wordmark, the
 /// version and its author over a moving colour field, and the summary,
@@ -545,17 +554,44 @@ fn about_cards(cx: &Ctx, c: &mut Canvas) -> (Vec<Hit>, f32, f32) {
         specs.push((l.pick(texts::specs::RESOLUTION), fmt::panel(p)));
     }
     let y = widgets::spec_card(c, t, f, summary.bottom + m.card_gap, &fmt::model_lines(&i.model), &specs, &tone);
-    let rows = [
-        Row::new(l.pick(texts::page::SPECS)),
-        Row::new(l.pick(texts::page::LOGS)),
-        // Not a link: who the recovery is by, which the licence asks the
-        // page to say.
-        Row::new(l.pick(texts::about::DEVELOPERS)).trail(Trail::Text(DEVELOPERS)),
-    ];
+    let rows = [Row::new(l.pick(texts::page::SPECS)), Row::new(l.pick(texts::page::LOGS))];
     let links = widgets::list_toned(c, t, f, y + m.card_gap, &rows, &tone);
     out.extend(hits(&links.rows[..2], &[Action::Open(Screen::Specs), Action::Open(Screen::Logs)]));
     let bottom = widgets::footnote(c, t, f, links.bottom, l.pick(texts::about::BASED));
     (out, summary.rows[0].y, bottom)
+}
+
+/// Who has helped the recovery be what it is, under the wordmark: a name
+/// and the name it goes by on GitHub, and what a module owes the pattern it
+/// borrowed.
+pub fn credits(cx: &Ctx) -> Frame {
+    let (t, f, l) = (cx.t, cx.f, cx.state.lang);
+    let m = &t.m;
+    let (_, _, bottom) = credits_cards(cx, &mut Canvas::band(m.w, m.h * 3, 0..0, 0..0, Rgba { r: 0, g: 0, b: 0, a: 0 }));
+    let mut c = Canvas::new(m.w, fitted(t, bottom));
+    let (out, top, bottom) = credits_cards(cx, &mut c);
+    let canvas = fit(c, t, bottom);
+    let art = HeroArt {
+        wordmark: widgets::wordmark(t, f, HOME_TITLE, m.dp(233.7), m.dp(37.8)),
+        version: widgets::version_line(t, f, VERSION),
+        author: widgets::author_line(t, f, ""),
+        runs: canvas.runs(),
+    };
+    Frame { header: false, hero: Some(art), ..Frame::new(t, canvas, out, l.pick(texts::credits::TITLE), top) }
+}
+
+/// The credits page's cards on `c`: where the first starts, and where the
+/// last ends.
+fn credits_cards(cx: &Ctx, c: &mut Canvas) -> (Vec<Hit>, f32, f32) {
+    let (t, f, l) = (cx.t, cx.f, cx.state.lang);
+    let m = &t.m;
+    let tone = Tone::hero(t);
+    let top = m.dp(490.7);
+    let said = widgets::footnote(c, t, f, top - m.dp(10.0), l.pick(texts::credits::THANKS));
+    let rows: Vec<Row> = HELPED.iter().map(|(name, handle)| Row::new(name).subtitle(handle).trail(Trail::None)).collect();
+    let list = widgets::list_toned(c, t, f, said + m.card_gap, &rows, &tone);
+    let bottom = widgets::footnote(c, t, f, list.bottom + m.card_gap, l.pick(texts::credits::REFERENCE));
+    (Vec::new(), top, bottom)
 }
 
 /// Every reading the recovery has, modelled on the stock「全部参数与信息」.

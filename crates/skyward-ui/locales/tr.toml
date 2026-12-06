@@ -1422,5 +1422,9 @@ connect_usb_drive = "Dosyalarını burada görmek için OTG ile bir USB bellek b
 usb_drive_format = "FAT32 veya exFAT olarak biçimlendirilmiş bir USB bellek kullanın. {why}"
 
 [about]
-developers = "Geliştiriciler"
 based = "Skyward, Kirk Lin'in eseridir. Bu derleme FurryXinkong tarafından Skyward 0.5.1 temel alınarak GPL-3.0-or-later ile yapıldı."
+
+[credits]
+title = "Katkıda bulunanlar"
+thanks = "Skyward'ın geliştirilmesine farklı ölçülerde katkıda bulunan bu kişilere teşekkürler, sıralama önemli değil."
+reference = "Bir modülün yapısı @Rinrroy/skyward-plugins düzenini izler."

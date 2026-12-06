@@ -1415,5 +1415,9 @@ connect_usb_drive = "透過 OTG 連接 USB 隨身碟後，將在此顯示其中�
 usb_drive_format = "請使用 FAT32 或 exFAT 格式的 USB 隨身碟。{why}"
 
 [about]
-developers = "開發者"
 based = "Skyward 由 Kirk Lin 編寫；本版本由 FurryXinkong 基於 Skyward 0.5.1 製作，遵循 GPL-3.0-or-later。"
+
+[credits]
+title = "貢獻者"
+thanks = "感謝以下貢獻者為 Skyward 的開發提供了不同程度的幫助（排名順序不分先後）"
+reference = "模組的組織方式參考了 @Rinrroy/skyward-plugins 的做法。"

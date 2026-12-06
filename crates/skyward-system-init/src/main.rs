@@ -209,6 +209,20 @@ mod sys {
         check(rc, || format!("mount {source} on {target}"))
     }
 
+    /// Mount the root at [`NEW_ROOT`], read-write where the filesystem may
+    /// be, and read-only where it may only be read: an image whose blocks
+    /// are deduplicated, as the generic system images' are, says so in its
+    /// superblock and is refused to any mount but a read-only one.
+    fn mount_root(node: &str, filesystem: &str) -> Result<()> {
+        match mount(node, NEW_ROOT, Some(filesystem), 0, None) {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                log(&format!("{e:#}, so the root is mounted read-only"));
+                mount(node, NEW_ROOT, Some(filesystem), libc::MS_RDONLY, None)
+            }
+        }
+    }
+
     /// Unmount what is mounted on `target`, if anything is.
     fn unmount(target: &str, flags: libc::c_int) -> Result<()> {
         if unsafe { libc::umount2(c(target).as_ptr(), flags) } != 0 {
@@ -660,7 +674,7 @@ mod sys {
         step("laying the root out");
         let node = root(start)?;
         step("mounting the root");
-        mount(node, NEW_ROOT, Some(&start.filesystem), 0, None)?;
+        mount_root(node, &start.filesystem)?;
         step(&format!("finding {} in the root", start.init));
         ensure!(startable(&start.init)?, "the root holds no program {} to start", start.init);
         step("putting back what misc held");

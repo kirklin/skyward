@@ -66,6 +66,33 @@ fn stalled(during: &str, secs: u64, loading: &[String]) -> String {
     }
 }
 
+/// What a line of the kernel's log has to name to be worth keeping beside a
+/// reason: the filesystems a root may be, and the devices one is laid out
+/// as.
+const NAMED: [&str; 4] = ["EXT4-fs", "F2FS-fs", "device-mapper", "dm-"];
+/// How many of those lines a reason keeps, and how many bytes of them.
+const SAID_LINES: usize = 3;
+const SAID_MAX: usize = 300;
+
+/// What the kernel itself said of the filesystem and the devices a start
+/// laid out, from `log`, its own: the last lines that name one of them,
+/// joined, short enough to sit in a request's reason beside why the start
+/// stopped. The kernel's log outlasts no restart; the reason does, which is
+/// why it is read before the restart and kept with the reason.
+fn said(log: &str) -> String {
+    let lines: Vec<&str> = log
+        .lines()
+        .map(|line| line.split_once(';').map_or(line, |(_, message)| message))
+        .filter(|message| NAMED.iter().any(|name| message.contains(name)))
+        .collect();
+    let joined = lines[lines.len().saturating_sub(SAID_LINES)..].join(" | ");
+    let mut end = joined.len().min(SAID_MAX);
+    while !joined.is_char_boundary(end) {
+        end -= 1;
+    }
+    joined[..end].to_string()
+}
+
 /// The device a uevent file describes: its name, the partition name it
 /// carries, and its (major, minor).
 fn uevent(text: &str) -> Result<(String, Option<String>, (u32, u32))> {
@@ -101,7 +128,7 @@ fn main() {
 
 #[cfg(target_os = "android")]
 mod sys {
-    use super::{loading, reason, stalled, uevent};
+    use super::{loading, reason, said, stalled, uevent};
     use anyhow::{bail, ensure, Context, Result};
     use skyward_block::area::HEADER;
     use skyward_block::{dm, BY_NAME};
@@ -221,6 +248,37 @@ mod sys {
         }
         let kmsg = unsafe { File::from_raw_fd(fd) };
         let _ = (&kmsg).write_all(format!("<3>skyward system-init: {line}\n").as_bytes());
+    }
+
+    /// The kernel's own log, as much of it as it still holds.
+    fn kernel_log() -> String {
+        use std::io::Read;
+        use std::os::unix::fs::OpenOptionsExt;
+        let Ok(mut f) = OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open("/dev/kmsg") else {
+            return String::new();
+        };
+        let mut text = String::new();
+        let mut buf = vec![0u8; 16 << 10];
+        while text.len() < 1 << 20 {
+            match f.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => text.push_str(&String::from_utf8_lossy(&buf[..n])),
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
+        text
+    }
+
+    /// `why`, with what the kernel said of the same thing where it said
+    /// anything: the reason outlasts the restart that brings the recovery
+    /// up, and the kernel's log does not.
+    fn told(why: &str) -> String {
+        let extra = said(&kernel_log());
+        match extra.is_empty() {
+            true => why.to_string(),
+            false => format!("{why} | {extra}"),
+        }
     }
 
     /// The kernel's own filesystems, and the nodes the rest needs, in a
@@ -629,7 +687,7 @@ mod sys {
         {
             log(&format!("{e:#}"));
         }
-        report(&format!("{e:#}"));
+        report(&told(&format!("{e:#}")));
         to_recovery(Otherwise::Restart)
     }
 
@@ -678,6 +736,34 @@ mod tests {
     fn a_start_given_up_says_where_it_stopped() {
         assert_eq!(stalled("loading the drivers", 60, &["hwid".into()]), "the start stopped while loading the drivers, with hwid still loading, and was given up after 60 s");
         assert_eq!(stalled("mounting the root", 60, &[]), "the start stopped while mounting the root, and was given up after 60 s");
+    }
+
+    #[test]
+    fn what_the_kernel_said_of_the_root_is_kept_with_the_reason() {
+        let log = concat!(
+            "6,1,123,-;EXT4-fs (dm-9): mounted filesystem with ordered data mode\n",
+            "7,2,124,-;usb 1-1: new high-speed USB device\n",
+            "3,3,125,-;EXT4-fs (dm-9): block bitmap for group 1: checksum invalid\n",
+            "6,4,126,-;dm-9: writing superblock\n",
+        );
+        assert_eq!(
+            said(log),
+            concat!(
+                "EXT4-fs (dm-9): mounted filesystem with ordered data mode | ",
+                "EXT4-fs (dm-9): block bitmap for group 1: checksum invalid | ",
+                "dm-9: writing superblock",
+            ),
+            "the last few lines that name the filesystem or the device, and no others"
+        );
+        assert!(said("6,1,123,-;usb 1-1: new high-speed USB device\n").is_empty(), "a log that says nothing of them");
+        assert!(said("").is_empty());
+    }
+
+    #[test]
+    fn what_the_kernel_said_is_cut_at_a_characters_edge() {
+        let long = format!("6,1,123,-;EXT4-fs (dm-9): {}\n", "长".repeat(400));
+        let kept = said(&long);
+        assert!(kept.len() <= SAID_MAX && kept.starts_with("EXT4-fs (dm-9): 长"), "cut to what a reason holds, whole characters");
     }
 
     #[test]

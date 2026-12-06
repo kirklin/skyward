@@ -1698,6 +1698,11 @@ impl<'a> Pages<'a> {
             Work::SystemStopped => {
                 let why = self.request.reason.clone().unwrap_or_default();
                 skyward_sys::kmsg(&format!("the second system's start stopped: {why}"))?;
+                // Misc holds the reason once, and the recovery shows it
+                // once: keep it where it can be read after the restart.
+                if let Err(e) = skyward_systems::install::keep_last_start(&why) {
+                    skyward_sys::kmsg(&format!("why the second system's start stopped was not kept: {e:#}"))?;
+                }
                 if self.app.state.dual_boot {
                     self.app.system_stopped(why);
                 }

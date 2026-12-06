@@ -156,6 +156,20 @@ mod sys {
         Ok(done)
     }
 
+    /// Where the reason the other system's start stopped is kept.
+    pub const LAST_START: &str = "/metadata/skyward/last-start.txt";
+
+    /// Keep `why`, the reason the other system's start stopped, in
+    /// [`LAST_START`], with what the kernel said of it: the recovery shows
+    /// it from misc once, and this outlasts the restart that brought the
+    /// recovery up.
+    pub fn keep_last_start(why: &str) -> Result<()> {
+        writable(|| {
+            let path = Path::new(LAST_START);
+            fs::write(path, format!("{why}\n")).with_context(|| format!("write {}", path.display()))
+        })
+    }
+
     /// The state as kept now.
     pub fn state() -> Result<State> {
         metadata()?;

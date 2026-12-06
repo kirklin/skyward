@@ -41,7 +41,7 @@ use skyward_ui::app::{
     INSTALL_UNFINISHED, USB_DRIVE,
 };
 use skyward_ui::fmt::TimeZone;
-use skyward_ui::settings::Keeper;
+use skyward_ui::settings::{security_named, Keeper};
 use skyward_ui::surface::kms::KmsSurface;
 use skyward_ui::{Canvas, Fonts, Lang, Surface};
 use skyward_vab::{Merge, Standing};
@@ -1207,6 +1207,24 @@ fn wlan_worker(w: &Option<wlan::Worker>) -> Result<&wlan::Worker> {
     w.as_ref().context("the phone's WLAN is not brought up")
 }
 
+/// The networks the WLAN joins again by itself, with what was typed for
+/// them: one whose protection this version does not join is left out.
+fn kept_networks(app: &App) -> Vec<wlan::Kept> {
+    app.state
+        .secrets
+        .networks
+        .iter()
+        .filter_map(|saved| {
+            Some(wlan::Kept {
+                ssid: saved.ssid.clone(),
+                name: saved.name.clone(),
+                security: security_named(&saved.security)?,
+                password: saved.password.clone(),
+            })
+        })
+        .collect()
+}
+
 /// The installed system, as the update server is told of it.
 fn installed(cfg: &DeviceConfig, info: &skyward_info::DeviceInfo) -> Result<Installed> {
     let slot = info.slot.context("only an A/B phone is updated")?;
@@ -1315,6 +1333,9 @@ struct Pages<'a> {
     haptics: Option<Haptics>,
     backlight: Backlight,
     keeper: Keeper,
+    /// The code the pages sent to open a screen lock, and the user it was
+    /// for, until how it went is told; and whether it was one kept before.
+    tried: Option<(u32, String, bool)>,
     shown_clock: String,
     /// The page shown first, until it has been told it shows.
     arriving: Option<Incoming>,
@@ -1576,6 +1597,7 @@ impl<'a> Pages<'a> {
             haptics,
             backlight,
             keeper,
+            tried: None,
             shown_clock: String::new(),
             arriving: Some(Incoming::Arrived),
             readings,
@@ -1732,8 +1754,9 @@ impl<'a> Pages<'a> {
             }
             self.app.set_update(standing);
         }
-        // The WLAN starts off. Without the bundle of the vendor interface's
-        // libraries the supplicant does not start, and the WLAN page says why.
+        // The WLAN comes up where it was left on, and stays off otherwise.
+        // Without the bundle of the vendor interface's libraries the
+        // supplicant does not start, and the WLAN page says why.
         if let Some(w) = &cfg.wlan {
             self.app.state.wlan = Some(Wlan::default());
             let modules = cfg.modules.sources.iter().map(|s| skyward_modules::source_dir(s)).collect::<Result<Vec<_>>>()?;
@@ -1741,7 +1764,13 @@ impl<'a> Pages<'a> {
                 let _ = skyward_sys::kmsg(&format!("the vendor interface's libraries are not open: {e:#}"));
                 None
             });
-            self.wlan = Some(wlan::Worker::start(w.clone(), modules, libraries, self.servers.clone())?);
+            let kept = kept_networks(&self.app);
+            self.wlan = Some(wlan::Worker::start(w.clone(), modules, libraries, self.servers.clone(), kept)?);
+            // The WLAN left on comes up again, and joins the network it last
+            // joined once a scan finds it.
+            if self.app.state.wlan_on {
+                wlan_worker(&self.wlan)?.send(wlan::Command::On);
+            }
         }
         self.scanned_at = Instant::now();
         self.app.state.update_server = cfg.update.is_some();
@@ -2537,6 +2566,11 @@ impl Pages<'_> {
                 self.closed = opening.closed;
                 show_closed(&mut self.app, &self.closed)?;
                 follow_system_zone(&mut self.app, kept_time_zone()?.as_deref(), &self.info)?;
+                // The screen lock that waits is answered with the code kept
+                // from a start before, where one is kept for its user.
+                if let Some(fx) = self.app.unlock_saved() {
+                    self.effect(fx, now)?;
+                }
             }
             decrypt::Ended::Opened(Err(why)) => {
                 skyward_sys::kmsg(&format!("the data partition stays closed: {why}"))?;
@@ -2552,9 +2586,23 @@ impl Pages<'_> {
             decrypt::Ended::Unlocked(Ok(still)) => {
                 self.closed = still;
                 show_closed(&mut self.app, &self.closed)?;
+                // What opened a user's own files is kept, to open them at a
+                // start after without asking.
+                if let Some((user, code, _)) = self.tried.take()
+                    && !self.closed.iter().any(|closed| closed.user == user)
+                {
+                    self.app.keep_credential(user, code);
+                }
             }
             decrypt::Ended::Unlocked(Err(why)) => {
                 skyward_sys::kmsg(&format!("what was entered did not open the user's files: {why}"))?;
+                // A code kept before that no longer opens them is let go, and
+                // the page asks for one.
+                if let Some((_, _, kept)) = self.tried.take()
+                    && kept
+                {
+                    self.app.forget_credential();
+                }
                 self.app.unlock_failed(why, now);
             }
         }
@@ -2775,6 +2823,8 @@ impl Pages<'_> {
             }
             Effect::Unlock { user, code } => {
                 ensure!(self.decryptor.is_none(), "the data partition is being opened already");
+                let kept = self.app.state.secrets.credential.as_ref().is_some_and(|held| held.user == user && held.code == code);
+                self.tried = Some((user, code.clone(), kept));
                 let job = decrypt::Job::Unlock { closed: self.closed.clone(), user, credential: code.into_bytes() };
                 self.decryptor = Some(Decryptor::start(job)?);
             }

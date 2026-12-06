@@ -70,6 +70,16 @@ pub enum Command {
     Leave,
 }
 
+/// A network the WLAN joins again by itself: one kept from a start before,
+/// and one joined now, with what was typed for it.
+#[derive(Clone)]
+pub struct Kept {
+    pub ssid: Vec<u8>,
+    pub name: String,
+    pub security: Security,
+    pub password: String,
+}
+
 /// What comes to the thread: a command, how asking for an address went,
 /// how far the network joined reaches, or that the screen has let the
 /// thread go.
@@ -103,13 +113,14 @@ pub struct Worker {
 impl Worker {
     /// Start the thread, with the WLAN off. `modules` are the folders the
     /// driver's modules are found in, `libraries` the bundle of the vendor
-    /// interface's libraries, and `servers` where the DNS servers the
-    /// network gives are kept for whoever looks names up.
-    pub fn start(cfg: Config, modules: Vec<PathBuf>, libraries: Option<PathBuf>, servers: Servers) -> Result<Worker> {
+    /// interface's libraries, `servers` where the DNS servers the network
+    /// gives are kept for whoever looks names up, and `kept` the networks to
+    /// join again by itself once a scan finds them.
+    pub fn start(cfg: Config, modules: Vec<PathBuf>, libraries: Option<PathBuf>, servers: Servers, kept: Vec<Kept>) -> Result<Worker> {
         let (inbox, asked) = worker::telling().context("make the WLAN thread's inbox")?;
         let back = inbox.clone();
         let worker = worker::Worker::start("wlan", move |tell| {
-            let mut s = Station { cfg, modules, libraries, servers, state: Wlan::default(), running: None, back, tell };
+            let mut s = Station { cfg, modules, libraries, servers, state: Wlan::default(), kept, running: None, back, tell };
             s.run(&asked);
         })?;
         Ok(Worker { inbox, worker })
@@ -202,6 +213,8 @@ struct Station {
     libraries: Option<PathBuf>,
     servers: Servers,
     state: Wlan,
+    /// The networks joined again by itself, the one kept last at the end.
+    kept: Vec<Kept>,
     running: Option<Running>,
     /// What a thread asking for an address, or looking how far the
     /// network reaches, answers to: the thread's own inbox.
@@ -261,6 +274,7 @@ impl Station {
                 }
             }
             Command::Join { ssid, name, security, password } => {
+                self.remember(Kept { ssid: ssid.clone(), name: name.clone(), security, password: password.clone() });
                 self.unaddress();
                 let mut joined = Joined { ssid, name, security, stage: Stage::Joining };
                 if let Err(e) = self.join(&joined, &password) {
@@ -276,7 +290,10 @@ impl Station {
                 {
                     self.lost(e);
                 }
-                self.state.joined = None;
+                // The network let go is not joined again by itself.
+                if let Some(left) = self.state.joined.take() {
+                    self.forget(&left.ssid);
+                }
             }
         }
     }
@@ -389,27 +406,54 @@ impl Station {
     }
 
     fn read_scan(&mut self) -> Result<()> {
-        let r = self.running.as_mut().expect("scan results come from a supplicant running");
-        let mut found = Vec::new();
-        let mut first = 0;
-        loop {
-            let page = supplicant::bss_list(&r.control.ask(&supplicant::bss_command(first))?)?;
-            let Some(last) = page.last() else { break };
-            first = last.id + 1;
-            found.extend(page);
-        }
+        let found = {
+            let r = self.running.as_mut().expect("scan results come from a supplicant running");
+            let mut found = Vec::new();
+            let mut first = 0;
+            loop {
+                let page = supplicant::bss_list(&r.control.ask(&supplicant::bss_command(first))?)?;
+                let Some(last) = page.last() else { break };
+                first = last.id + 1;
+                found.extend(page);
+            }
+            found
+        };
         self.state.networks = wlan::networks(&found);
-        r.found = found;
+        if let Some(r) = self.running.as_mut() {
+            r.found = found;
+        }
+        self.join_kept();
         Ok(())
+    }
+
+    /// Join the network kept that is in range, where none is joined or being
+    /// joined: the one kept last is tried first.
+    fn join_kept(&mut self) {
+        if self.state.joined.is_some() {
+            return;
+        }
+        let Some(r) = &self.running else { return };
+        let kept = self.kept.iter().rev().find(|kept| r.found.iter().any(|bss| bss.ssid == kept.ssid));
+        let Some(kept) = kept.cloned() else { return };
+        let _ = skyward_sys::kmsg(&format!("joining {} again, as it was joined before", kept.name));
+        self.command(Command::Join { ssid: kept.ssid, name: kept.name, security: kept.security, password: kept.password });
     }
 
     fn joining(&mut self, told: &Told) {
         let Some(j) = &mut self.state.joined else { return };
-        match j.on(told) {
+        let next = j.on(told);
+        match next {
             Next::Show => {}
             Next::Address => self.ask_address(),
             Next::Unaddress => self.unaddress(),
             Next::Forget => {
+                // A password the network turned down is not kept to be tried
+                // again. What is joined is read before the supplicant is
+                // asked to remove it, as the WLAN going away leaves nothing
+                // joined to read.
+                if let Some(ssid) = self.state.joined.as_ref().map(|joined| joined.ssid.clone()) {
+                    self.forget(&ssid);
+                }
                 if let Some(r) = &self.running
                     && let Err(e) = r.control.order("REMOVE_NETWORK all")
                 {
@@ -417,6 +461,18 @@ impl Station {
                 }
             }
         }
+    }
+
+    /// `network` is joined again by itself at a start after, the one kept
+    /// last at the end.
+    fn remember(&mut self, network: Kept) {
+        self.kept.retain(|kept| kept.ssid != network.ssid);
+        self.kept.push(network);
+    }
+
+    /// The network `ssid` is not joined again by itself.
+    fn forget(&mut self, ssid: &[u8]) {
+        self.kept.retain(|kept| kept.ssid != ssid);
     }
 
     /// Ask the network for an address, on a thread of its own.

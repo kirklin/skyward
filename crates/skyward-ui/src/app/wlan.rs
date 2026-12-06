@@ -2,6 +2,7 @@
 //! adding one by hand, and what the status bar shows of the one joined.
 
 use super::*;
+use crate::settings::{security_name, Saved};
 
 /// A password typed, which what is printed of it leaves out: the recovery
 /// prints each effect the pages ask for.
@@ -54,6 +55,12 @@ impl App {
         if self.state.wlan.as_ref() == Some(&w) {
             return;
         }
+        // A password the network turned down is not kept to be tried again.
+        if let Some(joined) = &w.joined
+            && joined.stage == Joining::WrongPassword
+        {
+            self.forget_network(&joined.ssid);
+        }
         self.state.wlan = Some(w);
         if matches!(self.screen(), Screen::Home | Screen::Wlan | Screen::WlanNetwork | Screen::Update | Screen::SkywardUpdate) {
             self.refresh();
@@ -87,6 +94,24 @@ impl App {
         self.state.show_password = false;
         self.state.layer = Layer::Letters;
         self.open(Screen::WlanPassword);
+    }
+
+    /// `ssid`, `name` and `security` are joined with `password`: they are
+    /// kept, to be joined again at a start after, the one joined last at the
+    /// end.
+    pub(super) fn keep_network(&mut self, ssid: Vec<u8>, name: String, security: Security, password: String) {
+        if !self.state.secrets.keep {
+            return;
+        }
+        let saved = Saved { ssid: ssid.clone(), name, security: security_name(security).to_string(), password };
+        let networks = &mut self.state.secrets.networks;
+        networks.retain(|network| network.ssid != ssid);
+        networks.push(saved);
+    }
+
+    /// The network `ssid` is let go, and is not joined again by itself.
+    pub(super) fn forget_network(&mut self, ssid: &[u8]) {
+        self.state.secrets.networks.retain(|network| network.ssid != ssid);
     }
 }
 
@@ -330,5 +355,56 @@ mod tests {
         assert!(row.contains(round.x + round.w / 2.0, round.y + round.h / 2.0));
         assert_eq!(fr.hit(round.x + round.w / 2.0, round.y + round.h / 2.0).map(|h| h.action), Some(Action::NetworkDetails(1)));
         assert_eq!(fr.hit(row.x + row.w / 3.0, row.y + row.h / 2.0).map(|h| h.action), Some(Action::JoinNetwork(1)));
+    }
+
+    #[test]
+    fn a_network_joined_is_kept_until_it_is_forgotten_or_turns_the_password_down() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.wlan = Some(Wlan::default());
+        app.refresh();
+        app.act(Action::Open(Screen::Wlan), 0);
+        app.set_wlan(Wlan { power: Power::On, networks: vec![network("Skyward", -34, Security::Psk)], joined: None });
+        tap(&mut app, &f, &i, Action::JoinNetwork(0));
+        assert_eq!(app.screen(), Screen::WlanPassword, "the join asks for the password");
+        type_text(&mut app, &f, &i, "secret");
+        tap(&mut app, &f, &i, Action::Type(Cap::Show(Layer::Digits)));
+        type_text(&mut app, &f, &i, "12");
+        tap(&mut app, &f, &i, Action::Type(Cap::Enter));
+        let kept = &app.state.secrets.networks;
+        assert_eq!(kept.len(), 1, "the network joined is kept, to be joined again at a start after");
+        assert_eq!((kept[0].name.as_str(), kept[0].security.as_str(), kept[0].password.as_str()), ("Skyward", "psk", "secret12"));
+        assert_eq!(kept[0].ssid, b"Skyward".to_vec());
+        // Let go, it is not joined again by itself.
+        app.set_wlan(connected("Skyward"));
+        tap(&mut app, &f, &i, Action::OpenJoined);
+        tap(&mut app, &f, &i, Action::LeaveNetwork);
+        assert!(app.state.secrets.networks.is_empty(), "a network let go is forgotten");
+
+        // A password the network turns down is forgotten as well.
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.wlan = Some(Wlan { power: Power::On, networks: vec![network("Skyward", -34, Security::Psk)], joined: None });
+        app.refresh();
+        app.act(Action::Open(Screen::Wlan), 0);
+        tap(&mut app, &f, &i, Action::JoinNetwork(0));
+        type_text(&mut app, &f, &i, "short");
+        tap(&mut app, &f, &i, Action::Type(Cap::Show(Layer::Digits)));
+        type_text(&mut app, &f, &i, "123");
+        tap(&mut app, &f, &i, Action::Type(Cap::Enter));
+        assert_eq!(app.state.secrets.networks.len(), 1);
+        app.set_wlan(joined("Skyward", Joining::WrongPassword));
+        assert!(app.state.secrets.networks.is_empty(), "a password turned down is not kept to be tried again");
+    }
+
+    #[test]
+    fn nothing_is_kept_where_the_settings_say_nothing_is() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.secrets.keep = false;
+        app.state.wlan = Some(Wlan { power: Power::On, networks: vec![network("Skyward-Open", -72, Security::Open)], joined: None });
+        app.refresh();
+        app.act(Action::Open(Screen::Wlan), 0);
+        tap(&mut app, &f, &i, Action::JoinNetwork(0));
+        assert!(app.state.secrets.networks.is_empty(), "the file says nothing is kept");
     }
 }

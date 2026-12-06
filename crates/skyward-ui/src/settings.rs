@@ -5,12 +5,16 @@
 //! a time zone by its name in the tz database, a part or a place by its
 //! name, so a later version that lists them otherwise reads them the same.
 //! The file is the recovery's configuration, and is meant to be written by
-//! hand as well as by the pages: what the pages change, they write back.
+//! hand as well as by the pages: what the pages change, they write back. It
+//! holds, too, what is typed at a screen lock and at a network, so that a
+//! start opens the phone's own files and joins that network again without
+//! asking; that is the one part of it worth keeping to oneself.
 
 use crate::app::{Place, State, SystemZone, SCREEN_OFF, TIME_ZONES};
 use crate::Lang;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+use skyward_net::supplicant::Security;
 
 /// How long settings stand unchanged before they are written, so a slider
 /// dragged across the page is written once, after the hand stops.
@@ -23,6 +27,10 @@ const OPENS: &str = "\
 # Skyward's configuration: what the recovery does, kept between starts and
 # read at each one. Write any of it by hand; the pages write back what they
 # change. A value left out is the one a recovery starts with.
+#
+# It holds what is typed at a screen lock and at a network, and a start then
+# opens the phone's own files and joins the network without asking: keep the
+# file to yourself. Keep neither by setting keep = false under [secrets].
 
 ";
 
@@ -69,9 +77,13 @@ pub struct Settings {
     pub vibration: f32,
     /// A computer connected over USB is offered internal storage.
     pub file_transfer: bool,
+    pub wlan: Wlan,
     pub install: Install,
     pub backup: Backup,
     pub logs: Logs,
+    /// What is typed at a screen lock and at a network, the one part of the
+    /// file worth keeping to oneself.
+    pub secrets: Secrets,
 }
 
 /// The install page's options.
@@ -106,6 +118,133 @@ pub struct Logs {
     pub kinds: Vec<String>,
     /// Where they go: temporary, or storage.
     pub to: String,
+}
+
+/// How the WLAN is left: on, it comes up with each start of the pages, and
+/// joins the network it last joined once a scan finds it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Wlan {
+    pub on: bool,
+}
+
+/// What is typed at a screen lock and at a network, kept so that a start
+/// opens the phone's own files, and joins that network, without asking. A
+/// network's protection is named as a backup's parts are, by what it is:
+/// `open`, `psk`, `sae` or `psk_sae`, and the two the recovery does not
+/// join, `wep` and `enterprise`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Secrets {
+    /// What is typed at a screen lock and at a network is kept, to be used
+    /// at a start after; taken away, neither is kept nor kept used, and what
+    /// the file held of them goes with the next write.
+    pub keep: bool,
+    /// The code that opens the own files of the user it names.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub credential: Option<Credential>,
+    /// The networks joined, the one joined last at the end.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub networks: Vec<Saved>,
+}
+
+impl Default for Secrets {
+    /// The secrets a recovery starts with: kept, and none of them yet. It is
+    /// written here rather than taken from [`Settings`], which takes them
+    /// from the state, which starts with these.
+    fn default() -> Self {
+        Secrets { keep: true, credential: None, networks: Vec::new() }
+    }
+}
+
+/// What is typed at a screen lock, and the user whose own files it opens.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Credential {
+    pub user: u32,
+    pub code: String,
+}
+
+/// A network joined, and what was typed to join it.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Saved {
+    /// The network's name as the bytes the supplicant joins it by, in hex: a
+    /// name is not always text.
+    #[serde(with = "hexed")]
+    pub ssid: Vec<u8>,
+    /// Its name to show.
+    pub name: String,
+    /// How it is protected, by the name [`security_name`] gives it.
+    pub security: String,
+    pub password: String,
+}
+
+impl std::fmt::Debug for Credential {
+    /// What is printed leaves the code out: it is what opens the phone.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Credential {{ user: {}, code: {} characters }}", self.user, self.code.chars().count())
+    }
+}
+
+impl std::fmt::Debug for Saved {
+    /// What is printed leaves the password out.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Saved {{ ssid: {}, name: {:?}, security: {:?}, password: {} characters }}",
+            hex::encode(&self.ssid),
+            self.name,
+            self.security,
+            self.password.chars().count()
+        )
+    }
+}
+
+/// A network's bytes in the file as hex, which holds all of them.
+mod hexed {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(bytes: &[u8], s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&hex::encode(bytes))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
+        hex::decode(String::deserialize(d)?).map_err(serde::de::Error::custom)
+    }
+}
+
+/// How a network is protected, by the name the file gives it.
+pub fn security_name(security: Security) -> &'static str {
+    match security {
+        Security::Open => "open",
+        Security::Owe => "owe",
+        Security::Psk => "psk",
+        Security::Sae => "sae",
+        Security::PskSae => "psk_sae",
+        Security::Wep => "wep",
+        Security::Enterprise => "enterprise",
+    }
+}
+
+/// The protection the file names `name` is, where the recovery joins a
+/// network protected so.
+pub fn security_named(name: &str) -> Option<Security> {
+    let joinable = [Security::Open, Security::Owe, Security::Psk, Security::Sae, Security::PskSae];
+    joinable.into_iter().find(|security| security_name(*security) == name)
+}
+
+impl Secrets {
+    /// Those of the secrets this version can use, where they are kept at
+    /// all: a code where one could open a screen lock, and the networks the
+    /// recovery joins. Any other is left out, as a value the pages cannot
+    /// show is left out of the state.
+    fn known(&self) -> Secrets {
+        if !self.keep {
+            return Secrets { keep: false, ..Secrets::default() };
+        }
+        let credential = self.credential.clone().filter(|credential| !credential.code.is_empty());
+        let joinable = |network: &&Saved| !network.ssid.is_empty() && security_named(&network.security).is_some();
+        Secrets { keep: true, credential, networks: self.networks.iter().filter(joinable).cloned().collect() }
+    }
 }
 
 impl Default for Settings {
@@ -148,6 +287,7 @@ impl Settings {
             vibrate: state.vibrate,
             vibration: state.vibration,
             file_transfer: state.file_transfer,
+            wlan: Wlan { on: state.wlan_on },
             install: Install { check_signature: state.check_signature, keep_recovery: state.keep_recovery },
             backup: Backup {
                 parts: names(&state.backup, &PARTS),
@@ -160,18 +300,13 @@ impl Settings {
                 verify: state.verify,
             },
             logs: Logs { kinds: names(&state.logs, &LOGS), to: LOG_PLACES[state.logs_to].to_string() },
+            secrets: state.secrets.clone(),
         }
     }
 
     /// Read settings as [`Settings::text`] writes them.
     pub fn read(text: &str) -> Result<Settings> {
         toml::from_str(text).context("read the settings")
-    }
-
-    /// Read settings as a Skyward that kept them as JSON wrote them, before
-    /// this one kept them as TOML.
-    pub fn read_json(text: &str) -> Result<Settings> {
-        serde_json::from_str(text).context("read the settings as JSON")
     }
 
     /// The settings as their file holds them, under what the file says of
@@ -218,6 +353,7 @@ impl Settings {
             state.vibration = self.vibration;
         }
         state.file_transfer = self.file_transfer;
+        state.wlan_on = self.wlan.on;
         state.check_signature = self.install.check_signature;
         state.keep_recovery = self.install.keep_recovery;
         state.backup = picked(&self.backup.parts, &PARTS);
@@ -232,6 +368,7 @@ impl Settings {
         if let Some(at) = LOG_PLACES.iter().position(|place| *place == self.logs.to) {
             state.logs_to = at;
         }
+        state.secrets = self.secrets.known();
     }
 }
 
@@ -465,5 +602,55 @@ mod tests {
         keeper.remade();
         keeper.due(dark.clone(), 20_000);
         assert_eq!(keeper.due(dark.clone(), 22_000), Some(dark), "erasing takes the file with it, so it is written again");
+    }
+
+    #[test]
+    fn what_opens_the_phone_and_joins_its_networks_is_kept_with_the_rest() {
+        let mut state = State { wlan_on: true, ..State::default() };
+        state.secrets = Secrets {
+            keep: true,
+            credential: Some(Credential { user: 0, code: "1234".into() }),
+            networks: vec![Saved {
+                ssid: b"Skyward".to_vec(),
+                name: "Skyward".into(),
+                security: "psk".into(),
+                password: "secret12".into(),
+            }],
+        };
+        let text = Settings::of(&state).text();
+        let kept = Settings::read(&text).unwrap();
+        let mut back = State::default();
+        kept.apply(&mut back);
+        assert_eq!(back.secrets, state.secrets);
+        assert!(back.wlan_on, "the WLAN left on comes up again");
+        let toml: toml::Value = toml::from_str(&text).unwrap();
+        assert_eq!(toml["secrets"]["credential"]["code"].as_str(), Some("1234"));
+        assert_eq!(toml["secrets"]["networks"][0]["ssid"].as_str(), Some("536b7977617264"), "a name as the bytes it is joined by, in hex");
+        assert_eq!(toml["secrets"]["networks"][0]["security"].as_str(), Some("psk"));
+        let printed = format!("{:?}", back.secrets);
+        assert!(!printed.contains("1234") && !printed.contains("secret12"), "what is printed leaves both out: {printed}");
+    }
+
+    #[test]
+    fn a_network_the_recovery_does_not_join_is_left_out_and_a_code_kept() {
+        let text = "[secrets]\ncredential = { user = 0, code = \"1234\" }\n\n[[secrets.networks]]\nssid = \"00\"\nname = \"odd\"\nsecurity = \"wep\"\npassword = \"\"\n";
+        let mut state = State::default();
+        Settings::read(text).unwrap().apply(&mut state);
+        assert!(state.secrets.networks.is_empty(), "a network protected as the recovery joins none is left out");
+        assert_eq!(state.secrets.credential.as_ref().map(|held| held.code.as_str()), Some("1234"), "a code for a lock the recovery does answer stays");
+    }
+
+    #[test]
+    fn secrets_left_unkept_are_neither_used_nor_written_back() {
+        let text = "[secrets]\nkeep = false\ncredential = { user = 0, code = \"1234\" }\n\n[[secrets.networks]]\nssid = \"00\"\nname = \"odd\"\nsecurity = \"open\"\npassword = \"\"\n";
+        let kept = Settings::read(text).unwrap();
+        let mut state = State::default();
+        kept.apply(&mut state);
+        assert!(!state.secrets.keep, "the file says they are not kept");
+        assert!(state.secrets.credential.is_none() && state.secrets.networks.is_empty(), "so neither is used");
+        let written = Settings::of(&state).text();
+        let toml: toml::Value = toml::from_str(&written).unwrap();
+        assert_eq!(toml["secrets"]["keep"].as_bool(), Some(false), "and the file says so still");
+        assert!(toml["secrets"].get("credential").is_none() && toml["secrets"].get("networks").is_none(), "with nothing kept in it");
     }
 }

@@ -53,6 +53,9 @@ impl App {
                 let w = self.state.wlan.as_mut().expect("the WLAN switch shows on a phone whose WLAN is brought up");
                 let on = matches!(w.power, Power::Off | Power::Failed(_));
                 *w = Wlan { power: if on { Power::Starting } else { Power::Off }, ..Wlan::default() };
+                // The WLAN is left as the switch leaves it, to come up with
+                // the pages at a start after.
+                self.state.wlan_on = on;
                 self.refresh();
                 return vec![Effect::Wlan(on)];
             }
@@ -428,6 +431,9 @@ impl App {
                     Security::Enterprise => self.say(l.pick(texts::toast::ENTERPRISE_UNSUPPORTED), now),
                     s if s.password() => self.ask_password(network),
                     _ => {
+                        // What is joined is kept, to be joined again at a
+                        // start after.
+                        self.keep_network(network.ssid.clone(), network.name.clone(), network.security, String::new());
                         return vec![Effect::JoinWlan {
                             ssid: network.ssid,
                             name: network.name,
@@ -464,6 +470,10 @@ impl App {
                 }
             }
             Action::LeaveNetwork => {
+                // A network let go is not joined again by itself.
+                if let Some(ssid) = self.state.wlan.as_ref().and_then(|w| w.joined.as_ref()).map(|joined| joined.ssid.clone()) {
+                    self.forget_network(&ssid);
+                }
                 let mut fx = self.back(now);
                 fx.push(Effect::LeaveWlan);
                 return fx;
@@ -670,6 +680,7 @@ impl App {
                         Some(why) => self.say(why, now),
                         None => {
                             let password = Secret(std::mem::take(&mut self.state.password));
+                            self.keep_network(network.ssid.clone(), network.name.clone(), network.security, password.0.clone());
                             let mut fx = self.back(now);
                             fx.push(Effect::JoinWlan { ssid: network.ssid, name: network.name, security: network.security, password });
                             return fx;
@@ -700,6 +711,7 @@ impl App {
                                 true => Secret(std::mem::take(&mut self.state.password)),
                                 false => Secret::default(),
                             };
+                            self.keep_network(name.clone().into_bytes(), name.clone(), security, password.0.clone());
                             let mut fx = self.back(now);
                             fx.push(Effect::JoinWlan { ssid: name.clone().into_bytes(), name, security, password });
                             return fx;

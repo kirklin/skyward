@@ -18,7 +18,7 @@ use crate::motion::{self, Spring};
 use crate::pages::{self, Band, Ctx};
 use crate::sprite::{Blurs, Sprite};
 use crate::search;
-use crate::settings::Settings;
+use crate::settings::{Secrets, Settings};
 use crate::term::{self, Term, TermKey};
 use crate::texts;
 use crate::theme::Theme;

@@ -2,6 +2,7 @@
 //! user's screen lock is answered with.
 
 use super::*;
+use crate::settings::Credential;
 
 /// What work that needs the data partition is told while it is being
 /// opened.
@@ -73,6 +74,32 @@ impl App {
     pub fn data_failed(&mut self, why: String) {
         self.state.data = Data::Failed(why);
         self.refresh();
+    }
+
+    /// `code` opened the own files of `user`: it is kept, to open them at a
+    /// start after without asking.
+    pub fn keep_credential(&mut self, user: u32, code: String) {
+        if !self.state.secrets.keep {
+            return;
+        }
+        let kept = Credential { user, code };
+        if self.state.secrets.credential.as_ref() != Some(&kept) {
+            self.state.secrets.credential = Some(kept);
+        }
+    }
+
+    /// The code kept no longer opens them, and is let go.
+    pub fn forget_credential(&mut self) {
+        self.state.secrets.credential = None;
+    }
+
+    /// The screen lock waiting is answered with the code kept for its user,
+    /// where one is kept and nothing is being checked: what the user would
+    /// have typed is taken as sent.
+    pub fn unlock_saved(&mut self) -> Option<Effect> {
+        let Data::Locked { user, checking: false, .. } = self.state.data else { return None };
+        let code = self.state.secrets.credential.as_ref().filter(|kept| kept.user == user)?.code.clone();
+        self.unlock(code).into_iter().next()
     }
 
     /// What the user entered did not open their own files: the page asks

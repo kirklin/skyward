@@ -37,6 +37,12 @@ pub struct State {
     pub vibration: f32,
     /// A computer connected over USB is offered internal storage.
     pub file_transfer: bool,
+    /// The WLAN comes up with the pages, as the switch on its page left it,
+    /// and joins again the network it last joined.
+    pub wlan_on: bool,
+    /// What is typed at a screen lock and at a network, kept between starts
+    /// with the rest of the settings.
+    pub secrets: Secrets,
     pub reboot: usize,
     /// What the wipe page has chosen, by place in [`WIPES`].
     pub wipe: [bool; WIPES.len()],
@@ -231,6 +237,8 @@ impl Default for State {
             vibrate: true,
             vibration: SLIDER_START,
             file_transfer: true,
+            wlan_on: false,
+            secrets: Secrets::default(),
             reboot: 0,
             wipe: [false; WIPES.len()],
             cache_partition: false,

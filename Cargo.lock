@@ -2473,6 +2473,7 @@ dependencies = [
  "skyward-files",
  "skyward-info",
  "skyward-install",
+ "skyward-ksu",
  "skyward-lp",
  "skyward-modules",
  "skyward-mtp",
@@ -2618,6 +2619,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "skyward-ksu"
+version = "0.5.1"
+dependencies = [
+ "anyhow",
+ "skyward-bootimg",
+ "skyward-vab",
+ "tempfile",
+]
+
+[[package]]
 name = "skyward-lp"
 version = "0.5.2"
 dependencies = [
@@ -2692,6 +2703,7 @@ dependencies = [
  "sha2 0.10.9",
  "skyward-bootimg",
  "skyward-config",
+ "skyward-ksu",
  "skyward-programs",
  "tempfile",
  "unpayload",
@@ -2813,6 +2825,8 @@ dependencies = [
  "skyward-binder",
  "skyward-block",
  "skyward-lp",
+ "skyward-sys",
+ "tempfile",
 ]
 
 [[package]]

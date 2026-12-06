@@ -1,5 +1,5 @@
 use crate::app::{
-    Action, BackupAt, BackupEnd, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
+    Action, AvbCheck, BackupAt, BackupEnd, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
     FileOp, FileTask, Fold, Folder, Frame, FsAction, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, Keys, Pick, Place, Region, Rows,
     Screen, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, Target, UsbDrive, UsbLink, Wipe,
     ADDABLE, BACKUP_PARTS, DATA_PART, DATA_PARTITION, DOWNLOADS, FASTBOOT_CHOICES, MEDIA_PART, SCREEN_OFF, TARGETS, TIME_ZONES, UTC, WIPES, installs, listed, starting,
@@ -97,6 +97,8 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::License => license(cx),
         Screen::FontLicense => font_license(cx),
         Screen::Slot => slot(cx),
+        Screen::VerifiedBoot => verified_boot(cx),
+        Screen::KernelSu => kernel_su(cx),
         Screen::Systems => systems(cx),
         Screen::Fastboot => fastboot(cx),
         Screen::Erase => erase(cx),
@@ -137,6 +139,11 @@ pub fn confirm_label(which: Confirm, s: &State) -> (&'static str, bool) {
         Confirm::SwitchSystem => (confirm::SWITCH_AND_REBOOT, false),
         Confirm::RemoveSystem => (confirm::REMOVE, true),
         Confirm::InstallSystem => (confirm::INSTALL, false),
+        // The page writes its own label, which names the check and where
+        // it goes.
+        Confirm::Avb => (confirm::CHANGE, true),
+        // So does the KernelSU page's, which names what the swipe does.
+        Confirm::Ksu => (confirm::CHANGE, true),
     };
     (s.lang.pick(label), danger)
 }
@@ -468,8 +475,13 @@ pub fn mount(cx: &Ctx) -> Frame {
     Frame::new(t, fit(c, t, bottom), out, l.pick(texts::page::MOUNT), top)
 }
 
-/// Who made the recovery, as the About page names them under its version.
+/// Who made the recovery, as the About page names them under its version:
+/// the one who wrote it, whose copyright the licence keeps.
 const AUTHOR: &str = "© 2026 Kirk Lin";
+
+/// Who has worked on it, as the About page names them: the one who wrote
+/// it, and the one who made this build of it. The licence keeps both.
+const DEVELOPERS: &str = "Kirk Lin, FurryXinkong";
 
 /// About this device, modelled on the stock「我的设备」: the wordmark, the
 /// version and its author over a moving colour field, and the summary,
@@ -485,7 +497,7 @@ pub fn about(cx: &Ctx) -> Frame {
     let (out, summary_top, bottom) = about_cards(cx, &mut c);
     let canvas = fit(c, t, bottom);
     let art = HeroArt {
-        wordmark: widgets::wordmark(t, f, "Skyward", m.dp(233.7), m.dp(37.8)),
+        wordmark: widgets::wordmark(t, f, HOME_TITLE, m.dp(233.7), m.dp(37.8)),
         version: widgets::version_line(t, f, VERSION),
         author: widgets::author_line(t, f, AUTHOR),
         runs: canvas.runs(),
@@ -533,9 +545,17 @@ fn about_cards(cx: &Ctx, c: &mut Canvas) -> (Vec<Hit>, f32, f32) {
         specs.push((l.pick(texts::specs::RESOLUTION), fmt::panel(p)));
     }
     let y = widgets::spec_card(c, t, f, summary.bottom + m.card_gap, &fmt::model_lines(&i.model), &specs, &tone);
-    let links = widgets::list_toned(c, t, f, y + m.card_gap, &[Row::new(l.pick(texts::page::SPECS)), Row::new(l.pick(texts::page::LOGS))], &tone);
-    out.extend(hits(&links.rows, &[Action::Open(Screen::Specs), Action::Open(Screen::Logs)]));
-    (out, summary.rows[0].y, links.bottom)
+    let rows = [
+        Row::new(l.pick(texts::page::SPECS)),
+        Row::new(l.pick(texts::page::LOGS)),
+        // Not a link: who the recovery is by, which the licence asks the
+        // page to say.
+        Row::new(l.pick(texts::about::DEVELOPERS)).trail(Trail::Text(DEVELOPERS)),
+    ];
+    let links = widgets::list_toned(c, t, f, y + m.card_gap, &rows, &tone);
+    out.extend(hits(&links.rows[..2], &[Action::Open(Screen::Specs), Action::Open(Screen::Logs)]));
+    let bottom = widgets::footnote(c, t, f, links.bottom, l.pick(texts::about::BASED));
+    (out, summary.rows[0].y, bottom)
 }
 
 /// Every reading the recovery has, modelled on the stock「全部参数与信息」.
@@ -574,7 +594,7 @@ pub fn specs(cx: &Ctx) -> Frame {
         y = widgets::info_card(&mut c, t, f, y + gap, &[(l.pick(texts::specs::ANDROID_VERSION), fmt::android(l, r, i.security_patch.as_ref()))]);
     }
     y = widgets::info_card(&mut c, t, f, y + gap, &[
-        (l.pick(texts::specs::RECOVERY_VERSION), format!("Skyward {VERSION}")),
+        (l.pick(texts::specs::RECOVERY_VERSION), format!("{HOME_TITLE} {VERSION}")),
         (l.pick(texts::specs::KERNEL_VERSION), i.kernel.clone()),
     ]);
 
@@ -1898,6 +1918,8 @@ pub fn advanced(cx: &Ctx) -> Frame {
         Row::new(l.pick(texts::page::FILES)).icon(BLUE, Icon::Folder),
         Row::new(l.pick(texts::page::TERMINAL)).icon(SLATE, Icon::Terminal),
         Row::new(l.pick(texts::page::RELABEL)).icon(PURPLE, Icon::Shield),
+        Row::new(l.pick(texts::specs::VERIFIED_BOOT)).icon(BLUE, Icon::Lock),
+        Row::new(l.pick(texts::ksu::TITLE)).icon(GREEN, Icon::Shield),
         Row::new(l.pick(texts::page::FILESYSTEMS)).icon(RED, Icon::Mount),
         Row::new(l.pick(texts::page::LOGS)).icon(ORANGE, Icon::Log),
         Row::new(l.pick(texts::page::UPDATE)).icon(GREEN, Icon::Layers).trail(Trail::Value(update_value(cx))),
@@ -1906,6 +1928,8 @@ pub fn advanced(cx: &Ctx) -> Frame {
         Action::Open(Screen::Files),
         Action::Open(Screen::Terminal),
         Action::Open(Screen::Relabel),
+        Action::Open(Screen::VerifiedBoot),
+        Action::Open(Screen::KernelSu),
         Action::Open(Screen::Filesystems),
         Action::Open(Screen::Logs),
         Action::Open(Screen::Update),
@@ -3083,7 +3107,7 @@ pub fn license(cx: &Ctx) -> Frame {
 
 /// The monospaced typeface's licence, which names the copyright holders on
 /// its first lines; the image carries the same file beside the font.
-const MONO_LICENSE: &str = include_str!("../../../resources/fonts/KirkMono-OFL.txt");
+const MONO_LICENSE: &str = include_str!("../../../resources/fonts/SarasaFixedSC-OFL.txt");
 
 /// The typefaces, as they name themselves, and the terms each is used under.
 pub fn font_license(cx: &Ctx) -> Frame {
@@ -3108,6 +3132,146 @@ pub fn font_license(cx: &Ctx) -> Frame {
     ]);
     let bottom = widgets::paragraph(&mut c, t, f, y + t.m.dp(4.0), l.pick(texts::fonts::MONO));
     Frame::new(t, fit(c, t, bottom), Vec::new(), l.pick(texts::page::FONTS), top)
+}
+
+/// What the slot's verified boot stands at, and the two switches that
+/// change it: the change waits for a swipe, which writes the flag into the
+/// slot's vbmeta image. Under them, a copy of the image kept on the
+/// metadata partition, and putting it back.
+pub fn verified_boot(cx: &Ctx) -> Frame {
+    let (t, f, s, i, l) = (cx.t, cx.f, cx.state, cx.info, cx.state.lang);
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let top = t.m.content_top;
+    let title = l.pick(texts::specs::VERIFIED_BOOT);
+    let read = match &s.avb {
+        None => return Frame::new(t, c, out, title, top),
+        Some(Err(why)) => {
+            let list = widgets::list(&mut c, t, f, top, &[Row::new(l.pick(texts::avb::UNREADABLE)).trail(Trail::None)]);
+            widgets::footnote(&mut c, t, f, list.bottom, why);
+            return Frame::new(t, c, out, title, top);
+        }
+        Some(Ok(read)) => *read,
+    };
+    let named = |check: AvbCheck| l.pick(if check == AvbCheck::Verity { texts::avb::VERITY } else { texts::avb::VERIFICATION });
+    let slot = match i.slot {
+        Some(slot) => texts::slot::named(l, slot.letter()),
+        None => l.pick(texts::slot::NO_SLOTS).to_string(),
+    };
+    let rollback = read.state.rollback_index.to_string();
+    let y = widgets::section_first(&mut c, t, f, top, l.pick(texts::avb::STATE));
+    let rows = [
+        Row::new(l.pick(texts::slot::BOOT_SLOT)).trail(Trail::Text(&slot)),
+        Row::new(l.pick(texts::avb::ROLLBACK)).trail(Trail::Text(&rollback)),
+        Row::new(l.pick(texts::avb::BOOTLOADER)).trail(Trail::Text(l.pick(if read.locked { texts::specs::LOCKED } else { texts::specs::UNLOCKED }))),
+    ];
+    let list = widgets::list(&mut c, t, f, y, &rows);
+    let y = widgets::section(&mut c, t, f, list.bottom, l.pick(texts::avb::CHANGE));
+    let switches = [
+        Row::new(l.pick(texts::avb::VERIFICATION)).trail(Trail::Switch(read.state.verification)),
+        Row::new(l.pick(texts::avb::VERITY)).trail(Trail::Switch(read.state.verity)),
+    ];
+    let list = widgets::list(&mut c, t, f, y, &switches);
+    let picks = [Action::PickAvb(AvbCheck::Verification, !read.state.verification), Action::PickAvb(AvbCheck::Verity, !read.state.verity)];
+    out.extend(hits(&list.rows, &picks));
+    let mut y = widgets::footnote(&mut c, t, f, list.bottom, l.pick(texts::avb::NOTE));
+    if let Some((check, on)) = s.avb_next {
+        let label = match on {
+            true => texts::avb::turn_on(l, named(check)),
+            false => texts::avb::turn_off(l, named(check)),
+        };
+        let track = widgets::confirm(&mut c, t, f, y + t.m.dp(24.0), &label, !on, s.confirm);
+        out.push(Hit { rect: track, action: Action::Confirm(Confirm::Avb) });
+        y = track.y + track.h;
+    }
+    let y = widgets::section(&mut c, t, f, y + t.m.card_gap, l.pick(texts::common::ACTIONS));
+    let actions = [
+        Row::new(l.pick(texts::avb::BACKUP)).icon(BLUE, Icon::Backup),
+        Row::new(l.pick(texts::avb::RESTORE)).icon(PURPLE, Icon::Restore),
+    ];
+    let list = widgets::list(&mut c, t, f, y, &actions);
+    out.extend(hits(&list.rows, &[Action::AvbBackup, Action::AvbRestore]));
+    Frame::new(t, fit(c, t, list.bottom), out, title, top)
+}
+
+/// What the kernel the phone runs is, and whether the slot's boot image
+/// carries KernelSU's patch: the switch that puts the patch in or takes it
+/// out again, which waits for a swipe. Where the image carries both
+/// implementations of the patch, they are named and one of them picked, and
+/// under them the interfaces the image carries a module for, one of which
+/// the phone's kernel has to be.
+pub fn kernel_su(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let top = t.m.content_top;
+    let title = l.pick(texts::ksu::TITLE);
+    let read = match &s.ksu {
+        None => return Frame::new(t, c, out, title, top),
+        Some(Err(why)) => {
+            let list = widgets::list(&mut c, t, f, top, &[Row::new(l.pick(texts::ksu::UNREADABLE)).trail(Trail::None)]);
+            widgets::footnote(&mut c, t, f, list.bottom, why);
+            return Frame::new(t, c, out, title, top);
+        }
+        Some(Ok(read)) => read,
+    };
+    let state = l.pick(if read.patched { texts::ksu::ON } else { texts::ksu::OFF });
+    let y = widgets::section_first(&mut c, t, f, top, l.pick(texts::ksu::STATE));
+    // A phone whose kernel has no module carried cannot be patched from
+    // here, and says where the patch stands instead of offering a switch it
+    // would not honour. One patched already offers the switch all the same:
+    // taking the patch out needs no module.
+    let row = match read.offered() {
+        true => Row::new(l.pick(texts::ksu::PATCH)).trail(Trail::Switch(read.patched)),
+        false => Row::new(l.pick(texts::ksu::PATCH)).trail(Trail::Text(state)),
+    };
+    let list = widgets::list(&mut c, t, f, y, &[row]);
+    if read.offered() {
+        out.extend(hits(&list.rows, &[Action::PickKsu(!read.patched)]));
+    }
+    let mut y = list.bottom;
+    let chosen = read.chosen(s.ksu_flavor);
+    // The two implementations are told apart by a manager and not by the
+    // patch, so the one the phone's manager is gets put in, and the other is
+    // picked here where the phone's own is not the one wanted.
+    if read.several() {
+        y = widgets::section(&mut c, t, f, y, l.pick(texts::ksu::FLAVOR));
+        let rows: Vec<Row> = read.carried.iter().enumerate().map(|(at, carried)| Row::new(carried.title()).trail(Trail::Check(chosen == Some(at)))).collect();
+        let list = widgets::list(&mut c, t, f, y, &rows);
+        let picks: Vec<Action> = (0..read.carried.len()).map(Action::PickKsuFlavor).collect();
+        out.extend(hits(&list.rows, &picks));
+        y = widgets::footnote(&mut c, t, f, list.bottom, l.pick(texts::ksu::FLAVOR_NOTE));
+    }
+    let none = l.pick(texts::ksu::NONE).to_string();
+    let kmi = read.kmi.clone().unwrap_or_else(|| none.clone());
+    let carried = match read.carried.is_empty() {
+        true => none,
+        false => read.carried.iter().map(|carried| carried.title()).collect::<Vec<&str>>().join(", "),
+    };
+    let y = widgets::section(&mut c, t, f, y, l.pick(texts::ksu::KERNEL));
+    let y = widgets::info_card(&mut c, t, f, y, &[
+        (l.pick(texts::ksu::RELEASE), read.release.clone()),
+        (l.pick(texts::ksu::INTERFACE), kmi),
+        (l.pick(texts::ksu::CARRIED), carried),
+    ]);
+    let mut y = widgets::footnote(&mut c, t, f, y + t.m.dp(4.0), l.pick(texts::ksu::NOTE));
+    if !read.offered() {
+        y = widgets::footnote(&mut c, t, f, y + t.m.dp(8.0), l.pick(texts::ksu::MISSING));
+    }
+    if let Some(next) = s.ksu_next {
+        // Putting the patch in where the image carries another's says which
+        // one it puts in, since that is what the swipe changes.
+        let other = read.patched && read.of != chosen.map(|at| read.carried[at].name.clone());
+        let label = match (next, other) {
+            (false, _) => l.pick(texts::ksu::TAKE_OUT).to_string(),
+            (true, true) => texts::ksu::switch_to(l, chosen.map(|at| read.carried[at].title()).unwrap_or_default()),
+            (true, false) => l.pick(texts::ksu::PUT_IN).to_string(),
+        };
+        let track = widgets::confirm(&mut c, t, f, y + t.m.dp(24.0), &label, !next, s.confirm);
+        out.push(Hit { rect: track, action: Action::Confirm(Confirm::Ksu) });
+        y = track.y + track.h;
+    }
+    Frame::new(t, fit(c, t, y), out, title, top)
 }
 
 /// Which slot the phone starts from next, as the boot control holds it,

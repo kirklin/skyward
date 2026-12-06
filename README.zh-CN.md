@@ -181,8 +181,8 @@ target/release/skyward-pack recovery \
   --system-init target/system-init/aarch64-linux-android/release/system-init \
   --config devices/nezha.toml \
   --font resources/fonts/MiSansVF.ttf \
-  --mono resources/fonts/KirkMono-Regular.ttf \
-  --mono-license resources/fonts/KirkMono-OFL.txt \
+  --mono resources/fonts/SarasaFixedSC-Regular.ttf \
+  --mono-license resources/fonts/SarasaFixedSC-OFL.txt \
   --out target/skyward-nezha.img
 ```
 

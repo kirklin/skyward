@@ -1,4 +1,4 @@
-use anyhow::{ensure, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use clap::{Parser, Subcommand};
 use sha2::{Digest, Sha256};
 use skyward_config::ramdisk as paths;
@@ -68,8 +68,39 @@ enum Cmd {
         /// The monospaced typeface's licence, which goes with it.
         #[arg(long)]
         mono_license: PathBuf,
+        /// The folder holding the pieces of KernelSU's patch, a folder for
+        /// each implementation of it: `ksuinit` inside, and a
+        /// `lkm-aarch64-<interface>.ko` for each kernel module interface the
+        /// image is to patch a phone of.
+        #[arg(long)]
+        ksu: Option<PathBuf>,
         #[arg(long)]
         out: PathBuf,
+    },
+    /// Patch a boot image with KernelSU, as the recovery does it on the
+    /// phone: the program that stands in for `init`, and the module of the
+    /// kernel module interface named. Given somewhere to write it, also lay
+    /// the image out afresh in the partition it fills, its footer moved
+    /// along.
+    Ksu {
+        /// The partition, as the phone holds it, or as a full update package
+        /// holds it.
+        image: PathBuf,
+        /// The folder the pieces are in, resources/ksu.
+        #[arg(long)]
+        ksu: PathBuf,
+        /// The kernel module interface to patch for, such as
+        /// `android15-6.6`; the one of the kernel the command runs on where
+        /// none is named.
+        #[arg(long)]
+        kmi: Option<String>,
+        /// The implementation to patch with, `kernelsu` or `kernelsu-next`;
+        /// the first one the folder holds where none is named.
+        #[arg(long)]
+        flavor: Option<String>,
+        /// Where to write the patched partition.
+        #[arg(long)]
+        out: Option<PathBuf>,
     },
     /// Print the stock build a device's recovery is made on, as lines of
     /// name=value: its version, where its full update package is, and the
@@ -81,6 +112,13 @@ enum Cmd {
         /// The device configuration, devices/<codename>.toml.
         #[arg(long)]
         config: PathBuf,
+        /// The full update package to read where it already lies, in place
+        /// of the one the configuration names by URL.
+        #[arg(long)]
+        package: Option<PathBuf>,
+        /// The partition to take out, `recovery` where none is named.
+        #[arg(long, default_value = "recovery")]
+        partition: String,
         /// Where to write the stock recovery image.
         #[arg(long)]
         out: Option<PathBuf>,
@@ -125,7 +163,7 @@ fn main() -> Result<()> {
             img.kernel = BootImage::read(&kernel)?.kernel;
             write(&out, &img, &img.to_bytes()?)
         }
-        Cmd::Recovery { stock, binary, system_init, config, font, mono, mono_license, out } => {
+        Cmd::Recovery { stock, binary, system_init, config, font, mono, mono_license, ksu, out } => {
             let size = partition_size(&stock)?;
             let mut img = BootImage::read(&stock)?;
             let mut rd = Ramdisk::decode(&img.ramdisk)?;
@@ -135,7 +173,11 @@ fn main() -> Result<()> {
                 anyhow::bail!("{} holds {}, which is not a stock recovery", stock.display(), e.name);
             }
             let read = |p: &PathBuf| std::fs::read(p).with_context(|| format!("read {}", p.display()));
-            skyward_config::DeviceConfig::load(&config)?;
+            let device = skyward_config::DeviceConfig::load(&config)?;
+            if device.pack.prune_stock_ui {
+                let freed: usize = STOCK_UI.iter().map(|name| rd.remove(name)).sum();
+                println!("left out the screen the stock recovery drew: {freed} bytes");
+            }
             rd.replace(paths::RECOVERY, read(&binary)?)?;
             // Install scripts look for the commands a stock recovery lacks
             // among its programs, and its unzip there too, a link to ziptool
@@ -149,6 +191,41 @@ fn main() -> Result<()> {
             rd.add(paths::FONT, 0o644, read(&font)?)?;
             rd.add(paths::MONO, 0o644, read(&mono)?)?;
             rd.add(paths::MONO_LICENSE, 0o644, read(&mono_license)?)?;
+            if let Some(ksu) = &ksu {
+                // KernelSU's patch is made on the phone, of the program that
+                // stands in for `init` and a module for the phone's kernel
+                // module interface; both travel here, one folder each, so
+                // that the recovery patches a phone without a computer. Each
+                // implementation of the patch has a folder of its own, and
+                // the recovery puts in the one the phone's manager is.
+                //
+                // A phone's kernel is of one interface and stays of it, so a
+                // device's configuration names the interfaces its image is to
+                // carry, and the rest are left out: eight modules for two
+                // implementations are 4.4 MiB of the image for one phone's
+                // worth of use.
+                let wanted = &device.ksu.interfaces;
+                let flavors = skyward_ksu::flavors(ksu)?;
+                ensure!(!flavors.is_empty(), "{} holds no implementation of the patch", ksu.display());
+                for flavor in &flavors {
+                    let at = format!("{}/{}", paths::KSU, flavor.name);
+                    let modules: Vec<&(skyward_ksu::Kmi, PathBuf)> = flavor
+                        .modules
+                        .iter()
+                        .filter(|(kmi, _)| wanted.is_empty() || wanted.iter().any(|name| *name == kmi.name()))
+                        .collect();
+                    if modules.is_empty() {
+                        println!("leaves {} out: it carries no module for {}", flavor.name, wanted.join(", "));
+                        continue;
+                    }
+                    rd.add(&format!("{}/{}", at, skyward_ksu::KSUINIT), 0o755, read(&flavor.ksuinit)?)?;
+                    for (kmi, module) in modules {
+                        let name = module.file_name().context("a module without a name")?.to_string_lossy().into_owned();
+                        rd.add(&format!("{}/{}", at, name), 0o644, read(module)?)?;
+                        println!("carries {}'s module for {kmi}: {} bytes", flavor.name, module.metadata()?.len());
+                    }
+                }
+            }
             // A stock ramdisk may run logd without any scheduling profiles,
             // and logd stops as soon as it cannot find the one it asks for.
             if rd.find(paths::TASK_PROFILES).is_none() {
@@ -178,11 +255,12 @@ fn main() -> Result<()> {
                 .with_context(|| format!("{} has no vbmeta image the rollback index is read of", stock.display()))?;
             write(&out, &img, &avb::footed(&bytes, "recovery", size, &Sha256::digest(&bytes), rollback_index)?)
         }
-        Cmd::Stock { config, out } => {
+        Cmd::Ksu { image, ksu, kmi, flavor, out } => patch_ksu(&image, &ksu, kmi.as_deref(), flavor.as_deref(), out.as_deref()),
+        Cmd::Stock { config, package, partition, out } => {
             let stock = skyward_config::DeviceConfig::load(&config)?.stock.with_context(|| format!("{} names no stock build", config.display()))?;
             println!("version={}\npackage={}\nrecovery={}", stock.version, stock.package, stock.recovery);
             match out {
-                Some(out) => take_stock_recovery(&stock, &out),
+                Some(out) => take_stock_recovery(&stock, package.as_deref(), &partition, &out),
                 None => Ok(()),
             }
         }
@@ -197,16 +275,62 @@ fn main() -> Result<()> {
 /// The partition a recovery is made on, as a full update package names it.
 const RECOVERY: &str = "recovery";
 
+/// The screen the stock recovery drew, which a recovery that draws its own
+/// leaves out: the pictures under `res` and the libraries only that screen
+/// loaded. `libpng` is here because the two libraries above are its only
+/// users. `libtinyxml2` and `librecovery_updater` are not, though only the
+/// stock screen loads them through those two: `libvintf` needs the first
+/// and `libboot_control_qti`, which keeps the slots, the second.
+const STOCK_UI: [&str; 4] = ["res", "system/lib64/librecovery_ui.so", "system/lib64/librecovery_ui_ext.so", "system/lib64/libpng.so"];
+
+/// Patch the boot image at `image` with KernelSU, for the kernel module
+/// interface `named` or for the one of the kernel the command runs on: the
+/// pieces are `dir`'s, of the implementation `flavor` names or of the first
+/// one there, and the patched partition goes to `out`, which is only told of
+/// where the pieces are where it is not named.
+fn patch_ksu(image: &Path, dir: &Path, named: Option<&str>, flavor: Option<&str>, out: Option<&Path>) -> Result<()> {
+    let kmi = match named {
+        Some(name) => skyward_ksu::Kmi::named(name).with_context(|| format!("{name} names no kernel module interface"))?,
+        None => {
+            let release = skyward_ksu::release()?;
+            skyward_ksu::Kmi::of_version(&release).with_context(|| format!("the kernel here calls itself {release}, which is of no interface"))?
+        }
+    };
+    let of = match flavor {
+        Some(name) => skyward_ksu::flavor(dir, name)?.with_context(|| format!("{} holds no implementation called {name}", dir.display()))?,
+        None => skyward_ksu::flavors(dir)?.into_iter().next().with_context(|| format!("{} holds no implementation of the patch", dir.display()))?,
+    };
+    let Some(module) = of.module_for(kmi) else {
+        let held: Vec<String> = of.interfaces();
+        bail!("{} holds no module of {kmi} for {}, only for {}", dir.display(), of.name, held.join(", "));
+    };
+    let ksuinit = &of.ksuinit;
+    println!("flavor={}\ninterface={kmi}\nmodule={}\nksuinit={}", of.name, module.display(), ksuinit.display());
+    let Some(out) = out else { return Ok(()) };
+    let read = |p: &Path| std::fs::read(p).with_context(|| format!("read {}", p.display()));
+    let partition = read(image)?;
+    println!("patched={}", skyward_ksu::patched(&partition)?);
+    let patched = skyward_ksu::patch(&partition, &read(ksuinit)?, &read(module)?)?;
+    std::fs::write(out, &patched).with_context(|| format!("write {}", out.display()))?;
+    println!("wrote {} ({} bytes)", out.display(), patched.len());
+    Ok(())
+}
+
 /// Take the recovery partition out of the stock build's full update package
 /// on its server, reading only what that partition takes of it, and write it
 /// to `out` once its SHA-256 is the one the configuration names.
-fn take_stock_recovery(stock: &skyward_config::Stock, out: &Path) -> Result<()> {
+fn take_stock_recovery(stock: &skyward_config::Stock, local: Option<&Path>, partition: &str, out: &Path) -> Result<()> {
     let parent = out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     std::fs::create_dir_all(parent).with_context(|| format!("make {}", parent.display()))?;
     // Taken out beside where it goes, so it is moved there whole.
     let work = tempfile::Builder::new().prefix(".stock").tempdir_in(parent).with_context(|| format!("make a folder in {}", parent.display()))?;
-    let payload = unpayload::Payload::open_url(&stock.package).with_context(|| format!("open {}", stock.package))?;
-    let options = unpayload::ExtractOptions { output_dir: work.path().to_path_buf(), partitions: vec![RECOVERY.into()], ..Default::default() };
+    // A package that already lies here is read where it is; one that is
+    // only on the server is fetched in the ranges the partition takes.
+    let payload = match local {
+        Some(path) => unpayload::Payload::open(path).with_context(|| format!("open {}", path.display()))?,
+        None => unpayload::Payload::open_url(&stock.package).with_context(|| format!("open {}", stock.package))?,
+    };
+    let options = unpayload::ExtractOptions { output_dir: work.path().to_path_buf(), partitions: vec![partition.to_string()], ..Default::default() };
     let report = |event: unpayload::Event<'_>| match event {
         unpayload::Event::Started { partitions } => {
             for (name, bytes) in partitions {
@@ -216,12 +340,16 @@ fn take_stock_recovery(stock: &skyward_config::Stock, out: &Path) -> Result<()> 
         unpayload::Event::Extracted(image) => println!("took {} out: {} bytes", image.partition, image.size),
         unpayload::Event::Progress { .. } => {}
     };
-    let taken = payload.extract(&options, &report).with_context(|| format!("take {RECOVERY} out of {}", stock.package))?;
-    let image = taken.iter().find(|i| i.partition == RECOVERY).with_context(|| format!("{} holds no {RECOVERY} partition", stock.package))?;
-    let sum = hex::encode(image.sha256.as_deref().context("the package's own sum of the image was not checked")?);
-    ensure!(sum == stock.recovery, "the {RECOVERY} partition in {} has the SHA-256 {sum}, where the configuration names {}", stock.package, stock.recovery);
+    let taken = payload.extract(&options, &report).with_context(|| format!("take {partition} out of {}", stock.package))?;
+    let image = taken.iter().find(|i| i.partition == partition).with_context(|| format!("{} holds no {partition} partition", stock.package))?;
+    // The configuration names the recovery partition's sum alone; any other
+    // partition is taken as the package holds it.
+    if partition == RECOVERY {
+        let sum = hex::encode(image.sha256.as_deref().context("the package's own sum of the image was not checked")?);
+        ensure!(sum == stock.recovery, "the {RECOVERY} partition in {} has the SHA-256 {sum}, where the configuration names {}", stock.package, stock.recovery);
+    }
     std::fs::rename(&image.path, out).with_context(|| format!("move {} to {}", image.path.display(), out.display()))?;
-    println!("wrote {} ({} bytes), its SHA-256 the one the configuration names", out.display(), image.size);
+    println!("wrote {} ({} bytes)", out.display(), image.size);
     Ok(())
 }
 
@@ -359,6 +487,35 @@ ro.vendor.build.security_patch=2026-10-01\nro.vendor.build.security_patch_level=
                 assert!(plain.iter().any(|n| n == part), "{} is made of {part}, which is not a profile", a["Name"]);
             }
         }
+    }
+
+    #[test]
+    fn the_screen_the_stock_recovery_drew_goes_and_a_name_beside_it_stays() {
+        let entry = |name: &str, data: &[u8]| skyward_bootimg::Entry {
+            name: name.into(),
+            mode: 0o100644,
+            uid: 0,
+            gid: 0,
+            mtime: 0,
+            nlink: 1,
+            dev: (0, 0),
+            rdev: (0, 0),
+            data: data.to_vec(),
+        };
+        let mut rd = Ramdisk {
+            entries: vec![
+                entry("res", b""),
+                entry("res/images/ch/a.png", b"aa"),
+                entry("rescue", b"bb"),
+                entry("system/lib64/libpng.so", b"ccc"),
+            ],
+        };
+        assert_eq!(rd.remove("res"), 2, "the folder and what is under it, and their bytes");
+        assert_eq!(rd.entries.len(), 2);
+        assert!(rd.find("rescue").is_some(), "a name that only starts with the folder's stays");
+        assert_eq!(rd.remove("res"), 0, "nothing is left to take");
+        assert_eq!(rd.remove("system/lib64/libpng.so"), 3);
+        assert_eq!(rd.entries.len(), 1);
     }
 
     #[test]

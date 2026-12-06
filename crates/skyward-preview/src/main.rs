@@ -10,9 +10,9 @@ use skyward_net::supplicant::Security;
 use skyward_net::wlan::{Bands, Joined, Link, Network, Power, Stage as Joining, Traffic, Wlan};
 use skyward_systems::{Named, Other, Overview, Who};
 use skyward_ui::app::{
-    Action, Adding, App, Asked, BackupAt, BackupEnd, BackupEntry, BackupJob, BackupRefusal, Choice, Clip, Damage, Data, DownloadEnd,
+    Action, Adding, App, Asked, Avb, BackupAt, BackupEnd, BackupEntry, BackupJob, BackupRefusal, Carried, Choice, Clip, Damage, Data, DownloadEnd,
     DownloadJob, EraseStop, Field, FileKind, FileOp, FileRow, FileTask, FsAction, FsRow, Have, Held, Install, ItemEnd, JobEnd, Key, Keys,
-    MountFailure, MountRow, Part, PartKind, PartStop, Pick, Place, Region, Screen, SkywardEnd, SkywardJob, SkywardStage, Source, State,
+    Ksu, MountFailure, MountRow, Part, PartKind, PartStop, Pick, Place, Region, Screen, SkywardEnd, SkywardJob, SkywardStage, Source, State,
     SystemChoice, SystemsWork, TermEnd, Touch, UsbDrive, UsbLink, SCREEN_OFF, listed,
 };
 use skyward_ui::canvas::Drawn;
@@ -35,6 +35,17 @@ static LANG: OnceLock<Lang> = OnceLock::new();
 
 fn lang() -> Lang {
     *LANG.get().expect("the language is chosen before any page is drawn")
+}
+
+/// The shots to draw, as `--only` starts their name; every one where it
+/// names none.
+static ONLY: OnceLock<Option<String>> = OnceLock::new();
+
+fn keep(name: &str) -> bool {
+    match ONLY.get().and_then(|only| only.as_deref()) {
+        None => true,
+        Some(start) => name.starts_with(start),
+    }
 }
 
 /// What a shell in the recovery writes for a few commands, colours and all.
@@ -136,11 +147,13 @@ fn main() -> Result<()> {
         None => Lang::Hans,
     };
     LANG.set(lang).expect("the language is chosen once");
+    let only = args.iter().position(|a| a == "--only").map(|k| args.get(k + 1).cloned().unwrap_or_default());
+    ONLY.set(only).expect("the shots are chosen once");
     skyward_ui::canvas::watch_texts();
 
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let font_path = font_path()?;
-    let fonts = Fonts::load(&font_path, 0, root.join("resources/fonts/KirkMono-Regular.ttf"))?;
+    let fonts = Fonts::load(&font_path, 0, root.join("resources/fonts/SarasaFixedSC-Regular.ttf"))?;
     eprintln!("font: {}", font_path.display());
     for (tag, min, def, max) in fonts.axes() {
         eprintln!("axis {tag}: {min}..{max} (default {def})");
@@ -192,6 +205,9 @@ fn main() -> Result<()> {
         ("13-screen-off-light", Screen::ScreenOff, false, &info, Data::Open, &[]),
     ];
     for (name, screen, dark, info, data, pattern) in shots {
+        if !keep(name) {
+            continue;
+        }
         let mut app = App::new(screen, w, h, ppd);
         app.state.lang = lang;
         app.state.dark = dark;
@@ -327,6 +343,9 @@ fn main() -> Result<()> {
         ("201-sideload-system-installed", false, Install::Finished { outcome: Outcome::SystemInstalled { name: "Ubuntu Touch".into() }, damage: None }),
     ];
     for (name, dark, install) in installing {
+        if !keep(name) {
+            continue;
+        }
         let mut app = opened(Screen::Installing, w, h, ppd);
         app.state.dark = dark;
         app.state.install = install;
@@ -348,6 +367,9 @@ fn main() -> Result<()> {
         ("17-mount-light-update-pending", false, &pending, None, &["product", "system_ext"]),
     ];
     for (name, dark, info, failure, unmounted) in mounting {
+        if !keep(name) {
+            continue;
+        }
         let mut app = opened(Screen::Mount, w, h, ppd);
         app.state.dark = dark;
         app.set_mounts(Ok(sample_mounts(unmounted)));
@@ -444,7 +466,63 @@ fn main() -> Result<()> {
     let adding = |app: &mut App, name: &str, security: Security, field: Field, choosing: bool| {
         app.state.adding = Some(Adding { name: name.into(), security, field, choosing });
     };
-    let pages: [PageShot; 185] = [
+    let pages: [PageShot; 191] = [
+        ("16-ksu-light", Screen::KernelSu, false, &|app| {
+            app.state.ksu = Some(Ok(Ksu {
+                release: "6.6.118-android15-8-gf72a02f47f4b-abogki551678766-4k".into(),
+                kmi: Some("android15-6.6".into()),
+                carried: vec![
+                    Carried { name: "kernelsu".into(), interfaces: ["android15-6.6", "android16-6.12"].map(String::from).to_vec() },
+                    Carried { name: "kernelsu-next".into(), interfaces: ["android15-6.6", "android16-6.12"].map(String::from).to_vec() },
+                ],
+                patched: false,
+                of: None,
+                manager: Some("kernelsu-next".into()),
+            }));
+        }),
+        ("16-ksu-dark-changing", Screen::KernelSu, true, &|app| {
+            app.state.ksu = Some(Ok(Ksu {
+                release: "6.6.118-android15-8-gf72a02f47f4b-abogki551678766-4k".into(),
+                kmi: Some("android15-6.6".into()),
+                carried: vec![Carried { name: "kernelsu-next".into(), interfaces: ["android15-6.6"].map(String::from).to_vec() }],
+                patched: true,
+                of: Some("kernelsu-next".into()),
+                manager: Some("kernelsu-next".into()),
+            }));
+            app.state.ksu_next = Some(false);
+        }),
+        ("16-ksu-light-switching", Screen::KernelSu, false, &|app| {
+            app.state.ksu = Some(Ok(Ksu {
+                release: "6.6.118-android15-8-gf72a02f47f4b-abogki551678766-4k".into(),
+                kmi: Some("android15-6.6".into()),
+                carried: vec![
+                    Carried { name: "kernelsu".into(), interfaces: ["android15-6.6"].map(String::from).to_vec() },
+                    Carried { name: "kernelsu-next".into(), interfaces: ["android15-6.6"].map(String::from).to_vec() },
+                ],
+                patched: true,
+                of: Some("kernelsu".into()),
+                manager: Some("kernelsu-next".into()),
+            }));
+            app.state.ksu_flavor = Some(1);
+            app.state.ksu_next = Some(true);
+        }),
+        ("16-ksu-light-unsupported", Screen::KernelSu, false, &|app| {
+            app.state.ksu = Some(Ok(Ksu {
+                release: "5.10.209-android12-9-g3f1c0a2b7e4d".into(),
+                kmi: Some("android12-5.10".into()),
+                carried: vec![Carried { name: "kernelsu".into(), interfaces: ["android15-6.6", "android16-6.12"].map(String::from).to_vec() }],
+                patched: false,
+                of: None,
+                manager: None,
+            }));
+        }),
+        ("15-verified-boot-light", Screen::VerifiedBoot, false, &|app| {
+            app.state.avb = Some(Ok(Avb { state: skyward_vab::avb::State { verity: true, verification: false, rollback_index: 0 }, locked: false }));
+        }),
+        ("15-verified-boot-dark-changing", Screen::VerifiedBoot, true, &|app| {
+            app.state.avb = Some(Ok(Avb { state: skyward_vab::avb::State { verity: true, verification: false, rollback_index: 0 }, locked: true }));
+            app.state.avb_next = Some((skyward_ui::app::AvbCheck::Verification, true));
+        }),
         ("11-install-light-locked", Screen::Install, false, &|app| {
             app.state.data = Data::Locked { user: 0, keys: Keys::Digits, checking: false };
         }),
@@ -1065,6 +1143,9 @@ fn main() -> Result<()> {
         }),
     ];
     for (name, screen, dark, set) in pages {
+        if !keep(name) {
+            continue;
+        }
         let mut app = opened(screen, w, h, ppd);
         app.state.dark = dark;
         set(&mut app);
@@ -1168,6 +1249,9 @@ fn main() -> Result<()> {
         }),
     ];
     for (name, screen, dark, act) in moments {
+        if !keep(name) {
+            continue;
+        }
         let mut app = opened(screen, w, h, ppd);
         app.set_screen_corners(cfg.display.corner_radius as f32);
         app.state.dark = dark;
@@ -1192,6 +1276,9 @@ fn main() -> Result<()> {
     let battery = info.battery.clone().map(|b| Battery { level: 12, charge: Charge::Discharging, ..b });
     let wanting = DeviceInfo { battery, snapshot: SnapshotState::Snapshotted, ..info.clone() };
     for (name, dark) in [("188-home-notices-light", false), ("189-home-notices-dark", true)] {
+        if !keep(name) {
+            continue;
+        }
         let mut app = App::new(Screen::Home, w, h, ppd);
         app.state.lang = lang;
         app.state.dark = dark;

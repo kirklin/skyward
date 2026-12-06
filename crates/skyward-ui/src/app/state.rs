@@ -95,6 +95,21 @@ pub struct State {
     /// The slot picked on the slot page to start next; with none picked,
     /// the page shows the one the boot control starts next.
     pub next_slot: Option<Slot>,
+    /// What the slot's verified boot stands at, as the runtime read it.
+    pub avb: Option<Result<Avb, String>>,
+    /// The change to the slot's verified boot flags that a swipe makes, and
+    /// where it goes.
+    pub avb_next: Option<(AvbCheck, bool)>,
+    /// What KernelSU's patch stands at on the slot the phone runs from, as
+    /// the runtime last read it, or why it could not.
+    pub ksu: Option<Result<Ksu, String>>,
+    /// The change to the patch that a swipe makes: whether the slot's boot
+    /// image is to be patched, or the patch taken out again.
+    pub ksu_next: Option<bool>,
+    /// The implementation of the patch picked on the page, by its place
+    /// among those the image carries; none until one is picked, and the
+    /// page then puts in the one the phone's manager is.
+    pub ksu_flavor: Option<usize>,
     /// The phone has what a second system needs: boot and init_boot
     /// partitions in both slots, which a switch writes, and recovery
     /// partitions apart from them, which keep Skyward through it.
@@ -238,6 +253,11 @@ impl Default for State {
             logs_to: 0,
             boot_slots: None,
             next_slot: None,
+            avb: None,
+            avb_next: None,
+            ksu: None,
+            ksu_next: None,
+            ksu_flavor: None,
             dual_boot: false,
             systems: None,
             system_pick: None,

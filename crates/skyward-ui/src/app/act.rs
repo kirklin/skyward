@@ -85,6 +85,11 @@ impl App {
                     return vec![Effect::FileTransfer(now_on)];
                 }
             }
+            Action::PickAvb(check, on) => self.pick_avb(check, on),
+            Action::AvbBackup => return vec![Effect::AvbBackup],
+            Action::AvbRestore => return vec![Effect::AvbRestore],
+            Action::PickKsu(on) => self.pick_ksu(on),
+            Action::PickKsuFlavor(at) => self.pick_ksu_flavor(at),
             Action::MountToggle(i) => {
                 if self.state.mount_failure.take().is_some() {
                     self.refresh();
@@ -784,6 +789,21 @@ impl App {
                 (Some(Ok(slots)), _) => self.say(&texts::toast::slot_already_next(l, slots.active.letter()), now),
                 _ => self.say(l.pick(texts::slot::UNREADABLE), now),
             },
+            // The page keeps the change picked until the swipe makes it.
+            Confirm::Avb => {
+                if let Some((check, on)) = self.state.avb_next.take() {
+                    self.refresh();
+                    fx.push(Effect::SetAvb { check, on });
+                }
+            }
+            // So does this one, which names what the swipe does.
+            Confirm::Ksu => {
+                if let Some(on) = self.state.ksu_next.take() {
+                    let of = if on { self.ksu_flavor() } else { None };
+                    self.refresh();
+                    fx.push(Effect::SetKsu { on, of });
+                }
+            }
             Confirm::FactoryReset => fx.push(Effect::FactoryReset),
             Confirm::Merge => {
                 if self.state.update == Standing::Waiting {

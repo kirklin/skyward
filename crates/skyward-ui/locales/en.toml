@@ -108,6 +108,47 @@ yellow = "Yellow · Verified with a custom key"
 orange = "Orange · Unlocked, so the system isn't verified"
 red = "Red · Verification failed"
 
+# What a slot's verified boot stands at, and the switches that change it.
+[avb]
+unreadable = "Couldn't read the verified boot state"
+state = "State"
+verification = "Verification"
+verity = "dm-verity"
+rollback = "Rollback index"
+bootloader = "Bootloader"
+on = "On"
+off = "Off"
+change = "Change"
+note = "With the bootloader locked, it turns away a slot whose vbmeta image was changed. Turn either off on an unlocked phone only."
+turn_on = "Turn {check} on"
+turn_off = "Turn {check} off"
+changed = "{check}: {state}"
+backup = "Back up the vbmeta image"
+restore = "Put the vbmeta image back"
+backed_up = "The vbmeta image is kept on the metadata partition"
+restored = "The vbmeta image is back as it was"
+
+[ksu]
+title = "KernelSU"
+unreadable = "Couldn't read the KernelSU state"
+state = "State"
+patch = "KernelSU patch"
+on = "Patched"
+off = "Not patched"
+kernel = "Kernel"
+release = "Kernel release"
+interface = "Module interface"
+carried = "Carried"
+flavor = "Implementation"
+flavor_note = "A manager reads only the module built beside it: patch with the one the phone's manager is, or the module loads and the manager shows no root."
+switch_to = "Switch to {name}"
+none = "None"
+note = "The patch keeps the system's init as init.real, puts ksuinit in its place and loads the module built for the phone's kernel module interface. Taking it out leaves the ramdisk as it was."
+missing = "The image carries no module for this kernel's interface, so it cannot be patched here."
+put_in = "Patch the boot image"
+take_out = "Take the patch out"
+changed = "KernelSU: {state}"
+
 # Where a system update that merges after it starts stands.
 [snapshot]
 none = "No update waiting to merge"
@@ -1473,7 +1514,7 @@ interface_text = "Interface text"
 misans = "The interface text is set in Xiaomi's MiSans, used free of charge under the MiSans Font Intellectual Property License Agreement. The font files are unchanged, and come with Skyward alone, never on their own.\n\nThe agreement in full is on the MiSans website."
 terminal_text = "Terminal text"
 ofl = "SIL Open Font License, version 1.1 (OFL-1.1)"
-mono = "The terminal text is set in the monospaced Kirk Mono. Its license lets the font be used, changed and passed on freely, but not sold on its own.\n\nThe license in full is at /skyward/KirkMono-OFL.txt, and on openfontlicense.org."
+mono = "The terminal text is set in the monospaced Sarasa Fixed SC. Its license lets the font be used, changed and passed on freely, but not sold on its own.\n\nThe license in full is at /skyward/SarasaFixedSC-OFL.txt, and on openfontlicense.org."
 
 # The two systems a phone can hold, and switching between them.
 [systems]
@@ -1544,3 +1585,7 @@ none = "Nothing here to install"
 no_usb_drive = "No USB drive"
 connect_usb_drive = "Connect a USB drive through OTG to see its files here."
 usb_drive_format = "Use a USB drive formatted as FAT32 or exFAT. {why}"
+
+[about]
+developers = "Developers"
+based = "Skyward is Kirk Lin's work. This build was made from Skyward 0.5.1 by FurryXinkong, under GPL-3.0-or-later."

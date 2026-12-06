@@ -85,6 +85,51 @@ enum Cmd {
     Reboot { target: String },
     /// Print the bootloader control block in misc.
     Bcb,
+    /// Print what the slot's verified boot stands at: whether dm-verity and
+    /// verification are on, the rollback index, whether the bootloader is
+    /// locked, and where the vbmeta image is.
+    Avb {
+        /// The folder the phone's partitions are named in.
+        #[arg(long, default_value = skyward_block::BY_NAME)]
+        by_name: PathBuf,
+        /// The slot, as `_a` or `_b`; the one the phone runs from when none
+        /// is given.
+        #[arg(long)]
+        slot: Option<String>,
+    },
+    /// Turn dm-verity or verification on or off in the slot's vbmeta image,
+    /// as avbctl does for install scripts.
+    AvbSet {
+        /// `verity` or `verification`.
+        check: String,
+        /// `on` or `off`.
+        state: String,
+        #[arg(long, default_value = skyward_block::BY_NAME)]
+        by_name: PathBuf,
+        #[arg(long)]
+        slot: Option<String>,
+        /// Change the image even where the bootloader is locked.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Write the slot's vbmeta image to a file, the rollback index in it
+    /// included, so that a change of its flags can be undone.
+    AvbBackup {
+        to: PathBuf,
+        #[arg(long, default_value = skyward_block::BY_NAME)]
+        by_name: PathBuf,
+        #[arg(long)]
+        slot: Option<String>,
+    },
+    /// Put the vbmeta image a file holds back into the slot, once its
+    /// rollback index is not below the one there now.
+    AvbRestore {
+        from: PathBuf,
+        #[arg(long, default_value = skyward_block::BY_NAME)]
+        by_name: PathBuf,
+        #[arg(long)]
+        slot: Option<String>,
+    },
     /// Print the logical partition metadata in super.
     Lp {
         /// The super partition, or an image of its start.
@@ -213,7 +258,7 @@ enum Cmd {
         #[arg(long, default_value = "/skyward/MiSansVF.ttf")]
         font: std::path::PathBuf,
         /// The terminal's monospaced typeface.
-        #[arg(long, default_value = "/skyward/KirkMono-Regular.ttf")]
+        #[arg(long, default_value = "/skyward/SarasaFixedSC-Regular.ttf")]
         mono: std::path::PathBuf,
         /// Open on the unlock page instead of the home page.
         #[arg(long)]
@@ -253,6 +298,10 @@ fn main() -> Result<()> {
             let p = Power::parse(&target).ok_or_else(|| anyhow!("unknown target {target:?}"))?;
             skyward_sys::power(p)
         }
+        Cmd::Avb { by_name, slot } => avb(&by_name, slot),
+        Cmd::AvbSet { check, state, by_name, slot, force } => avb_set(&by_name, slot, &check, &state, force),
+        Cmd::AvbBackup { to, by_name, slot } => avb_backup(&by_name, slot, &to),
+        Cmd::AvbRestore { from, by_name, slot } => avb_restore(&by_name, slot, &from),
         Cmd::Bcb => {
             let b = bcb::read(&bcb::misc())?;
             println!("command = {:?}", b.command);
@@ -1030,6 +1079,62 @@ fn update() -> Result<()> {
             }
         }
     }
+    Ok(())
+}
+
+/// The suffix of the slot `slot` names, or of the one the phone runs from
+/// when it names none, empty on a phone with one slot.
+fn suffix_of(slot: Option<String>) -> String {
+    slot.or_else(|| skyward_vab::current_slot().ok().flatten().map(|s| s.suffix().to_string())).unwrap_or_default()
+}
+
+fn on_off(on: bool) -> &'static str {
+    if on { "on" } else { "off" }
+}
+
+/// `slot`, as the pages name it: `_a`, `_b`, or none on a phone with one.
+fn slot_named(suffix: &str) -> &str {
+    if suffix.is_empty() { "(one slot)" } else { suffix }
+}
+
+/// Print what the slot's verified boot stands at.
+fn avb(by_name: &Path, slot: Option<String>) -> Result<()> {
+    let suffix = suffix_of(slot);
+    let state = skyward_vab::avb::state(by_name, &suffix)?;
+    let image = skyward_vab::avb::image(by_name, &suffix)?;
+    println!("slot          = {}", slot_named(&suffix));
+    println!("verity        = {}", on_off(state.verity));
+    println!("verification  = {}", on_off(state.verification));
+    println!("rollback      = {}", state.rollback_index);
+    println!("bootloader    = {}", if skyward_vab::avb::locked() { "locked" } else { "unlocked" });
+    println!("image         = {} at {}, {} bytes", image.path.display(), image.at, image.len);
+    Ok(())
+}
+
+/// Turn `check` on or off in the slot's vbmeta image.
+fn avb_set(by_name: &Path, slot: Option<String>, check: &str, state: &str, force: bool) -> Result<()> {
+    let check = skyward_vab::avb::Check::named(check).ok_or_else(|| anyhow!("{check} is neither verity nor verification"))?;
+    let on = match state {
+        "on" => true,
+        "off" => false,
+        other => return Err(anyhow!("{other} is neither on nor off")),
+    };
+    let suffix = suffix_of(slot);
+    skyward_vab::avb::set(by_name, &suffix, check, on, force)?;
+    println!("{} is {} on slot {}; reboot for it to take effect", check.name(), on_off(on), slot_named(&suffix));
+    Ok(())
+}
+
+fn avb_backup(by_name: &Path, slot: Option<String>, to: &Path) -> Result<()> {
+    let bytes = skyward_vab::avb::backup(by_name, &suffix_of(slot), to)?;
+    println!("wrote {} ({bytes} bytes)", to.display());
+    Ok(())
+}
+
+fn avb_restore(by_name: &Path, slot: Option<String>, from: &Path) -> Result<()> {
+    let suffix = suffix_of(slot);
+    skyward_vab::avb::restore(by_name, &suffix, from)?;
+    println!("wrote {} into the vbmeta image of slot {}", from.display(), slot_named(&suffix));
     Ok(())
 }
 

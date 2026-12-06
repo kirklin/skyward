@@ -31,9 +31,11 @@ use skyward_net::release::{Release, Unanswered};
 use skyward_net::supplicant::Security;
 use skyward_net::wlan::{Joined, Network, Power, Stage as Joining, Traffic, Wlan};
 use skyward_systems::{Overview, Who};
+pub use skyward_vab::avb::Check as AvbCheck;
 use skyward_vab::{BootSlots, Hold, Slot, SnapshotState, Standing};
 
 mod act;
+mod avb;
 mod backup;
 mod decrypt;
 mod draw;
@@ -43,6 +45,7 @@ mod frame;
 mod input;
 mod install;
 mod keys;
+mod ksu;
 mod manager;
 mod mount;
 mod nav;
@@ -62,12 +65,14 @@ mod update;
 mod wipe;
 mod wlan;
 
+pub use avb::*;
 pub use backup::*;
 pub use decrypt::*;
 pub use entry::*;
 pub use filesystem::*;
 pub use frame::*;
 pub use install::*;
+pub use ksu::*;
 pub use manager::*;
 pub use mount::*;
 pub use prefs::*;
@@ -156,6 +161,14 @@ pub enum Screen {
     FontLicense,
     /// Which slot the phone starts from next.
     Slot,
+    /// What the slot's vbmeta image says of dm-verity and verification,
+    /// the switches that change the flags, and the copy of the image kept
+    /// to put back.
+    VerifiedBoot,
+    /// What the kernel the phone runs is, and whether the slot's boot image
+    /// carries KernelSU's patch: the switch that puts it in or takes it out,
+    /// with a swipe to make the change.
+    KernelSu,
     /// The installed system and the one Skyward installed beside it: which
     /// of them starts, switching between them, and taking the other away.
     Systems,
@@ -228,6 +241,12 @@ pub enum Confirm {
     RemoveSystem,
     /// Install the system the installer holds with the room chosen.
     InstallSystem,
+    /// Change the slot's verified boot flags, as the verified boot page
+    /// chose.
+    Avb,
+    /// Put KernelSU's patch into the slot's boot image, or take it out, as
+    /// the KernelSU page chose.
+    Ksu,
 }
 
 /// What a control does when touched.
@@ -387,6 +406,19 @@ pub enum Action {
     UpdateSkyward,
     /// Stop downloading the build.
     StopSkywardUpdate,
+    /// Pick the change to the slot's verified boot flags that a swipe then
+    /// makes: a check, and where it goes.
+    PickAvb(AvbCheck, bool),
+    /// Keep a copy of the slot's vbmeta image on the metadata partition.
+    AvbBackup,
+    /// Put the copy kept back into the slot's vbmeta image.
+    AvbRestore,
+    /// Pick the change to KernelSU's patch that a swipe then makes: whether
+    /// the slot's boot image is patched.
+    PickKsu(bool),
+    /// Pick the implementation of KernelSU's patch to put in, by its place
+    /// among those the image carries.
+    PickKsuFlavor(usize),
     /// A control whose work is not wired up yet; touching it says so.
     Unavailable(&'static str),
 }
@@ -591,6 +623,26 @@ pub enum Effect {
     /// [`App::skyward_ended`].
     UpdateSkyward(Build),
     StopSkywardUpdate,
+    /// Read what the slot's verified boot stands at, telling it with
+    /// [`App::set_avb`].
+    ReadAvb,
+    /// Turn `check` on or off in the slot's vbmeta image, telling how it
+    /// went with [`App::avb_changed`].
+    SetAvb { check: AvbCheck, on: bool },
+    /// Write the slot's vbmeta image to the metadata partition, telling how
+    /// it went with [`App::avb_kept`].
+    AvbBackup,
+    /// Put the copy kept back into the slot's vbmeta image, telling how it
+    /// went with [`App::avb_put_back`].
+    AvbRestore,
+    /// Read what KernelSU's patch stands at, telling it with
+    /// [`App::set_ksu`].
+    ReadKsu,
+    /// Put KernelSU's patch into the slot's boot image, or take it out
+    /// again, telling how it went with [`App::ksu_changed`]. `of` names the
+    /// implementation to patch with, by the name its folder carries; none
+    /// takes the patch out, which needs no implementation.
+    SetKsu { on: bool, of: Option<String> },
     /// Merge the update that waits in the slot the phone runs from,
     /// telling how it goes with [`App::set_update`].
     Merge,

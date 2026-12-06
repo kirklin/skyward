@@ -23,6 +23,7 @@ rust-fs-erofs = "0.6.0"
 sha2 = "0.10.9"
 skyward-bootimg = { path = "../skyward-bootimg" }
 skyward-config = { path = "../skyward-config" }
+skyward-ksu = { path = "../skyward-ksu" }
 skyward-programs = { path = "../skyward-programs" }
 tempfile = "3.27.0"
 # Takes the stock recovery partition out of a full update package on its

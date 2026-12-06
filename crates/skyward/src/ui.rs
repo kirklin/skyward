@@ -35,8 +35,8 @@ use skyward_sys::sleep::{Sleeper, Slept};
 use skyward_sys::uevent;
 use skyward_systems::Who;
 use skyward_ui::app::{
-    App, Asked, BackupAt, BackupEnd, BackupEntry, BackupRefusal, ClashChoice, Data, DownloadEnd, Effect, EraseStop, FileKind, FileOp,
-    FileRow, FileTask, FsAction, FsRow, Have, Held, ItemEnd, ItemState, JobEnd, Keys, MountFailure, Part, PartKind, PartStop, Place,
+    App, Asked, Avb, BackupAt, BackupEnd, BackupEntry, BackupRefusal, Carried, ClashChoice, Data, DownloadEnd, Effect, EraseStop, FileKind, FileOp,
+    FileRow, FileTask, FsAction, FsRow, Have, Held, ItemEnd, ItemState, JobEnd, Keys, Ksu, MountFailure, Part, PartKind, PartStop, Place,
     RenameRefused, Screen, Shot, SkywardEnd, SkywardStage, Target, UsbDrive, UsbLink, Wipe, DATA_OPENING, DATA_PARTITION, DOWNLOADS,
     INSTALL_UNFINISHED, USB_DRIVE,
 };
@@ -987,6 +987,171 @@ fn read_mounts(services: &[Service]) -> Result<Vec<skyward_ui::app::MountRow>> {
 
 /// What the phone's boot control holds of the slots, or why it cannot be
 /// asked.
+/// Where a copy of the slot's vbmeta image is kept, on the metadata
+/// partition, which is there whether or not the data partition opens.
+fn vbmeta_kept(suffix: &str) -> PathBuf {
+    PathBuf::from("/metadata/skyward").join(format!("vbmeta{suffix}.img"))
+}
+
+/// The suffix of the slot the phone runs from, empty on a phone with one.
+fn suffix_now() -> Result<String> {
+    Ok(skyward_vab::current_slot()?.map(|s| s.suffix().to_string()).unwrap_or_default())
+}
+
+/// What the slot's verified boot stands at, as the verified boot page shows
+/// it.
+fn read_avb() -> Result<Avb, String> {
+    let read = || -> Result<Avb> {
+        let suffix = suffix_now()?;
+        let state = skyward_vab::avb::state(Path::new(skyward_block::BY_NAME), &suffix)?;
+        Ok(Avb { state, locked: skyward_vab::avb::locked() })
+    };
+    read().map_err(|e| format!("{e:#}"))
+}
+
+/// Turn `check` on or off in the slot's vbmeta image.
+fn set_avb(check: skyward_vab::avb::Check, on: bool) -> Result<(), String> {
+    let set = || -> Result<()> {
+        let suffix = suffix_now()?;
+        skyward_vab::avb::set(Path::new(skyward_block::BY_NAME), &suffix, check, on, false)?;
+        skyward_sys::kmsg(&format!("{} turned {} on slot {suffix}", check.name(), if on { "on" } else { "off" }))?;
+        Ok(())
+    };
+    set().map_err(|e| format!("{e:#}"))
+}
+
+/// Keep a copy of the slot's vbmeta image.
+fn keep_vbmeta() -> Result<(), String> {
+    let keep = || -> Result<()> {
+        let suffix = suffix_now()?;
+        skyward_vab::avb::backup(Path::new(skyward_block::BY_NAME), &suffix, &vbmeta_kept(&suffix))?;
+        Ok(())
+    };
+    keep().map_err(|e| format!("{e:#}"))
+}
+
+/// Put the copy kept back into the slot's vbmeta image.
+fn put_back_vbmeta() -> Result<(), String> {
+    let put_back = || -> Result<()> {
+        let suffix = suffix_now()?;
+        let kept = vbmeta_kept(&suffix);
+        ensure!(kept.exists(), "there is no copy of the vbmeta image to put back");
+        skyward_vab::avb::restore(Path::new(skyward_block::BY_NAME), &suffix, &kept)?;
+        Ok(())
+    };
+    put_back().map_err(|e| format!("{e:#}"))
+}
+
+/// Where the pieces of KernelSU's patch are, which the packer puts in the
+/// ramdisk beside Skyward.
+fn ksu_dir() -> PathBuf {
+    PathBuf::from("/").join(skyward_config::ramdisk::KSU)
+}
+
+/// The partition the slot's first-stage init is in, which KernelSU's patch
+/// is made in: `init_boot` where the phone has one, and `boot` on a phone
+/// whose kernel and ramdisk share it.
+fn init_boot(suffix: &str) -> Result<PathBuf> {
+    let by_name = Path::new(skyward_block::BY_NAME);
+    let init_boot = by_name.join(format!("init_boot{suffix}"));
+    if init_boot.exists() {
+        return Ok(init_boot);
+    }
+    let boot = by_name.join(format!("boot{suffix}"));
+    ensure!(boot.exists(), "there is neither {} nor {}", init_boot.display(), boot.display());
+    Ok(boot)
+}
+
+/// The package the manager of each implementation of KernelSU's patch ships
+/// as, which the system lists among the packages it has. The two are
+/// different projects with a manager each, and a manager reads only the
+/// module built beside it, so the patch the phone gets is the one whose
+/// manager the phone has.
+const MANAGERS: [(&str, &str); 2] = [("kernelsu", "me.weishu.kernelsu"), ("kernelsu-next", "com.rifsxd.ksunext")];
+
+/// The implementation whose manager the phone has, read off the list of
+/// packages the system keeps: none where the data partition is not open, or
+/// where the phone has no manager at all, and the page then puts in the
+/// first implementation the image carries.
+fn installed_manager() -> Option<&'static str> {
+    let list = std::fs::read_to_string("/data/system/packages.list").ok()?;
+    let has = |package: &str| list.lines().any(|line| line.split_whitespace().next() == Some(package));
+    MANAGERS.iter().find(|(_, package)| has(package)).map(|(flavor, _)| *flavor)
+}
+
+/// What KernelSU's patch stands at, as the KernelSU page shows it.
+fn read_ksu() -> Result<Ksu, String> {
+    let read = || -> Result<Ksu> {
+        let suffix = suffix_now()?;
+        let partition = init_boot(&suffix)?;
+        let bytes = std::fs::read(&partition).with_context(|| format!("read {}", partition.display()))?;
+        let release = skyward_ksu::release()?;
+        let kmi = skyward_ksu::Kmi::of_version(&release);
+        let flavors = skyward_ksu::flavors(&ksu_dir())?;
+        let carried: Vec<Carried> = flavors.iter().map(|flavor| Carried { name: flavor.name.clone(), interfaces: flavor.interfaces() }).collect();
+        let patched = skyward_ksu::patched(&bytes)?;
+        // Which implementation made the patch: each carries a module of its
+        // own, and the one the patch put beside `init.real` is whose it is.
+        // The image is this phone's own, so the module in it is the one for
+        // this phone's interface.
+        let of = match (skyward_ksu::module_in(&bytes)?, kmi) {
+            (Some(module), Some(kmi)) => flavors
+                .iter()
+                .find(|flavor| flavor.module_for(kmi).is_some_and(|path| std::fs::read(path).is_ok_and(|bytes| bytes == module)))
+                .map(|flavor| flavor.name.clone()),
+            _ => None,
+        };
+        let manager = installed_manager().map(str::to_string);
+        Ok(Ksu { release, kmi: kmi.map(|kmi| kmi.name()), carried, patched, of, manager })
+    };
+    read().map_err(|e| format!("{e:#}"))
+}
+
+/// Put KernelSU's patch into the slot's boot image, or take it out again.
+/// `of` names the implementation to patch with; an image carrying another
+/// one's patch is taken back to stock first, since the patch goes in once.
+fn set_ksu(on: bool, of: Option<&str>) -> Result<(), String> {
+    let set = || -> Result<()> {
+        let suffix = suffix_now()?;
+        let partition = init_boot(&suffix)?;
+        let bytes = std::fs::read(&partition).with_context(|| format!("read {}", partition.display()))?;
+        let mut flavor = None;
+        let out = match on {
+            true => {
+                let dir = ksu_dir();
+                let name = of.context("no implementation of KernelSU's patch was named to put in")?;
+                let carried = skyward_ksu::flavor(&dir, name)?.with_context(|| format!("{} carries no implementation called {name}", dir.display()))?;
+                let release = skyward_ksu::release()?;
+                let kmi = skyward_ksu::Kmi::of_version(&release)
+                    .with_context(|| format!("the kernel calls itself {release}, which is of no kernel module interface"))?;
+                let module = carried.module_for(kmi).with_context(|| format!("{} carries no module of {kmi} for {name}", dir.display()))?;
+                let ksuinit = std::fs::read(&carried.ksuinit).with_context(|| format!("read {}", carried.ksuinit.display()))?;
+                let module = std::fs::read(module).with_context(|| format!("read {}", module.display()))?;
+                let bytes = match skyward_ksu::patched(&bytes)? {
+                    true => skyward_ksu::unpatch(&bytes)?,
+                    false => bytes,
+                };
+                flavor = Some(name.to_string());
+                skyward_ksu::patch(&bytes, &ksuinit, &module)?
+            }
+            false => skyward_ksu::unpatch(&bytes)?,
+        };
+        // The image is the partition whole, so it goes back where it came
+        // from in one write, its footer at the partition's end where the
+        // bootloader looks for it.
+        let mut file = std::fs::OpenOptions::new().write(true).open(&partition).with_context(|| format!("write {}", partition.display()))?;
+        file.write_all(&out).with_context(|| format!("write {}", partition.display()))?;
+        file.sync_all().with_context(|| format!("write {}", partition.display()))?;
+        let went = match &flavor {
+            Some(name) => format!("put in, of {name}"),
+            None => "taken out".to_string(),
+        };
+        skyward_sys::kmsg(&format!("KernelSU's patch {went} on slot {suffix}"))?;
+        Ok(())
+    };
+    set().map_err(|e| format!("{e:#}"))
+}
+
 fn read_slots() -> Result<skyward_vab::BootSlots, String> {
     let read = || -> Result<skyward_vab::BootSlots> {
         let (binder, hardware) = (skyward_binder::driver::Binder::open()?, skyward_binder::driver::Binder::hardware()?);
@@ -2563,6 +2728,20 @@ impl Pages<'_> {
             Effect::ReadMounts => self.app.set_mounts(self.mounts()),
             Effect::ReadSlots => self.app.set_boot_slots(read_slots()),
             Effect::SetSlot(slot) => self.app.slot_switched(set_slot(slot), now),
+            Effect::ReadAvb => self.app.set_avb(read_avb()),
+            Effect::SetAvb { check, on } => {
+                let went = set_avb(check, on);
+                self.app.avb_changed(check, on, went, now);
+                self.app.set_avb(read_avb());
+            }
+            Effect::AvbBackup => self.app.avb_kept(keep_vbmeta(), now),
+            Effect::AvbRestore => self.app.avb_put_back(put_back_vbmeta(), now),
+            Effect::ReadKsu => self.app.set_ksu(read_ksu()),
+            Effect::SetKsu { on, of } => {
+                let went = set_ksu(on, of.as_deref());
+                self.app.ksu_changed(on, went, now);
+                self.app.set_ksu(read_ksu());
+            }
             Effect::ReadSystems => self.systems()?.send(systems::Task::Read),
             // An install still under way may yet write the boot
             // partitions; a switch waits for it.

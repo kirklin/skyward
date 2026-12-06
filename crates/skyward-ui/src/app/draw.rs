@@ -785,6 +785,8 @@ mod tests {
             Screen::License,
             Screen::FontLicense,
             Screen::Slot,
+            Screen::VerifiedBoot,
+            Screen::KernelSu,
             Screen::Fastboot,
             Screen::Erase,
             Screen::CantStart,

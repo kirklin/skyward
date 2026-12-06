@@ -11,10 +11,10 @@ pub mod ramdisk {
     /// The UI typeface.
     pub const FONT: &str = "skyward/MiSansVF.ttf";
     /// The terminal's monospaced typeface.
-    pub const MONO: &str = "skyward/KirkMono-Regular.ttf";
+    pub const MONO: &str = "skyward/SarasaFixedSC-Regular.ttf";
     /// The monospaced typeface's licence, which travels with every copy of
     /// it.
-    pub const MONO_LICENSE: &str = "skyward/KirkMono-OFL.txt";
+    pub const MONO_LICENSE: &str = "skyward/SarasaFixedSC-OFL.txt";
     /// The recovery service binary init starts.
     pub const RECOVERY: &str = "system/bin/recovery";
     /// The first program of a system installed beside the installed one,
@@ -34,6 +34,10 @@ pub mod ramdisk {
     pub const TASK_PROFILES: &str = "system/etc/task_profiles.json";
     /// The init rules that set up file transfer's USB function.
     pub const MTP_RC: &str = "system/etc/init/skyward-mtp.rc";
+    /// The pieces of KernelSU's patch, which the recovery makes on the
+    /// phone: the program that stands in for `init`, and a module for each
+    /// kernel module interface the image carries one for.
+    pub const KSU: &str = "skyward/ksu";
 
     /// Whether the running root is Skyward's recovery ramdisk.
     pub fn in_recovery() -> bool {
@@ -89,6 +93,43 @@ pub struct DeviceConfig {
     /// The stock build the recovery is made on.
     #[serde(default)]
     pub stock: Option<Stock>,
+    /// What the packer leaves out of the image it builds.
+    #[serde(default)]
+    pub pack: Pack,
+    /// Which of the pieces of KernelSU's patch the image carries.
+    #[serde(default)]
+    pub ksu: Ksu,
+}
+
+/// Which of the pieces of KernelSU's patch the image carries.
+///
+/// A phone's kernel is of one kernel module interface, and stays of it: a
+/// release moves a kernel along its own version, not to another major one,
+/// and no phone that boots today's system boots one of another interface
+/// tomorrow. Carrying a module for every interface is what makes a recovery
+/// patch any phone; carrying the one a phone's kernel is of is what keeps
+/// the image small, and it is what a device's configuration names.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct Ksu {
+    /// The interfaces to carry modules for, such as `android15-6.6`; all of
+    /// them where none is named.
+    #[serde(default)]
+    pub interfaces: Vec<String>,
+}
+
+/// What the packer leaves out of the image it builds, beyond the stock
+/// recovery's own parts it always replaces.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct Pack {
+    /// Leave out the screen the stock recovery drew: the pictures under
+    /// `res` and the libraries only that screen loaded. A recovery that
+    /// draws its own screen reads none of them, and neither does anything
+    /// else whose program the image still carries. It is off unless a
+    /// phone's configuration turns it on, because a stock recovery whose
+    /// charging screen is drawn from `res` by another program would lose
+    /// it.
+    #[serde(default)]
+    pub prune_stock_ui: bool,
 }
 
 /// The stock build a recovery is made on: the phone maker's full update

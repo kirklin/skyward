@@ -535,8 +535,9 @@ pub enum Effect {
     RemoveAddon(String),
     /// Run the module with this name on its own page, telling what it says
     /// with [`App::module_line`], [`App::module_drawn`] and
-    /// [`App::module_ended`].
-    RunModule(String),
+    /// [`App::module_ended`]. `args` are the words given to it, such as the
+    /// path of a file the manager opened with it.
+    RunModule { id: String, args: Vec<String> },
     /// Stop the module running, with everything it started.
     StopModule,
     /// Remember the module with this id as off (empty name) or back on.

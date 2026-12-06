@@ -376,12 +376,12 @@ pub struct Session {
 #[cfg(target_os = "android")]
 impl Session {
     /// Run the module called `id`, telling the page what it prints.
-    pub fn start(id: String) -> Result<Session> {
+    pub fn start(id: String, args: Vec<String>) -> Result<Session> {
         let pid = Arc::new(AtomicI32::new(0));
         let stopping = Arc::new(AtomicBool::new(false));
         let (mine, stop) = (Arc::clone(&pid), Arc::clone(&stopping));
         let worker = skyward_sys::worker::Worker::start("module", move |tell| {
-            telling(&id, &mine, &stop, &tell);
+            telling(&id, &args, &mine, &stop, &tell);
         })?;
         Ok(Session { pid, stopping, worker })
     }
@@ -422,7 +422,7 @@ impl Drop for Session {
 /// What the module's thread does: start it, read what it prints, and read
 /// the picture it left once it has ended.
 #[cfg(target_os = "android")]
-fn telling(id: &str, pid: &AtomicI32, stopping: &AtomicBool, tell: &skyward_sys::worker::Teller<Telling>) {
+fn telling(id: &str, args: &[String], pid: &AtomicI32, stopping: &AtomicBool, tell: &skyward_sys::worker::Teller<Telling>) {
     let found = match find(id) {
         Ok(found) => found,
         Err(e) => {
@@ -434,7 +434,8 @@ fn telling(id: &str, pid: &AtomicI32, stopping: &AtomicBool, tell: &skyward_sys:
     // A picture left by an earlier run is not this one's.
     let picture = found.at.join(skyward_addon::PICTURE);
     let _ = fs::remove_file(&picture);
-    let mut started = match Run::start(&found, &[]) {
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut started = match Run::start(&found, &words) {
         Ok(run) => run,
         Err(e) => {
             tell.tell(Telling::Line(format!("{e:#}")));

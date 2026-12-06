@@ -118,6 +118,28 @@ pub enum FileType {
     Other,
 }
 
+impl FileType {
+    /// The word a module names this kind of file by, in its capabilities:
+    /// `open:` followed by this name, such as `open:picture`.
+    pub fn capability(self) -> &'static str {
+        match self {
+            Self::Archive => "archive",
+            Self::DiskImage => "image",
+            Self::Picture => "picture",
+            Self::Video => "video",
+            Self::Audio => "audio",
+            Self::Package => "package",
+            Self::Text => "text",
+            Self::Code => "code",
+            Self::Document => "document",
+            Self::Spreadsheet => "spreadsheet",
+            Self::Presentation => "presentation",
+            Self::Pdf => "pdf",
+            Self::Other => "other",
+        }
+    }
+}
+
 /// The extensions of each type, in lower case: those the stock file
 /// manager gives an icon of their own, grouped as it colours them, and the
 /// compressed files and images a recovery handles besides.

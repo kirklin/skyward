@@ -3,6 +3,23 @@
 use super::*;
 
 impl App {
+    /// The enabled module that says it can open this kind of file, and the
+    /// place of its page among those found: a module off is as if it were not
+    /// there, and the choice falls back to Skyward's own way of opening.
+    fn module_for(&self, kind: FileType) -> Option<(usize, String)> {
+        let want = format!("open:{}", kind.capability());
+        let found = self.state.addons.as_ref()?;
+        found
+            .iter()
+            .enumerate()
+            .find(|(_, found)| {
+                !self.state.addons_off.contains(found.name())
+                    && found.state == skyward_addon::State::Ready
+                    && found.manifest.as_ref().is_some_and(|m| m.offers(&want))
+            })
+            .map(|(i, found)| (i, found.name().to_string()))
+    }
+
     /// Carry out a tapped control.
     pub(super) fn act(&mut self, action: Action, now: u64) -> Vec<Effect> {
         let l = self.state.lang;
@@ -318,7 +335,7 @@ impl App {
                 // A module written for another interface, or one that cannot
                 // be run at all, is opened on what it says of itself alone.
                 match id {
-                    Some((id, true)) => return vec![Effect::RunModule(id)],
+                    Some((id, true)) => return vec![Effect::RunModule { id, args: Vec::new() }],
                     _ => return Vec::new(),
                 }
             }
@@ -429,6 +446,18 @@ impl App {
                         let scroll = self.top().1;
                         self.state.files.leave(scroll);
                         return vec![Effect::ReadDir(self.state.files.inside(&entry.name))];
+                    }
+                    // A module the owner left on may open this kind of file:
+                    // it takes the file's path, and runs on its own page.
+                    _ if self.module_for(files::file_type(&entry.name)).is_some() => {
+                        let (i, id) = self.module_for(files::file_type(&entry.name)).expect("the guard found one");
+                        let path = self.state.files.inside(&entry.name);
+                        self.state.module_open = Some(i);
+                        self.state.asking_delete = false;
+                        self.state.confirm = 0.0;
+                        self.state.module_run = None;
+                        self.open(Screen::Module);
+                        return vec![Effect::RunModule { id, args: vec![path] }];
                     }
                     FileKind::File if matches!(files::file_type(&entry.name), FileType::Text | FileType::Code) => {
                         return vec![Effect::OpenText(self.state.files.inside(&entry.name))];

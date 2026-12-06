@@ -382,6 +382,51 @@ mod tests {
     use skyward_install::Failure;
 
     #[test]
+    fn a_picture_opens_with_a_module_that_offers_it_and_falls_back_when_it_is_off() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Advanced, W, H, PPD);
+        tap(&mut app, &f, &i, Action::Open(Screen::Files));
+        app.set_files("/sdcard".into(), Ok(vec![entry("a.png", FileKind::File)]), LISTED);
+
+        // No module: a picture the manager has no reader for goes to its
+        // info page, which is the default opening.
+        tap(&mut app, &f, &i, Action::OpenEntry(0));
+        assert_eq!(app.screen(), Screen::FileInfo, "with no module a picture opens as a plain file");
+
+        // A module that says it opens pictures, and is on.
+        let manifest = skyward_addon::Manifest {
+            id: "view".into(),
+            name: "Picture viewer".into(),
+            description: String::new(),
+            version: String::new(),
+            api_version: skyward_addon::API_VERSION,
+            capabilities: vec!["open:picture".into()],
+            access: skyward_addon::Access::Readonly,
+            entry: "view".into(),
+            author: String::new(),
+            license: String::new(),
+        };
+        app.key(crate::app::Key::Back, 0); // 从 FileInfo 回到 Files
+        app.set_addons(vec![skyward_addon::Found {
+            at: "/system/skyward/module/view".into(),
+            manifest: Some(manifest),
+            state: skyward_addon::State::Ready,
+            builtin: true,
+        }]);
+        app.set_files("/sdcard".into(), Ok(vec![entry("a.png", FileKind::File)]), LISTED);
+        let fx = tap(&mut app, &f, &i, Action::OpenEntry(0));
+        assert_eq!(fx, vec![Effect::RunModule { id: "view".into(), args: vec!["/sdcard/a.png".into()] }]);
+        assert_eq!(app.screen(), Screen::Module);
+
+        // Turned off, the module is as if it were not there.
+        app.key(crate::app::Key::Back, 0); // 从 Module 回到 Files
+        app.state.addons_off.insert("view".into());
+        app.set_files("/sdcard".into(), Ok(vec![entry("a.png", FileKind::File)]), LISTED);
+        tap(&mut app, &f, &i, Action::OpenEntry(0));
+        assert_eq!(app.screen(), Screen::FileInfo, "a module off falls back to the default opening");
+    }
+
+    #[test]
     fn the_file_manager_walks_folders_and_back_up_to_the_root() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Advanced, W, H, PPD);

@@ -2922,8 +2922,8 @@ impl Pages<'_> {
             }
             // A module runs on a thread of its own, its lines told to its
             // page as it prints them.
-            Effect::RunModule(id) => {
-                let session = addon::Session::start(id)?;
+            Effect::RunModule { id, args } => {
+                let session = addon::Session::start(id, args)?;
                 self.app.module_started();
                 self.module_runner = Some(session);
             }

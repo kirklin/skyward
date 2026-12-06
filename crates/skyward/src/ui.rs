@@ -2555,6 +2555,18 @@ impl Pages<'_> {
     }
 
     /// How opening the data partition, or a user's own files in it, ended.
+    /// The decrypt page leaves once the files are open, where a page
+    /// waiting on them asked for it, so that what waited carries on.
+    fn leave_decrypt(&mut self, now: u64) -> Result<()> {
+        if !self.app.decrypt_left_asked() {
+            return Ok(());
+        }
+        for fx in self.app.leave_decrypt(now) {
+            self.effect(fx, now)?;
+        }
+        Ok(())
+    }
+
     fn decrypt_told(&mut self, now: u64) -> Result<()> {
         let Some(ended) = self.decryptor.as_ref().and_then(Decryptor::ended) else { return Ok(()) };
         self.decryptor = None;
@@ -2571,6 +2583,7 @@ impl Pages<'_> {
                 if let Some(fx) = self.app.unlock_saved() {
                     self.effect(fx, now)?;
                 }
+                self.leave_decrypt(now)?;
             }
             decrypt::Ended::Opened(Err(why)) => {
                 skyward_sys::kmsg(&format!("the data partition stays closed: {why}"))?;
@@ -2593,6 +2606,7 @@ impl Pages<'_> {
                 {
                     self.app.keep_credential(user, code);
                 }
+                self.leave_decrypt(now)?;
             }
             decrypt::Ended::Unlocked(Err(why)) => {
                 skyward_sys::kmsg(&format!("what was entered did not open the user's files: {why}"))?;

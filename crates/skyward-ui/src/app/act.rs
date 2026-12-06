@@ -531,6 +531,9 @@ impl App {
             Action::Download => {
                 let release = self.state.newest().expect("the download is offered for the newest system").clone();
                 if !self.state.data.storage_open() {
+                    // The download waits on the data partition: answered, it
+                    // goes back to where the download was asked for.
+                    self.state.decrypt_asked = true;
                     self.open(Screen::Decrypt);
                     return self.arrive_at(Screen::Decrypt);
                 }

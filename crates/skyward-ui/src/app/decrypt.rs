@@ -70,6 +70,25 @@ impl App {
         self.refresh();
     }
 
+    /// Whether the decrypt page, which a page waiting on the data partition
+    /// asked for, is to leave now that the files are open. A page the user
+    /// opened to see how the partition stands stays, saying it is open.
+    pub fn decrypt_left_asked(&mut self) -> bool {
+        let leaving = self.state.decrypt_asked && self.state.data.storage_open();
+        if leaving {
+            self.state.decrypt_asked = false;
+        }
+        leaving
+    }
+
+    /// The decrypt page, which a page waiting on the data partition asked
+    /// for, leaves: back to where it was opened from, so that what waited on
+    /// the files carries on.
+    pub fn leave_decrypt(&mut self, now: u64) -> Vec<Effect> {
+        self.state.decrypt_asked = false;
+        self.back(now)
+    }
+
     /// The data partition did not open, and why.
     pub fn data_failed(&mut self, why: String) {
         self.state.data = Data::Failed(why);
@@ -233,6 +252,26 @@ mod tests {
         assert_eq!(app.deadline(0), Some(TOAST_MS), "with why");
         app.data_waiting(None);
         assert_eq!(app.state.data, Data::Open);
+    }
+
+    #[test]
+    fn the_page_a_page_waiting_for_the_files_asked_for_leaves_once_they_are_open() {
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.decrypt_asked = true;
+        app.data_waiting(Some((0, Keys::Digits)));
+        assert!(!app.decrypt_left_asked(), "the files are still closed");
+        app.data_waiting(None);
+        assert!(app.decrypt_left_asked(), "open, the page leaves");
+        assert!(!app.decrypt_left_asked(), "and is told to leave once");
+    }
+
+    #[test]
+    fn the_page_the_user_opened_stays_to_say_the_files_are_open() {
+        let (f, i) = (fonts(), info());
+        let mut app = opened(Screen::Decrypt, &f, &i);
+        assert!(!app.state.decrypt_asked, "the user went there, no page asked for it");
+        app.data_waiting(None);
+        assert!(!app.decrypt_left_asked(), "so it stays, saying the partition is open");
     }
 
     #[test]

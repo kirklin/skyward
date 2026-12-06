@@ -43,6 +43,10 @@ pub struct State {
     /// What is typed at a screen lock and at a network, kept between starts
     /// with the rest of the settings.
     pub secrets: Secrets,
+    /// The decrypt page was opened by a page that waits on the data
+    /// partition, not by the user to see how it stands: it leaves once the
+    /// partition is open, so that what waited on it carries on.
+    pub decrypt_asked: bool,
     pub reboot: usize,
     /// What the wipe page has chosen, by place in [`WIPES`].
     pub wipe: [bool; WIPES.len()],
@@ -239,6 +243,7 @@ impl Default for State {
             file_transfer: true,
             wlan_on: false,
             secrets: Secrets::default(),
+            decrypt_asked: false,
             reboot: 0,
             wipe: [false; WIPES.len()],
             cache_partition: false,

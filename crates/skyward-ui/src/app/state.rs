@@ -53,6 +53,11 @@ pub struct State {
     pub source: Source,
     /// The name of the file being installed, when it is one on the phone.
     pub package_name: Option<String>,
+    /// The install page was opened from the systems page, to install one
+    /// beside the installed one: a package that is no such system is told
+    /// of it before it is installed, since installing it writes over the
+    /// system the second one was to leave alone.
+    pub install_second: bool,
     /// What the install script last run showed, its latest lines.
     pub script_output: Vec<String>,
     /// A zip's install script runs only if the zip was signed with one of
@@ -235,6 +240,7 @@ impl Default for State {
             install: Install::Idle,
             source: Source::Computer,
             package_name: None,
+            install_second: false,
             script_output: Vec::new(),
             check_signature: false,
             recovery_partitions: false,

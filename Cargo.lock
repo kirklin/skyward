@@ -2694,6 +2694,7 @@ dependencies = [
 name = "skyward-pack"
 version = "0.5.2"
 dependencies = [
+ "android-sparse-image",
  "anyhow",
  "clap",
  "hex",
@@ -2707,6 +2708,7 @@ dependencies = [
  "skyward-programs",
  "tempfile",
  "unpayload",
+ "zip 8.6.0",
 ]
 
 [[package]]

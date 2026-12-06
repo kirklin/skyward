@@ -160,6 +160,11 @@ impl App {
                     self.refresh();
                 }
             }
+            Action::InstallSecond => {
+                self.state.install_second = true;
+                self.open(Screen::Install);
+                return self.arrive_at(Screen::Install);
+            }
             Action::RebootTo(target) => return vec![Effect::Reboot(target)],
             Action::EnterRecovery => return vec![Effect::EnterRecovery],
             Action::Dismiss => {

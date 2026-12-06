@@ -1148,7 +1148,11 @@ pub fn installing(cx: &Ctx) -> Frame {
             let (label, danger) = confirm_label(which, cx.state);
             let track = widgets::confirm(&mut c, t, f, y + t.m.dp(28.0), label, danger, s.confirm);
             out.push(Hit { rect: track, action: Action::Confirm(which) });
-            widgets::footnote(&mut c, t, f, track.y + track.h, l.pick(texts::installing::CANCEL_WRITES_NOTHING))
+            let y = widgets::footnote(&mut c, t, f, track.y + track.h, l.pick(texts::installing::CANCEL_WRITES_NOTHING));
+            match s.install_second {
+                true => widgets::footnote(&mut c, t, f, y, l.pick(texts::installing::NOT_SECOND)),
+                false => y,
+            }
         }
         Install::Updating { version, stage, overwriting } => {
             let title = match version {
@@ -1227,7 +1231,11 @@ pub fn installing(cx: &Ctx) -> Frame {
             let (label, danger) = confirm_label(Confirm::RunScript, cx.state);
             let track = widgets::confirm(&mut c, t, f, y + t.m.dp(28.0), label, danger, s.confirm);
             out.push(Hit { rect: track, action: Action::Confirm(Confirm::RunScript) });
-            widgets::footnote(&mut c, t, f, track.y + track.h, l.pick(texts::installing::CANCEL_RUNS_NOTHING))
+            let y = widgets::footnote(&mut c, t, f, track.y + track.h, l.pick(texts::installing::CANCEL_RUNS_NOTHING));
+            match s.install_second {
+                true => widgets::footnote(&mut c, t, f, y, l.pick(texts::installing::NOT_SECOND)),
+                false => y,
+            }
         }
         Install::Scripting { stage, .. } => {
             let (detail, done) = script_stage(l, stage.as_ref(), &s.script_output);
@@ -3394,7 +3402,7 @@ pub fn systems(cx: &Ctx) -> Frame {
     let shown = widgets::system_cards(&mut c, t, f, y, &[main, second]);
     let second_opens = match systems.other {
         Some(_) => Action::PickSystem(Who::Other),
-        None => Action::Open(Screen::Install),
+        None => Action::InstallSecond,
     };
     out.extend(hits(&shown.rows, &[Action::PickSystem(Who::Installed), second_opens]));
     let mut y = shown.bottom + t.m.dp(12.0);

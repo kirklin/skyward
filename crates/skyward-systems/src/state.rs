@@ -84,6 +84,13 @@ pub struct System {
     /// other system was installed, which the other system starts with.
     pub vendor_boot: String,
     pub dtbo: String,
+    /// The installed system's build, as it named itself when the other
+    /// system was installed. The two start together, so a build swapped
+    /// under the other system — a vendor partition its system does not
+    /// match, which leaves vendor_boot and dtbo untouched — is what the
+    /// sums above cannot see. A state kept before this was kept has none.
+    #[serde(default)]
+    pub fingerprint: Option<String>,
 }
 
 impl System {
@@ -184,6 +191,7 @@ pub(crate) mod tests {
                 own_ramdisk: Some(4096),
                 vendor_boot: "ee".into(),
                 dtbo: "ff".into(),
+                fingerprint: Some("Xiaomi/dada/dada:17/OS4.0.4.0/1:user/release-keys".into()),
             }),
             occupied: Some("_a".into()),
             written: Some(Written { boot: "cc".into(), init_boot: "11".into() }),

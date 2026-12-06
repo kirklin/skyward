@@ -293,8 +293,18 @@ mod tests {
         app.set_systems(Ok(Overview { other: None, ..two_systems() }));
         assert_eq!(app.state.systems_work, None);
         assert!(app.frame(&f, &i).hits.iter().all(|h| h.action != Action::AskDelete), "nothing left to remove");
-        tap(&mut app, &f, &i, Action::Open(Screen::Install));
+        tap(&mut app, &f, &i, Action::InstallSecond);
         assert_eq!(app.screen(), Screen::Install, "the empty place opens the install page");
+        assert!(app.state.install_second, "and it opens it to install one beside the installed one");
+    }
+
+    #[test]
+    fn every_other_way_into_the_install_page_wants_what_the_page_installs_by_itself() {
+        let mut app = App::new(Screen::Systems, W, H, PPD);
+        app.act(Action::InstallSecond, 0);
+        assert!(app.state.install_second);
+        app.act(Action::Open(Screen::Install), 0);
+        assert!(!app.state.install_second, "the page reached any other way installs what it is given");
     }
 
     #[test]

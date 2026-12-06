@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 mod avb;
 mod described;
+mod system;
 
 use skyward_bootimg::{BootImage, Ramdisk};
 
@@ -142,6 +143,50 @@ enum Cmd {
         #[arg(long)]
         out: PathBuf,
     },
+    /// Pack a system to install beside the installed one: a zip the
+    /// recovery takes as `system.toml`, the boot image whose kernel starts
+    /// it, and the image of its root filesystem.
+    ///
+    /// What the root comes from is a filesystem image, or a package that
+    /// holds one: an OTA package, whose `system` and `boot` are taken out
+    /// of its payload, or a card-flash zip, whose `system.img` is taken as
+    /// it lies. A sparse image is laid out plain, since the recovery copies
+    /// the image into its area as it is.
+    System {
+        /// What the root comes from: an image, or a zip holding one.
+        from: PathBuf,
+        /// The boot image the system starts with, its kernel alone; the one
+        /// the package holds where it holds one and none is named.
+        #[arg(long)]
+        boot: Option<PathBuf>,
+        /// What a request to switch to the system names it by, 1 to 32 of
+        /// a-z, 0-9 and .-_; made of the file's name where none is named.
+        #[arg(long)]
+        id: Option<String>,
+        /// What the system is called, 1 to 32 characters; its id where
+        /// none is named.
+        #[arg(long)]
+        name: Option<String>,
+        /// The version it calls itself; `1` where none is named.
+        #[arg(long)]
+        version: Option<String>,
+        /// The filesystem its root image is, as the kernel names it, such
+        /// as `ext4` or `erofs`; read from the image's superblock where
+        /// none is named.
+        #[arg(long)]
+        filesystem: Option<String>,
+        /// The program its root starts with, a full path, `/sbin/init`
+        /// where none is named.
+        #[arg(long)]
+        init: Option<String>,
+        /// The least room its root takes, in bytes, where the image alone
+        /// is too little to run in.
+        #[arg(long)]
+        minimum: Option<u64>,
+        /// Where to write the package.
+        #[arg(long)]
+        out: PathBuf,
+    },
 }
 
 fn main() -> Result<()> {
@@ -268,6 +313,14 @@ fn main() -> Result<()> {
             let stock = skyward_config::DeviceConfig::load(&config)?.stock.with_context(|| format!("{} names no stock build", config.display()))?;
             let partitions = if partitions.is_empty() { skyward_programs::phone::PARTITIONS.map(str::to_string).to_vec() } else { partitions };
             described::take(&stock.package, &partitions, &out)
+        }
+        Cmd::System { from, boot, id, name, version, filesystem, init, minimum, out } => {
+            let named = system::Named { id, name, version, filesystem, init, minimum };
+            let packed = system::pack(&from, boot.as_deref(), &named, &out)?;
+            println!("the system {} {} ({}), of {}", packed.name, packed.version, packed.id, packed.filesystem);
+            println!("a root image of {} bytes and a boot image of {} bytes", packed.root, packed.boot);
+            println!("wrote {}", out.display());
+            Ok(())
         }
     }
 }

@@ -314,6 +314,9 @@ pub enum Action {
     PickSlot(Slot),
     /// Pick this system to start next; a swipe then switches to it.
     PickSystem(Who),
+    /// Open the page a package is chosen on, to install a system beside
+    /// the installed one.
+    InstallSecond,
     /// Give the root of the system being installed the size at this place
     /// in those offered.
     SystemSize(usize),

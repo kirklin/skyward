@@ -466,7 +466,7 @@ fn main() -> Result<()> {
     let adding = |app: &mut App, name: &str, security: Security, field: Field, choosing: bool| {
         app.state.adding = Some(Adding { name: name.into(), security, field, choosing });
     };
-    let pages: [PageShot; 191] = [
+    let pages: [PageShot; 192] = [
         ("16-ksu-light", Screen::KernelSu, false, &|app| {
             app.state.ksu = Some(Ok(Ksu {
                 release: "6.6.118-android15-8-gf72a02f47f4b-abogki551678766-4k".into(),
@@ -568,6 +568,11 @@ fn main() -> Result<()> {
         ("20-install-script-confirming", Screen::Installing, false, &|app| {
             script(app, Install::ConfirmingScript, false);
             app.state.script_output.clear();
+        }),
+        ("20-install-script-not-second", Screen::Installing, false, &|app| {
+            script(app, Install::ConfirmingScript, false);
+            app.state.script_output.clear();
+            app.state.install_second = true;
         }),
         ("20-install-script-running-dark", Screen::Installing, true, &|app| {
             script(app, Install::Scripting { stage: Some(Stage::Script { thousandths: 420 }), running: true }, false);

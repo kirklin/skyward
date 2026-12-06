@@ -492,8 +492,14 @@ fn install_system(ctx: &Context, contents: &skyward_systems::package::Contents) 
     let program = Path::new("/").join(skyward_config::ramdisk::SYSTEM_INIT);
     let program = fs::read(&program).with_context(|| format!("read {}", program.display()))?;
     let mut zip = zip::ZipArchive::new(BufReader::with_capacity(1 << 20, File::open(fuse::PACKAGE).context("open the package")?)).context("read the package")?;
+    // The build the installed system names itself, which the second system
+    // starts beside: a build swapped under it is one the two would not
+    // survive, and nothing else of the phone tells of it. Read where the
+    // phone lets it be read, and left out where it does not, which only
+    // leaves the partitions' sums to go by.
+    let fingerprint = skyward_info::installed_props(slot).ok().and_then(|props| props.get("ro.build.fingerprint").cloned());
     let mut told: Option<Instant> = None;
-    skyward_systems::install::install(&mut zip, contents, size, &program, slot, &mut |step| {
+    skyward_systems::install::install(&mut zip, contents, size, &program, slot, fingerprint.as_deref(), &mut |step| {
         let stage = match step {
             skyward_systems::install::Step::Allocating { done, total } => Stage::Allocating { done, total },
             skyward_systems::install::Step::Writing { done, total } => Stage::Root { done, total },

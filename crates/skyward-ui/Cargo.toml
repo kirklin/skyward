@@ -32,6 +32,7 @@ toml = { workspace = true }
 # A network's name is kept in the file as the bytes the supplicant joins it
 # by, which are not always text.
 hex = { workspace = true }
+skyward-addon = { path = "../skyward-addon" }
 skyward-info = { path = "../skyward-info" }
 skyward-install = { path = "../skyward-install" }
 skyward-net = { path = "../skyward-net" }

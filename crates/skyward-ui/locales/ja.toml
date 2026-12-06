@@ -1421,3 +1421,11 @@ based = "Skyward は Kirk Lin の著作物です。このビルドは FurryXinko
 title = "コントリビューター"
 thanks = "以下の開発者が Skyward にさまざまな機能をもたらしました。"
 reference = "モジュールの仕組みは @Rinrroy/skyward-plugins の方式を参考にしています。"
+
+[modules]
+title = "モジュール"
+locked = "先にデータパーティションを開いてください。モジュールはそこにあります。"
+empty = "モジュールはまだありません。Skyward/module の下に一つずつフォルダーを置きます。"
+other_api = "別のインターフェース向けに書かれています"
+broken = "読み込めません"
+hint = "モジュールはページが必要とする機能を提供します。ページ自体は Skyward が描きます。"

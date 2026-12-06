@@ -72,6 +72,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::Installing => installing(cx),
         Screen::About => about(cx),
         Screen::Credits => credits(cx),
+        Screen::Modules => modules(cx),
         Screen::Specs => specs(cx),
         Screen::ScreenOff => screen_off(cx),
         Screen::Search => search(cx),
@@ -277,6 +278,8 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
         });
         opens.push(Action::Open(Screen::Systems));
     }
+    rows.push(Row::new(l.pick(texts::modules::TITLE)).icon(SLATE, Icon::Layers));
+    opens.push(Action::Open(Screen::Modules));
     if !rows.is_empty() {
         let first_active = opens.iter().position(|open| active.is_some_and(|a| *open == Action::Open(a)));
         let first = widgets::list_active(&mut c, t, f, y, &rows, first_active);
@@ -3376,6 +3379,43 @@ pub fn slot(cx: &Ctx) -> Frame {
 /// other and swiping writes its boot images into the slot that starts
 /// next, and restarts into it. Under them, the second system, and removing
 /// it.
+/// The modules put beside the recovery: what each says it is, and what
+/// Skyward makes of it. Nothing here runs one.
+pub fn modules(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let top = t.m.content_top;
+    let mut y = top;
+    if !s.data.storage_open() {
+        y = widgets::footnote(&mut c, t, f, y - t.m.dp(10.0), l.pick(texts::modules::LOCKED));
+    } else {
+        match &s.addons {
+            None => {}
+            Some(found) if found.is_empty() => {
+                y = widgets::footnote(&mut c, t, f, y - t.m.dp(10.0), l.pick(texts::modules::EMPTY));
+            }
+            Some(found) => {
+                let rows: Vec<Row> = found
+                    .iter()
+                    .map(|found| {
+                        let name = found.manifest.as_ref().map_or_else(|| found.name(), |m| m.name.as_str());
+                        let note = match &found.state {
+                            skyward_addon::State::Ready => found.manifest.as_ref().map_or("", |m| m.description.as_str()),
+                            skyward_addon::State::OtherApi(_) => l.pick(texts::modules::OTHER_API),
+                            skyward_addon::State::Broken(_) => l.pick(texts::modules::BROKEN),
+                        };
+                        Row::new(name).subtitle(note).trail(Trail::None)
+                    })
+                    .collect();
+                y = widgets::list(&mut c, t, f, y, &rows).bottom;
+            }
+        }
+    }
+    let hint = widgets::footnote(&mut c, t, f, y + t.m.card_gap, l.pick(texts::modules::HINT));
+    let out = Vec::new();
+    Frame::new(t, fit(c, t, hint), out, l.pick(texts::modules::TITLE), top)
+}
+
 pub fn systems(cx: &Ctx) -> Frame {
     let (t, f, s, i, l) = (cx.t, cx.f, cx.state, cx.info, cx.state.lang);
     let mut c = long_page(cx);

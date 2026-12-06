@@ -190,10 +190,12 @@ fn main() -> Result<()> {
     let pattern = Data::Locked { user: 0, keys: Keys::Pattern, checking: false };
     // Whole pages, the way a long screenshot shows them. The About page's
     // field is drawn only on screen, so it appears among the moments below.
-    let shots: [Shot; 12] = [
+    let shots: [Shot; 14] = [
         ("01-decrypt-dark", Screen::Decrypt, true, &info, pattern, &[0, 3, 4, 5, 8]),
         ("02-home-light", Screen::Home, false, &info, Data::Open, &[]),
         ("03-home-dark-update-pending", Screen::Home, true, &pending, Data::Open, &[]),
+        ("08a-modules-locked", Screen::Modules, false, &info, Data::Closed, &[]),
+        ("08b-modules-light", Screen::Modules, false, &info, Data::Open, &[]),
         ("04-settings-light", Screen::Settings, false, &info, Data::Open, &[]),
         ("05-settings-dark", Screen::Settings, true, &info, Data::Open, &[]),
         ("06-reboot-dark", Screen::Reboot, true, &info, Data::Open, &[]),

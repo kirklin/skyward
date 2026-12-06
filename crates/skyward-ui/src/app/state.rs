@@ -132,6 +132,9 @@ pub struct State {
     /// The systems, as the runtime last read them, or why it could not;
     /// none until it has.
     pub systems: Option<Result<Overview, String>>,
+    /// The modules found beside the recovery, as the runtime last read
+    /// them; none until it has.
+    pub addons: Option<Vec<skyward_addon::Found>>,
     /// The system picked on the systems page to start next; with none
     /// picked, the page shows the one that starts.
     pub system_pick: Option<Who>,
@@ -279,6 +282,7 @@ impl Default for State {
             ksu_flavor: None,
             dual_boot: false,
             systems: None,
+            addons: None,
             system_pick: None,
             systems_work: None,
             system_notice: None,

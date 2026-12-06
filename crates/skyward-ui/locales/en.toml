@@ -1594,3 +1594,11 @@ based = "Skyward is Kirk Lin's work. This build was made from Skyward 0.5.1 by F
 title = "Contributors"
 thanks = "Thanks to the developers below for the features they built into Skyward."
 reference = "How a module is put together follows the pattern of @Rinrroy/skyward-plugins."
+
+[modules]
+title = "Modules"
+locked = "Unlock the data partition first: the modules sit in it."
+empty = "No modules yet. Put each one in a folder of its own under Skyward/module."
+other_api = "Written for another interface"
+broken = "Cannot be loaded"
+hint = "A module offers what a page asks for. The pages themselves are Skyward's."

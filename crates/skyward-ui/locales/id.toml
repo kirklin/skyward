@@ -1421,3 +1421,11 @@ based = "Skyward adalah karya Kirk Lin. Build ini dibuat oleh FurryXinkong dari 
 title = "Kontributor"
 thanks = "Terima kasih kepada para pengembang berikut yang membangun berbagai fitur di Skyward."
 reference = "Cara sebuah modul disusun mengikuti pola @Rinrroy/skyward-plugins."
+
+[modules]
+title = "Modul"
+locked = "Buka partisi data dulu: modul berada di dalamnya."
+empty = "Belum ada modul. Letakkan masing-masing di foldernya sendiri di bawah Skyward/module."
+other_api = "Ditulis untuk antarmuka lain"
+broken = "Tidak dapat dimuat"
+hint = "Modul menyediakan apa yang diminta halaman. Halamannya sendiri digambar oleh Skyward."

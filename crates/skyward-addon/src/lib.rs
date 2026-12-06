@@ -16,6 +16,10 @@ use std::path::{Component, Path, PathBuf};
 /// the backups and no module at all.
 pub const FOLDER: &str = "Skyward/module";
 
+/// Where the modules sit on the phone: the shared storage's root, and the
+/// folder under it.
+pub const AT: &str = "/data/media/0/Skyward/module";
+
 /// The file each module's folder carries, saying what the module is.
 pub const MANIFEST: &str = "main.json";
 

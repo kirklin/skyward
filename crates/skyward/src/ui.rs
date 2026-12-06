@@ -2821,6 +2821,13 @@ impl Pages<'_> {
                 self.app.set_ksu(read_ksu());
             }
             Effect::ReadSystems => self.systems()?.send(systems::Task::Read),
+            // The modules are read where they sit: a folder of their own
+            // under the shared storage, which is there once the data
+            // partition is open.
+            Effect::ReadAddons => {
+                let found = skyward_addon::scan(Path::new(skyward_addon::AT));
+                self.app.set_addons(found);
+            }
             // An install still under way may yet write the boot
             // partitions; a switch waits for it.
             Effect::SwitchSystem(to) => {

@@ -1428,3 +1428,11 @@ based = "Skyward là tác phẩm của Kirk Lin. Bản dựng này do FurryXinko
 title = "Người đóng góp"
 thanks = "Cảm ơn các nhà phát triển bên dưới đã tạo ra những tính năng khác nhau cho Skyward."
 reference = "Cách tổ chức một mô-đun theo mô hình của @Rinrroy/skyward-plugins."
+
+[modules]
+title = "Mô-đun"
+locked = "Hãy mở phân vùng dữ liệu trước: mô-đun nằm trong đó."
+empty = "Chưa có mô-đun nào. Đặt mỗi mô-đun vào một thư mục riêng dưới Skyward/module."
+other_api = "Viết cho một giao diện khác"
+broken = "Không tải được"
+hint = "Mô-đun cung cấp thứ mà trang cần. Còn trang thì do Skyward vẽ."

@@ -1435,3 +1435,11 @@ based = "Skyward é obra de Kirk Lin. Esta compilação foi feita por FurryXinko
 title = "Colaboradores"
 thanks = "Agradecemos aos desenvolvedores abaixo pelas diferentes funções que criaram no Skyward."
 reference = "A forma como um módulo é organizado segue o padrão de @Rinrroy/skyward-plugins."
+
+[modules]
+title = "Módulos"
+locked = "Desbloqueie primeiro a partição de dados: os módulos ficam nela."
+empty = "Ainda não há módulos. Coloque cada um em sua própria pasta em Skyward/module."
+other_api = "Escrito para outra interface"
+broken = "Não é possível carregar"
+hint = "Um módulo oferece o que a página pede. As páginas são desenhadas pelo Skyward."

@@ -1421,3 +1421,11 @@ based = "Skyward 由 Kirk Lin 編寫；本版本由 FurryXinkong 基於 Skyward 
 title = "貢獻者"
 thanks = "感謝下列開發者為 Skyward 開發出了不同的功能"
 reference = "模組的組織方式參考了 @Rinrroy/skyward-plugins 的做法。"
+
+[modules]
+title = "模組"
+locked = "先解開資料分區：模組就放在裡面。"
+empty = "還沒有模組。每個模組放在 Skyward/module 下的一個資料夾裡。"
+other_api = "按另一個介面版本寫的"
+broken = "無法載入"
+hint = "模組提供頁面要的能力，頁面本身由 Skyward 畫。"

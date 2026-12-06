@@ -34,6 +34,7 @@ use skyward_systems::{Overview, Who};
 pub use skyward_vab::avb::Check as AvbCheck;
 use skyward_vab::{BootSlots, Hold, Slot, SnapshotState, Standing};
 
+mod addons;
 mod act;
 mod avb;
 mod backup;
@@ -175,6 +176,8 @@ pub enum Screen {
     /// The installed system and the one Skyward installed beside it: which
     /// of them starts, switching between them, and taking the other away.
     Systems,
+    /// The modules put beside the recovery, and what Skyward makes of each.
+    Modules,
     /// The phone's own fastbootd serving the computer's fastboot, and where
     /// to go from it. Its only page, worked with the keys: the partitions
     /// the touchscreen runs from are left out while fastbootd rewrites
@@ -497,6 +500,9 @@ pub enum Effect {
     /// Read the systems for the systems page, telling them with
     /// [`App::set_systems`].
     ReadSystems,
+    /// Read the modules beside the recovery for the modules page, telling
+    /// them with [`App::set_addons`].
+    ReadAddons,
     /// Write this system's boot set into the boot partitions and restart
     /// into it, telling of a switch that did not go with
     /// [`App::systems_work_failed`].

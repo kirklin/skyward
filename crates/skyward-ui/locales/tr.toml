@@ -1428,3 +1428,11 @@ based = "Skyward, Kirk Lin'in eseridir. Bu derleme FurryXinkong tarafından Skyw
 title = "Katkıda bulunanlar"
 thanks = "Aşağıdaki geliştiricilere Skyward'a kattıkları farklı işlevler için teşekkürler."
 reference = "Bir modülün yapısı @Rinrroy/skyward-plugins düzenini izler."
+
+[modules]
+title = "Modüller"
+locked = "Önce veri bölümünün kilidini açın: modüller orada durur."
+empty = "Henüz modül yok. Her birini Skyward/module altında kendi klasörüne koyun."
+other_api = "Başka bir arayüz için yazılmış"
+broken = "Yüklenemiyor"
+hint = "Modül, sayfanın istediğini sağlar. Sayfaları Skyward'ın kendisi çizer."

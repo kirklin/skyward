@@ -1429,3 +1429,11 @@ empty = "モジュールはまだありません。Skyward/module の下に一�
 other_api = "別のインターフェース向けに書かれています"
 broken = "読み込めません"
 hint = "モジュールはページが必要とする機能を提供します。ページ自体は Skyward が描きます。"
+
+[browser]
+title = "ブラウザー"
+address = "アドレス"
+open = "開く"
+drawing = "ページを描いています…"
+failed = "このページは描けません"
+note = "ページは recovery の隣のブラウザーモジュールが描きます。Skyward は描かれたものを表示するだけです。"

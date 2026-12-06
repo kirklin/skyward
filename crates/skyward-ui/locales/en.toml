@@ -1602,3 +1602,11 @@ empty = "No modules yet. Put each one in a folder of its own under Skyward/modul
 other_api = "Written for another interface"
 broken = "Cannot be loaded"
 hint = "A module offers what a page asks for. The pages themselves are Skyward's."
+
+[browser]
+title = "Browser"
+address = "Address"
+open = "Open"
+drawing = "Drawing the page…"
+failed = "The page could not be drawn"
+note = "The page is drawn by the browser module beside the recovery; Skyward only shows what it draws."

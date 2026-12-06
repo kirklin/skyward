@@ -1429,3 +1429,11 @@ empty = "Belum ada modul. Letakkan masing-masing di foldernya sendiri di bawah S
 other_api = "Ditulis untuk antarmuka lain"
 broken = "Tidak dapat dimuat"
 hint = "Modul menyediakan apa yang diminta halaman. Halamannya sendiri digambar oleh Skyward."
+
+[browser]
+title = "Peramban"
+address = "Alamat"
+open = "Buka"
+drawing = "Sedang menggambar halaman…"
+failed = "Halaman ini tidak dapat digambar"
+note = "Halaman digambar oleh modul peramban di samping recovery; Skyward hanya menampilkan yang digambarnya."

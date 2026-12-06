@@ -1436,3 +1436,11 @@ empty = "Noch keine Module. Lege jedes in einen eigenen Ordner unter Skyward/mod
 other_api = "Für eine andere Schnittstelle geschrieben"
 broken = "Kann nicht geladen werden"
 hint = "Ein Modul bietet, was eine Seite verlangt. Die Seiten selbst zeichnet Skyward."
+
+[browser]
+title = "Browser"
+address = "Adresse"
+open = "Öffnen"
+drawing = "Die Seite wird gezeichnet…"
+failed = "Die Seite lässt sich nicht zeichnen"
+note = "Die Seite zeichnet das Browser-Modul neben der Recovery; Skyward zeigt nur, was es zeichnet."

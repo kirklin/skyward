@@ -2828,6 +2828,12 @@ impl Pages<'_> {
                 let found = skyward_addon::scan(Path::new(skyward_addon::AT));
                 self.app.set_addons(found);
             }
+            // The page is drawn by a browser of its own in a folder of its
+            // own, and the recovery reads the picture it wrote.
+            Effect::Render(url) => {
+                let drew = crate::browser::draw(&url);
+                self.app.set_page(drew);
+            }
             // An install still under way may yet write the boot
             // partitions; a switch waits for it.
             Effect::SwitchSystem(to) => {

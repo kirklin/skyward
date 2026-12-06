@@ -1429,3 +1429,11 @@ empty = "還沒有模組。每個模組放在 Skyward/module 下的一個資料�
 other_api = "按另一個介面版本寫的"
 broken = "無法載入"
 hint = "模組提供頁面要的能力，頁面本身由 Skyward 畫。"
+
+[browser]
+title = "瀏覽器"
+address = "位址"
+open = "開啟"
+drawing = "正在畫頁面…"
+failed = "這一頁畫不出來"
+note = "頁面由 recovery 旁邊的瀏覽器模組畫，Skyward 只顯示它畫出的圖。"

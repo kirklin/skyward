@@ -149,6 +149,11 @@ pub struct State {
     pub code: String,
     /// What is typed in the search field.
     pub search: String,
+    /// The address typed on the browser's address page.
+    pub address: String,
+    /// The browser page, and what the module beside the recovery drew of
+    /// it; none until the page has been opened.
+    pub browser: Option<Browser>,
     /// The on-screen keyboard's layer.
     pub layer: Layer,
     /// The key of the on-screen keyboard, or the choice of a list open over
@@ -289,6 +294,8 @@ impl Default for State {
             data: Data::Closed,
             code: String::new(),
             search: String::new(),
+            address: String::new(),
+            browser: None,
             layer: Layer::Letters,
             held: None,
             files: Folder::new("/"),

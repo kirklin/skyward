@@ -331,6 +331,16 @@ impl App {
             Screen::KernelSu => vec![Effect::ReadKsu],
             Screen::Systems => vec![Effect::ReadSystems],
             Screen::Modules => vec![Effect::ReadAddons],
+            Screen::Browser => {
+                if self.state.browser.is_none() {
+                    self.state.browser = Some(Browser::default());
+                }
+                Vec::new()
+            }
+            Screen::BrowserUrl => {
+                self.state.address.clone_from(&self.state.browser.as_ref().map_or_else(String::new, |b| b.url.clone()));
+                Vec::new()
+            }
             Screen::Restore => vec![self.find_backups()],
             Screen::Files => vec![Effect::ReadDir(self.state.files.path.clone())],
             Screen::Choose(place) if self.state.place_open(place) => vec![Effect::ReadPlace(place, self.state.folder(s).path.clone())],

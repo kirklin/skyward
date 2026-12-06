@@ -1450,3 +1450,11 @@ empty = "Nie ma jeszcze modułów. Umieść każdy we własnym folderze w Skywar
 other_api = "Napisany pod inny interfejs"
 broken = "Nie można wczytać"
 hint = "Moduł daje to, o co prosi strona. Same strony rysuje Skyward."
+
+[browser]
+title = "Przeglądarka"
+address = "Adres"
+open = "Otwórz"
+drawing = "Rysowanie strony…"
+failed = "Nie można narysować tej strony"
+note = "Stronę rysuje moduł przeglądarki obok recovery; Skyward pokazuje tylko to, co narysuje."

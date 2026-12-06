@@ -1436,3 +1436,11 @@ empty = "Henüz modül yok. Her birini Skyward/module altında kendi klasörüne
 other_api = "Başka bir arayüz için yazılmış"
 broken = "Yüklenemiyor"
 hint = "Modül, sayfanın istediğini sağlar. Sayfaları Skyward'ın kendisi çizer."
+
+[browser]
+title = "Tarayıcı"
+address = "Adres"
+open = "Aç"
+drawing = "Sayfa çiziliyor…"
+failed = "Bu sayfa çizilemiyor"
+note = "Sayfayı recovery'nin yanındaki tarayıcı modülü çizer; Skyward yalnızca çizileni gösterir."

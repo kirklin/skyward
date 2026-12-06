@@ -608,6 +608,7 @@ impl App {
     /// The text the keyboard types into on this page.
     fn typing(&mut self) -> &mut String {
         match self.screen() {
+            Screen::BrowserUrl => &mut self.state.address,
             Screen::Search => &mut self.state.search,
             Screen::Decrypt => &mut self.state.code,
             Screen::Rename => &mut self.state.new_name,
@@ -621,6 +622,23 @@ impl App {
             }
             s => panic!("{s:?} has no text field"),
         }
+    }
+
+    /// The address typed, made a page: the browser page stands at it and
+    /// the module beside the recovery is asked to draw it. An address with
+    /// no scheme of its own is read as a secure one.
+    fn asked(&mut self, now: u64) -> Vec<Effect> {
+        let typed = self.state.address.trim().to_string();
+        if typed.is_empty() {
+            return Vec::new();
+        }
+        let url = if typed.contains("://") { typed } else { format!("https://{typed}") };
+        let browser = self.state.browser.get_or_insert_with(Browser::default);
+        browser.url.clone_from(&url);
+        browser.page = None;
+        let mut fx = self.back(now);
+        fx.push(Effect::Render(url));
+        fx
     }
 
     /// A key of the on-screen keyboard. A capital lasts one letter; return
@@ -649,6 +667,7 @@ impl App {
             }
             Cap::Show(layer) => self.state.layer = layer,
             Cap::Enter => match self.screen() {
+                Screen::BrowserUrl => return self.asked(now),
                 Screen::Search => {
                     if let Some(first) = search::find_on(&self.state.search, l, |screen| self.state.offers(screen)).first() {
                         return self.act(Action::Open(first.screen), now);

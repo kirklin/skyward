@@ -1443,3 +1443,11 @@ empty = "Todavía no hay módulos. Pon cada uno en su propia carpeta bajo Skywar
 other_api = "Escrito para otra interfaz"
 broken = "No se puede cargar"
 hint = "Un módulo ofrece lo que pide una página. Las páginas las dibuja Skyward."
+
+[browser]
+title = "Navegador"
+address = "Dirección"
+open = "Abrir"
+drawing = "Dibujando la página…"
+failed = "La página no se puede dibujar"
+note = "La página la dibuja el módulo de navegador junto a la recovery; Skyward solo muestra lo que dibuja."

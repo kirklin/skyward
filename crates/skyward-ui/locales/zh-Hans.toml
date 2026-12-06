@@ -1429,3 +1429,11 @@ empty = "还没有模块。每个模块放在 Skyward/module 下的一个文件�
 other_api = "按另一个接口版本写的"
 broken = "无法加载"
 hint = "模块提供页面要的能力，页面本身由 Skyward 画。"
+
+[browser]
+title = "浏览器"
+address = "地址"
+open = "打开"
+drawing = "正在画页面…"
+failed = "这一页画不出来"
+note = "页面由 recovery 旁边的浏览器模块画，Skyward 只显示它画出的图。"

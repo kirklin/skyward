@@ -8,6 +8,8 @@ use skyward_vab::SnapshotState;
 use std::path::{Path, PathBuf};
 
 mod addon;
+#[cfg(target_os = "android")]
+mod browser;
 
 #[cfg(target_os = "android")]
 mod backup;

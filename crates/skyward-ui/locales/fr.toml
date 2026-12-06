@@ -1443,3 +1443,11 @@ empty = "Pas encore de modules. Placez chacun dans son propre dossier sous Skywa
 other_api = "Écrit pour une autre interface"
 broken = "Impossible à charger"
 hint = "Un module fournit ce qu'une page demande. Les pages, c'est Skyward qui les dessine."
+
+[browser]
+title = "Navigateur"
+address = "Adresse"
+open = "Ouvrir"
+drawing = "La page se dessine…"
+failed = "La page ne peut pas être dessinée"
+note = "La page est dessinée par le module de navigateur à côté du recovery ; Skyward n'affiche que ce qu'il dessine."

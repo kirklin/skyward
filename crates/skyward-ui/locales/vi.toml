@@ -1436,3 +1436,11 @@ empty = "Chưa có mô-đun nào. Đặt mỗi mô-đun vào một thư mục ri
 other_api = "Viết cho một giao diện khác"
 broken = "Không tải được"
 hint = "Mô-đun cung cấp thứ mà trang cần. Còn trang thì do Skyward vẽ."
+
+[browser]
+title = "Trình duyệt"
+address = "Địa chỉ"
+open = "Mở"
+drawing = "Đang vẽ trang…"
+failed = "Không vẽ được trang này"
+note = "Trang do mô-đun trình duyệt bên cạnh recovery vẽ; Skyward chỉ hiển thị thứ nó vẽ ra."

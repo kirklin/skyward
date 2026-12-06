@@ -73,6 +73,8 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::About => about(cx),
         Screen::Credits => credits(cx),
         Screen::Modules => modules(cx),
+        Screen::Browser => browser(cx),
+        Screen::BrowserUrl => browser_url(cx),
         Screen::Specs => specs(cx),
         Screen::ScreenOff => screen_off(cx),
         Screen::Search => search(cx),
@@ -3379,6 +3381,48 @@ pub fn slot(cx: &Ctx) -> Frame {
 /// other and swiping writes its boot images into the slot that starts
 /// next, and restarts into it. Under them, the second system, and removing
 /// it.
+/// The browser: the address it stands at, and the page the module beside
+/// the recovery drew of it, shown whole under the address.
+pub fn browser(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let top = t.m.content_top;
+    let browser = s.browser.as_ref();
+    let said = browser.map_or("", |b| b.url.as_str());
+    let bar = widgets::list(&mut c, t, f, top, &[Row::new(l.pick(texts::browser::ADDRESS)).subtitle(said).trail(Trail::None)]);
+    out.extend(hits(&bar.rows, &[Action::Open(Screen::BrowserUrl)]));
+    let mut y = bar.bottom + t.m.card_gap;
+    match browser.and_then(|b| b.page.as_ref()) {
+        None => y = widgets::footnote(&mut c, t, f, y, l.pick(texts::browser::DRAWING)),
+        Some(Err(why)) => y = widgets::footnote(&mut c, t, f, y, &format!("{}: {why}", l.pick(texts::browser::FAILED))),
+        Some(Ok(shot)) => match Canvas::read_png(&shot.png) {
+            Ok(picture) => {
+                let across = (t.m.w as f32 - t.m.margin * 2.0) as u32;
+                let down = ((picture.h as u64 * across as u64) / picture.w.max(1) as u64) as u32;
+                let picture = if picture.w == across { picture } else { picture.scaled(across, down) };
+                c.lay(&picture, t.m.margin as i32, y as i32, 1.0);
+                y += picture.h as f32 + t.m.card_gap;
+            }
+            Err(why) => y = widgets::footnote(&mut c, t, f, y, &format!("{}: {why}", l.pick(texts::browser::FAILED))),
+        },
+    }
+    let note = widgets::footnote(&mut c, t, f, y, l.pick(texts::browser::NOTE));
+    Frame::new(t, fit(c, t, note), out, l.pick(texts::browser::TITLE), top)
+}
+
+/// The address the browser stands at, typed on the screen's keyboard.
+pub fn browser_url(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = page(cx);
+    let mut out = Vec::new();
+    let top = t.m.content_top;
+    let (y, caret) = widgets::text_field(&mut c, t, f, top, &s.address);
+    widgets::footnote(&mut c, t, f, y, l.pick(texts::browser::NOTE));
+    keyboard_hits(&mut c, t, f, s, l.pick(texts::browser::OPEN), &mut out);
+    Frame { caret: Some(caret), ..Frame::new(t, c, out, l.pick(texts::browser::ADDRESS), top) }
+}
+
 /// The modules put beside the recovery: what each says it is, and what
 /// Skyward makes of it. Nothing here runs one.
 pub fn modules(cx: &Ctx) -> Frame {

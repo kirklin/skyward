@@ -44,7 +44,7 @@ CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$LINKER \
 for name in download view; do
 	at="$OUT/$name"
 	[ -x "$at" ] || { say "$at was not built"; exit 1; }
-	if readelf -d "$at" 2>/dev/null | grep -q 'dynamic section'; then
+	if readelf -d "$at" 2>/dev/null | grep -q '(NEEDED)'; then
 		say "$at needs libraries of the phone's"; exit 1
 	fi
 	say "$at, $(wc -c < "$at") bytes"

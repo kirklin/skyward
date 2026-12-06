@@ -322,6 +322,19 @@ impl App {
                     _ => return Vec::new(),
                 }
             }
+            Action::ToggleModule => {
+                let id = self.state.addon_shown().map(|found| found.name().to_string());
+                if let Some(id) = id {
+                    let off = !self.state.addons_off.contains(&id);
+                    if off {
+                        self.state.addons_off.insert(id.clone());
+                    } else {
+                        self.state.addons_off.remove(&id);
+                    }
+                    self.refresh();
+                    return vec![Effect::SetAddonOff(id, off)];
+                }
+            }
             Action::ImportAddon => {
                 self.state.importing = true;
                 return self.act(Action::Open(Screen::Choose(Place::Storage)), now);

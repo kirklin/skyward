@@ -78,12 +78,22 @@ pub struct Settings {
     /// A computer connected over USB is offered internal storage.
     pub file_transfer: bool,
     pub wlan: Wlan,
+    /// Modules the owner turned off: the ids are the folders' names.
+    pub addons: Addons,
     pub install: Install,
     pub backup: Backup,
     pub logs: Logs,
     /// What is typed at a screen lock and at a network, the one part of the
     /// file worth keeping to oneself.
     pub secrets: Secrets,
+}
+
+/// Modules the owner turned off. Ones not named here are on.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Addons {
+    /// The ids of modules that are off.
+    pub off: Vec<String>,
 }
 
 /// The install page's options.
@@ -288,6 +298,7 @@ impl Settings {
             vibration: state.vibration,
             file_transfer: state.file_transfer,
             wlan: Wlan { on: state.wlan_on },
+            addons: Addons { off: state.addons_off.iter().cloned().collect() },
             install: Install { check_signature: state.check_signature, keep_recovery: state.keep_recovery },
             backup: Backup {
                 parts: names(&state.backup, &PARTS),
@@ -354,6 +365,7 @@ impl Settings {
         }
         state.file_transfer = self.file_transfer;
         state.wlan_on = self.wlan.on;
+        state.addons_off = self.addons.off.iter().cloned().collect();
         state.check_signature = self.install.check_signature;
         state.keep_recovery = self.install.keep_recovery;
         state.backup = picked(&self.backup.parts, &PARTS);

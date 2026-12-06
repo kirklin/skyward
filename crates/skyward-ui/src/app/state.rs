@@ -147,6 +147,8 @@ pub struct State {
     /// The modules found beside the recovery, as the runtime last read
     /// them; none until it has.
     pub addons: Option<Vec<skyward_addon::Found>>,
+    /// The ids of modules the owner turned off; the rest are on.
+    pub addons_off: std::collections::BTreeSet<String>,
     /// The module the module page shows, by its place among those found.
     pub module_open: Option<usize>,
     /// Whether a package is being chosen to be put beside the recovery as a
@@ -310,6 +312,7 @@ impl Default for State {
             dual_boot: false,
             systems: None,
             addons: None,
+            addons_off: std::collections::BTreeSet::new(),
             module_open: None,
             importing: false,
             addon_job: None,

@@ -315,6 +315,8 @@ pub enum Action {
     /// Open the module at this place among those found, to see what it
     /// offers and what can be done with it.
     OpenModule(usize),
+    /// Turn the module the page shows on or off.
+    ToggleModule,
     /// Choose a package to put beside the recovery as a module.
     ImportAddon,
     /// Tick or untick a part of the backup being restored.
@@ -537,6 +539,8 @@ pub enum Effect {
     RunModule(String),
     /// Stop the module running, with everything it started.
     StopModule,
+    /// Remember the module with this id as off (empty name) or back on.
+    SetAddonOff(String, bool),
     /// Write this system's boot set into the boot partitions and restart
     /// into it, telling of a switch that did not go with
     /// [`App::systems_work_failed`].

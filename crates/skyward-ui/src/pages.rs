@@ -3431,7 +3431,7 @@ pub fn modules(cx: &Ctx) -> Frame {
                 y = widgets::footnote(&mut c, t, f, y - t.m.dp(10.0), l.pick(texts::modules::EMPTY));
             }
             Some(found) => {
-                let rows: Vec<Row> = found
+                let notes: Vec<String> = found
                     .iter()
                     .map(|found| {
                         let note = match &found.state {
@@ -3439,7 +3439,14 @@ pub fn modules(cx: &Ctx) -> Frame {
                             skyward_addon::State::OtherApi(_) => l.pick(texts::modules::OTHER_API),
                             skyward_addon::State::Broken(_) => l.pick(texts::modules::BROKEN),
                         };
-                        let note = if found.builtin { l.pick(texts::modules::BUILTIN) } else { note };
+                        let note = if s.addons_off.contains(found.name()) { format!("{} · {}", l.pick(texts::modules::IS_OFF), note) } else { note.to_string() };
+                        if found.builtin { format!("{} · {}", l.pick(texts::modules::BUILTIN), note) } else { note }
+                    })
+                    .collect();
+                let rows: Vec<Row> = found
+                    .iter()
+                    .zip(notes.iter())
+                    .map(|(found, note)| {
                         Row::new(found.manifest.as_ref().map_or_else(|| found.name(), |m| m.name.as_str())).subtitle(note)
                     })
                     .collect();
@@ -3518,6 +3525,8 @@ pub fn module(cx: &Ctx) -> Frame {
         };
         y = widgets::footnote(&mut c, t, f, y, reached);
     }
+    let is_off = s.addons_off.contains(found.name());
+    y = widgets::footnote(&mut c, t, f, y, l.pick(if is_off { texts::modules::OFF } else { texts::modules::ON }));
     // What it says while it runs, and the picture it leaves the page: the
     // only two things Skyward reads of a module's work.
     if let Some(run) = &s.module_run {
@@ -3549,8 +3558,14 @@ pub fn module(cx: &Ctx) -> Frame {
             y = widgets::footnote(&mut c, t, f, y + t.m.card_gap, &said);
         }
     }
-    // What the image carries is not the owner's to take away, so nothing on
-    // its page offers to.
+    // The switch is offered to every module, including the ones the image
+    // carries: an owner may turn those off though they cannot delete them.
+    let switch = if is_off { texts::modules::TURN_ON } else { texts::modules::TURN_OFF };
+    let rows = [Row::new(l.pick(switch)).trail(Trail::None)];
+    let list = widgets::list(&mut c, t, f, y + t.m.card_gap, &rows);
+    out.extend(hits(&list.rows, &[Action::ToggleModule]));
+    y = list.bottom;
+    // What the image carries is not the owner's to take away.
     if !found.builtin {
         let rows = [Row::new(l.pick(texts::modules::REMOVE)).tint(t.pal.danger).trail(Trail::None)];
         let list = widgets::list(&mut c, t, f, y + t.m.card_gap, &rows);

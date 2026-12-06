@@ -2928,6 +2928,11 @@ impl Pages<'_> {
                 self.module_runner = Some(session);
             }
             Effect::StopModule => self.module_runner = None,
+            // The pages keep the switch in their state already; the settings
+            // keeper writes what the state says a moment after the tap.
+            Effect::SetAddonOff(id, off) => {
+                let _ = skyward_sys::kmsg(&format!("module {id} turned {}", if off { "off" } else { "on" }));
+            }
             // An install still under way may yet write the boot
             // partitions; a switch waits for it.
             Effect::SwitchSystem(to) => {

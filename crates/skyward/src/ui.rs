@@ -2877,7 +2877,7 @@ impl Pages<'_> {
             // under the shared storage, which is there once the data
             // partition is open.
             Effect::ReadAddons => {
-                let found = skyward_addon::scan(Path::new(skyward_addon::AT));
+                let found = skyward_addon::all();
                 self.app.set_addons(found);
             }
             // A package put beside the recovery: taken apart in a folder of
@@ -2888,7 +2888,7 @@ impl Pages<'_> {
                 match crate::addon::import(Path::new(&path)) {
                     Ok(_) => {
                         self.app.addon_placed(name);
-                        let found = skyward_addon::scan(Path::new(skyward_addon::AT));
+                        let found = skyward_addon::all();
                         self.app.set_addons(found);
                     }
                     Err(e) => self.app.addon_failed(name, format!("{e:#}")),
@@ -2899,7 +2899,7 @@ impl Pages<'_> {
                 match crate::addon::remove(&id) {
                     Ok(()) => {
                         self.app.addon_removed(name);
-                        let found = skyward_addon::scan(Path::new(skyward_addon::AT));
+                        let found = skyward_addon::all();
                         self.app.set_addons(found);
                     }
                     Err(e) => self.app.addon_failed(name, format!("{e:#}")),

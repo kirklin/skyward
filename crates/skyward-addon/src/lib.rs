@@ -20,6 +20,11 @@ pub const FOLDER: &str = "Skyward/module";
 /// folder under it.
 pub const AT: &str = "/data/media/0/Skyward/module";
 
+/// Where the modules the image itself carries sit: in the recovery's own
+/// read-only filesystem, always there, and not the owner's to take away or
+/// to put anything in the place of.
+pub const BUILT_IN: &str = "/system/skyward/module";
+
 /// The file each module's folder carries, saying what the module is.
 pub const MANIFEST: &str = "main.json";
 
@@ -117,6 +122,10 @@ pub struct Found {
     pub manifest: Option<Manifest>,
     /// How far it got.
     pub state: State,
+    /// Whether the image carries it rather than the phone's owner: what it
+    /// is given to reach is the same either way, and it cannot be taken
+    /// away.
+    pub builtin: bool,
 }
 
 impl Found {
@@ -154,13 +163,26 @@ impl Found {
     }
 }
 
-/// Every module folder under `root`, in name order. A folder without a
-/// `main.json` is not a module and is passed over in silence; one with a
-/// `main.json` that cannot be used is reported, so that a module put in
-/// wrongly is said to be rather than hidden. Files and links are passed
-/// over: a package not yet unpacked is the installer's business, and a link
-/// leads out of the root Skyward means to read.
-pub fn scan(root: &Path) -> Vec<Found> {
+/// Every module the phone has, the image's own first: those it carries,
+/// then those the owner put beside the recovery, each in name order. A
+/// module beside the recovery wearing the name of one the image carries is
+/// passed over, since the image's is the one that would run.
+pub fn all() -> Vec<Found> {
+    let mut found = scan(Path::new(BUILT_IN), true);
+    let mut kept = scan(Path::new(AT), false);
+    kept.retain(|outside| !found.iter().any(|inside| inside.name() == outside.name()));
+    found.extend(kept);
+    found
+}
+
+/// Every module folder under `root`, in name order, `builtin` being whether
+/// the image carries them. A folder without a `main.json` is not a module
+/// and is passed over in silence; one with a `main.json` that cannot be used
+/// is reported, so that a module put in wrongly is said to be rather than
+/// hidden. Files and links are passed over: a package not yet unpacked is
+/// the installer's business, and a link leads out of the root Skyward means
+/// to read.
+pub fn scan(root: &Path, builtin: bool) -> Vec<Found> {
     let Ok(entries) = fs::read_dir(root) else {
         return Vec::new();
     };
@@ -170,26 +192,28 @@ pub fn scan(root: &Path) -> Vec<Found> {
         .into_iter()
         .filter(|at| at.is_dir() && !at.is_symlink())
         .filter(|at| at.join(MANIFEST).is_file())
-        .map(read)
+        .map(|at| read(at, builtin))
         .collect()
 }
 
-/// What the folder at `at` holds, read and checked.
+/// What the folder at `at` holds, read and checked, as a module the image
+/// does not carry: a package being looked at before it is put beside the
+/// recovery is the owner's.
 pub fn inspect(at: &Path) -> Found {
-    read(at.to_path_buf())
+    read(at.to_path_buf(), false)
 }
 
-fn read(at: PathBuf) -> Found {
+fn read(at: PathBuf, builtin: bool) -> Found {
     let text = match fs::read_to_string(at.join(MANIFEST)) {
         Ok(text) => text,
-        Err(e) => return broken(at, format!("{MANIFEST} cannot be read: {e}")),
+        Err(e) => return broken(at, format!("{MANIFEST} cannot be read: {e}"), builtin),
     };
     let manifest: Manifest = match serde_json::from_str(&text) {
         Ok(manifest) => manifest,
-        Err(e) => return broken(at, format!("{MANIFEST} is not what a manifest is: {e}")),
+        Err(e) => return broken(at, format!("{MANIFEST} is not what a manifest is: {e}"), builtin),
     };
     let state = checked(&at, &manifest);
-    Found { at, manifest: Some(manifest), state }
+    Found { at, manifest: Some(manifest), state, builtin }
 }
 
 /// How far a manifest that parsed gets, the folder it was found in being
@@ -217,8 +241,8 @@ fn checked(at: &Path, manifest: &Manifest) -> State {
     }
 }
 
-fn broken(at: PathBuf, why: String) -> Found {
-    Found { at, manifest: None, state: State::Broken(why) }
+fn broken(at: PathBuf, why: String, builtin: bool) -> Found {
+    Found { at, manifest: None, state: State::Broken(why), builtin }
 }
 
 /// Whether `id` can be a folder's name: no separators, nothing that leads
@@ -253,7 +277,7 @@ mod tests {
     }
 
     fn one(root: &Path) -> Found {
-        let mut found = scan(root);
+        let mut found = scan(root, false);
         assert_eq!(found.len(), 1, "one module was put down");
         found.remove(0)
     }
@@ -321,7 +345,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         fs::create_dir_all(root.path().join("somewhere")).unwrap();
         fs::write(root.path().join("package.zip"), "PK").unwrap();
-        assert!(scan(root.path()).is_empty(), "nothing there says it is a module");
+        assert!(scan(root.path(), false).is_empty(), "nothing there says it is a module");
     }
 
     #[test]

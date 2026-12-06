@@ -3533,13 +3533,14 @@ pub fn module(cx: &Ctx) -> Frame {
             y = widgets::footnote(&mut c, t, f, y + t.m.card_gap, &said);
         }
     }
-    let mut rows = Vec::new();
-    let mut acts = Vec::new();
-    rows.push(Row::new(l.pick(texts::modules::REMOVE)).tint(t.pal.danger).trail(Trail::None));
-    acts.push(Action::AskDelete);
-    let list = widgets::list(&mut c, t, f, y + t.m.card_gap, &rows);
-    out.extend(hits(&list.rows, &acts));
-    let mut y = list.bottom;
+    // What the image carries is not the owner's to take away, so nothing on
+    // its page offers to.
+    if !found.builtin {
+        let rows = [Row::new(l.pick(texts::modules::REMOVE)).tint(t.pal.danger).trail(Trail::None)];
+        let list = widgets::list(&mut c, t, f, y + t.m.card_gap, &rows);
+        out.extend(hits(&list.rows, &[Action::AskDelete]));
+        y = list.bottom;
+    }
     if s.asking_delete {
         let (label, danger) = confirm_label(Confirm::RemoveModule, cx.state);
         let track = widgets::confirm(&mut c, t, f, y + t.m.dp(24.0), label, danger, s.confirm);

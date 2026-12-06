@@ -51,7 +51,7 @@ const PHONE: [&str; 6] = ["system", "vendor", "odm", "product", "system_ext", "m
 
 /// The module called `id`, as its folder stands now.
 pub fn find(id: &str) -> Result<Found> {
-    skyward_addon::scan(Path::new(skyward_addon::AT))
+    skyward_addon::all()
         .into_iter()
         .find(|found| found.name() == id)
         .ok_or_else(|| anyhow!("no module called {id} under {}", skyward_addon::AT))
@@ -488,10 +488,10 @@ pub fn import(path: &Path) -> Result<String> {
         bail!("{why}");
     }
     let id = found.name().to_string();
-    let into = Path::new(skyward_addon::AT).join(&id);
-    if into.exists() {
-        bail!("a module called {id} is already beside the recovery");
+    if skyward_addon::all().iter().any(|there| there.name() == id) {
+        bail!("a module called {id} is already on the phone");
     }
+    let into = Path::new(skyward_addon::AT).join(&id);
     std::fs::create_dir_all(skyward_addon::AT).with_context(|| format!("make {}", skyward_addon::AT))?;
     std::fs::rename(&at, &into).with_context(|| format!("move {} into {}", at.display(), into.display()))?;
     let _ = std::fs::remove_dir_all(staging);
@@ -502,6 +502,9 @@ pub fn import(path: &Path) -> Result<String> {
 #[cfg(target_os = "android")]
 pub fn remove(id: &str) -> Result<()> {
     let found = find(id)?;
+    if found.builtin {
+        bail!("{id} is carried by the recovery and is not the owner's to take away");
+    }
     let at = &found.at;
     if !at.starts_with(skyward_addon::AT) || at == Path::new(skyward_addon::AT) {
         bail!("{} is not a module's own folder", at.display());

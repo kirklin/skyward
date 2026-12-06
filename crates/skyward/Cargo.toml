@@ -14,6 +14,8 @@ path = "src/main.rs"
 [dependencies]
 anyhow = { workspace = true }
 clap = { version = "4.5.51", features = ["derive"] }
+libc = { workspace = true }
+skyward-addon = { path = "../skyward-addon" }
 skyward-config = { path = "../skyward-config" }
 skyward-block = { path = "../skyward-block" }
 skyward-vab = { path = "../skyward-vab" }
@@ -31,7 +33,6 @@ zstd = { version = "0.14.3", default-features = false }
 [target.'cfg(target_os = "android")'.dependencies]
 evdev = "0.13.2"
 hex = { workspace = true }
-skyward-addon = { path = "../skyward-addon" }
 skyward-backup = { path = "../skyward-backup" }
 skyward-binder = { path = "../skyward-binder" }
 skyward-crypto = { path = "../skyward-crypto" }

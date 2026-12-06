@@ -7,6 +7,8 @@ use skyward_sys::{bcb, Power};
 use skyward_vab::SnapshotState;
 use std::path::{Path, PathBuf};
 
+mod addon;
+
 #[cfg(target_os = "android")]
 mod backup;
 #[cfg(target_os = "android")]
@@ -66,6 +68,15 @@ enum Cmd {
     /// Print the suffix of the slot the phone runs from and, where the
     /// phone's boot control runs, what it holds of each slot.
     Slot,
+    /// Run a module put beside the recovery, in a folder of its own, with
+    /// the arguments given after `--`.
+    Module {
+        /// The module's folder name, under Skyward/module.
+        id: String,
+        /// What to pass to it.
+        #[arg(last = true)]
+        args: Vec<String>,
+    },
     /// List modules in dependency load order from a source directory.
     Modules {
         #[arg(long, default_value = "/vendor/lib/modules")]
@@ -284,6 +295,7 @@ fn main() -> Result<()> {
     match Cli::parse().cmd {
         Cmd::Info { config } => info(&config),
         Cmd::Slot => slot(),
+        Cmd::Module { id, args } => addon::run(&id, &args),
         Cmd::Modules { source } => modules(&source),
         Cmd::Load { config, names } => {
             let cfg = DeviceConfig::load(&config)?;

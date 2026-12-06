@@ -175,6 +175,7 @@ switch_note = "Diğer slotta eksiksiz bir sistem yoksa geçişten sonra telefon 
 restarts_from = "{next} slotundan yeniden başlar"
 running_from = "Şu anda {now} slotundan çalışıyor"
 
+no_system = "Bu bölümde tam bir sistem yok, bu yüzden kullanılamaz"
 [systems.switch]
 resumed = "Geçen sefer yarıda kalan sistem geçişi tamamlandı"
 unfinished = "Geçen sefer yarıda kalan sistem geçişi tamamlanamadı: {why}"

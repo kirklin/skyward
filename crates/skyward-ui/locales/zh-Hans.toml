@@ -175,6 +175,7 @@ switch_note = "另一个槽位中没有完整的系统时，切换后将无法�
 restarts_from = "重启后从 {next} 槽位启动"
 running_from = "当前运行的是 {now} 槽位"
 
+no_system = "当前槽位未识别到完整系统，无法使用此槽位"
 [systems.switch]
 resumed = "已完成上次中断的系统切换"
 unfinished = "上次中断的系统切换未能完成：{why}"

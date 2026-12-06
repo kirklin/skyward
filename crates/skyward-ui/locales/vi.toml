@@ -175,6 +175,7 @@ switch_note = "Nếu khe còn lại không có hệ thống hoàn chỉnh, đi�
 restarts_from = "Khởi động lại từ khe {next}"
 running_from = "Hiện đang chạy từ khe {now}"
 
+no_system = "Phân vùng này không có hệ thống hoàn chỉnh nên không dùng được"
 [systems.switch]
 resumed = "Đã hoàn tất lần chuyển hệ thống bị gián đoạn trước đó"
 unfinished = "Không hoàn tất được lần chuyển hệ thống bị gián đoạn trước đó: {why}"

@@ -175,6 +175,7 @@ switch_note = "Si la otra ranura no contiene un sistema completo, el teléfono n
 restarts_from = "Se reinicia desde la ranura {next}"
 running_from = "Ahora en ejecución desde la ranura {now}"
 
+no_system = "Esta partición no contiene un sistema completo, así que no se puede usar"
 [systems.switch]
 resumed = "Se completó el cambio de sistema interrumpido la última vez"
 unfinished = "No se pudo completar el cambio de sistema interrumpido la última vez: {why}"

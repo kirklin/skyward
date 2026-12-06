@@ -175,6 +175,7 @@ switch_note = "Si l’autre slot ne contient pas de système complet, le télép
 restarts_from = "Redémarre depuis le slot {next}"
 running_from = "Démarré depuis le slot {now}"
 
+no_system = "Cette partition ne contient pas de système complet : elle ne peut pas être utilisée"
 [systems.switch]
 resumed = "Le basculement de système interrompu la dernière fois est terminé"
 unfinished = "Le basculement de système interrompu la dernière fois n’a pas pu se terminer\u00A0: {why}"

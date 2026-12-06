@@ -208,6 +208,7 @@ running_from = "Running from slot {now} now"
 
 # A switch between the two systems that a restart or a loss of power cut
 # off, as the recovery says of it when it starts.
+no_system = "This slot holds no whole system, so it cannot be used"
 [systems.switch]
 resumed = "The switch of systems cut off last time is finished"
 unfinished = "The switch of systems cut off last time couldn't be finished: {why}"

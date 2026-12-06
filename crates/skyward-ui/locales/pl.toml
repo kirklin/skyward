@@ -175,6 +175,7 @@ switch_note = "Jeśli w drugim slocie nie ma kompletnego systemu, po przełącze
 restarts_from = "Po restarcie: slot {next}"
 running_from = "Teraz działa slot {now}"
 
+no_system = "Ten slot nie zawiera całego systemu, więc nie można go użyć"
 [systems.switch]
 resumed = "Dokończono przełączanie systemów przerwane ostatnim razem"
 unfinished = "Nie udało się dokończyć przełączania systemów przerwanego ostatnim razem: {why}"

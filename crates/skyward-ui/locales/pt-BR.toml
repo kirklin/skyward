@@ -175,6 +175,7 @@ switch_note = "Se o outro slot não tiver um sistema completo, o telefone não i
 restarts_from = "Reinicia pelo slot {next}"
 running_from = "Em execução pelo slot {now}"
 
+no_system = "Este slot não tem um sistema completo, então não pode ser usado"
 [systems.switch]
 resumed = "A troca de sistema interrompida da última vez foi concluída"
 unfinished = "Falha ao concluir a troca de sistema interrompida da última vez: {why}"

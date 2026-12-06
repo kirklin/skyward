@@ -175,6 +175,7 @@ switch_note = "もう一方のスロットに完全なシステムがない場�
 restarts_from = "再起動後はスロット {next} から起動"
 running_from = "現在はスロット {now} で実行中"
 
+no_system = "このスロットには完全なシステムがないため、使用できません"
 [systems.switch]
 resumed = "前回中断されたシステムの切り替えが完了しました"
 unfinished = "前回中断されたシステムの切り替えを完了できませんでした：{why}"

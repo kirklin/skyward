@@ -175,6 +175,7 @@ switch_note = "Enthält der andere Slot kein vollständiges System, startet das 
 restarts_from = "Neustart von Slot {next}"
 running_from = "Läuft jetzt von Slot {now}"
 
+no_system = "Dieser Slot enthält kein vollständiges System und kann nicht verwendet werden"
 [systems.switch]
 resumed = "Der zuletzt unterbrochene Systemwechsel ist abgeschlossen"
 unfinished = "Der zuletzt unterbrochene Systemwechsel konnte nicht abgeschlossen werden: {why}"

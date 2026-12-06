@@ -175,6 +175,7 @@ switch_note = "Jika slot lainnya tidak berisi sistem yang lengkap, ponsel tidak 
 restarts_from = "Booting berikutnya dari slot {next}"
 running_from = "Sekarang berjalan dari slot {now}"
 
+no_system = "Slot ini tidak berisi sistem yang utuh, jadi tidak bisa dipakai"
 [systems.switch]
 resumed = "Peralihan sistem yang terputus sebelumnya sudah diselesaikan"
 unfinished = "Peralihan sistem yang terputus sebelumnya tidak dapat diselesaikan: {why}"

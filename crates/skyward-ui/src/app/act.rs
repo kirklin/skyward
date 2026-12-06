@@ -340,8 +340,18 @@ impl App {
                 }
             }
             Action::PickSlot(slot) => {
-                self.state.next_slot = Some(slot);
-                self.refresh();
+                // A slot the bootloader may not start has nothing whole in
+                // it: picking it would leave the phone with nothing to start.
+                let whole = match &self.state.boot_slots {
+                    Some(Ok(slots)) => slots.bootable[slot.number() as usize],
+                    _ => true,
+                };
+                if !whole {
+                    self.say(l.pick(texts::slot::NO_SYSTEM), now);
+                } else {
+                    self.state.next_slot = Some(slot);
+                    self.refresh();
+                }
             }
             Action::Type(cap) if self.screen() == Screen::Terminal => return self.term_typed(cap),
             Action::Type(cap) if self.screen() == Screen::Editor => self.edit_typed(cap),

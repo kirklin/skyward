@@ -1155,6 +1155,29 @@ mod tests {
     }
 
     #[test]
+    fn the_about_field_rises_out_of_the_sidebar_colour() {
+        let (f, i) = (fonts(), info());
+        let sw = crate::theme::sidebar_width(TW, TPPD);
+        let at = |c: &Canvas, x: u32, y: u32| {
+            let k = ((y * TW + x) * 4) as usize;
+            [c.data[k], c.data[k + 1], c.data[k + 2]]
+        };
+        for dark in [false, true] {
+            let mut app = App::new(Screen::Home, TW, TH, TPPD);
+            app.state.dark = dark;
+            let mut out = Canvas::new(TW, TH);
+            app.compose(&mut out, &f, &i, "12:00", 0);
+            let bg = app.full_theme().pal.bg;
+            // Rows of the field between the status bar and the cards.
+            for y in [TH / 4, TH / 3] {
+                assert_eq!(at(&out, sw - 1, y), [bg.r, bg.g, bg.b], "the sidebar's edge is the page colour");
+                assert_eq!(at(&out, sw, y), [bg.r, bg.g, bg.b], "the field starts from it");
+                assert_ne!(at(&out, TW - 8, y), [bg.r, bg.g, bg.b], "and shows across the pane");
+            }
+        }
+    }
+
+    #[test]
     fn the_sidebar_search_bar_is_marked_while_the_search_shows() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, TW, TH, TPPD);

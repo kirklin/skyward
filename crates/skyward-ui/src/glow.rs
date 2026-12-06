@@ -241,7 +241,31 @@ pub fn sample(clock: &GlowClock, w: usize, h: usize, cell: usize, top: f32, bg: 
     Field { cell, cols, rows, rgb }
 }
 
+/// How much of a field that rises over `rise` pixels shows `x` pixels in
+/// from its left edge: none of it at the edge, all of it from `rise` on.
+fn risen(x: f32, rise: f32) -> f32 {
+    if x >= rise {
+        return 1.0;
+    }
+    let s = x / rise;
+    s * s * (3.0 - 2.0 * s)
+}
+
 impl Field {
+    /// Let the page colour `bg` through at the left edge: nothing but it at
+    /// the edge itself, less of it from there in, and none of it `rise`
+    /// pixels in. A page that stands beside another of that colour has its
+    /// field come up out of it.
+    pub fn rise(&mut self, rise: usize, bg: Rgba) {
+        let bg = [bg.r as f32, bg.g as f32, bg.b as f32];
+        for line in self.rgb.chunks_exact_mut(self.cols) {
+            for (i, px) in line.iter_mut().enumerate() {
+                let k = risen((i * self.cell) as f32, rise as f32);
+                *px = std::array::from_fn(|c| bg[c] + (px[c] - bg[c]) * k);
+            }
+        }
+    }
+
     /// Row `y` of the grid, in pixels from its first row, cell by cell:
     /// the colour at each cell's left edge in 16.16 fixed point, rounding
     /// included, and its change from one pixel to the next.
@@ -347,24 +371,33 @@ pub fn dither(x: usize, y: usize) -> f32 {
 /// worked out once.
 pub struct Dither {
     w: usize,
+    rise: usize,
     steps: Vec<i8>,
 }
 
 impl Dither {
     /// Worked out a row at a time, many pixels at once.
     pub fn new(w: usize, h: usize) -> Dither {
+        Dither::rising(w, h, 0)
+    }
+
+    /// [`Dither::new`] for a field that [rises](Field::rise) over its first
+    /// `rise` pixels: as weak there as the field is, and nothing at the
+    /// edge, where the page colour stands alone.
+    pub fn rising(w: usize, h: usize, rise: usize) -> Dither {
         let mut steps = vec![0i8; w * h];
         for (y, row) in steps.chunks_exact_mut(w).enumerate() {
             for (x, step) in row.iter_mut().enumerate() {
-                *step = (dither(x, y) * 16.0).round() as i8;
+                *step = (dither(x, y) * 16.0 * risen(x as f32, rise as f32)).round() as i8;
             }
         }
-        Dither { w, steps }
+        Dither { w, rise, steps }
     }
 
-    /// Whether this dither table was built for a `w` × `h` canvas.
-    pub fn matches(&self, w: usize, h: usize) -> bool {
-        self.w == w && self.steps.len() == w * h
+    /// Whether this is the dither of a `w` × `h` screen whose field rises
+    /// over its first `rise` pixels.
+    pub fn matches(&self, w: usize, h: usize, rise: usize) -> bool {
+        self.w == w && self.steps.len() == w * h && self.rise == rise
     }
 }
 
@@ -556,6 +589,26 @@ fn from_lab([l, a, b]: [f32; 3]) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_field_that_rises_starts_at_the_page_colour_and_is_whole_from_its_rise_on() {
+        let bg = Rgba::rgb(10, 20, 30);
+        let mut field = Field { cell: 24, cols: 6, rows: 2, rgb: vec![[200.0, 100.0, 50.0]; 12] };
+        field.rise(72, bg);
+        for line in field.rgb.as_chunks::<6>().0 {
+            assert_eq!(line[0], [10.0, 20.0, 30.0], "the page colour alone at the edge");
+            assert!(line[1][0] > 10.0 && line[1][0] < line[2][0] && line[2][0] < 200.0, "more of the field the further in");
+            assert_eq!(line[3..], [[200.0, 100.0, 50.0]; 3], "all of it from the rise on");
+        }
+
+        let (plain, rising) = (Dither::new(96, 4), Dither::rising(96, 4, 72));
+        assert!(plain.matches(96, 4, 0) && !plain.matches(96, 4, 72) && rising.matches(96, 4, 72));
+        for (was, is) in plain.steps.as_chunks::<96>().0.iter().zip(rising.steps.as_chunks::<96>().0) {
+            assert_eq!(is[0], 0, "no dither where the page colour stands alone");
+            assert!(was[..72].iter().zip(&is[..72]).all(|(a, b)| b.abs() <= a.abs()));
+            assert_eq!(was[72..], is[72..]);
+        }
+    }
 
     #[test]
     fn the_light_ink_matches_the_wordmark_measured_over_its_backdrop() {

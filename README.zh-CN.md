@@ -186,13 +186,15 @@ target/release/skyward-pack recovery \
   --out target/skyward-nezha.img
 ```
 
-测试和代码检查在电脑上运行；只在手机上运行的代码按照手机目标检查：
+测试和代码检查在电脑上运行，只在手机上运行的代码按照手机目标检查。一条命令跑完全部：
 
 ```sh
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
-cargo ndk -t arm64-v8a --platform 30 clippy --workspace --all-targets -- -D warnings
+scripts/check.sh
 ```
+
+它依次运行 `cargo test --workspace`、`cargo clippy --workspace --all-targets -- -D warnings`，和 `scripts/clippy-android.sh` 里的 `cargo ndk -t arm64-v8a --platform 30 clippy --workspace --all-targets -- -D warnings`。这份检查必须跑：`target_os = "android"` 的代码在电脑上不参与编译，只在手机上编译的错误它才看得见。
+
+`scripts/clippy-android.sh` 从 `ANDROID_NDK_HOME`、`ANDROID_NDK_ROOT` 或 SDK 的 `ndk/` 目录里找 NDK，有本机工具链就走 `cargo ndk`；只有 Windows 工具链的 NDK（例如在 WSL 里通过 `/mnt` 拿到的那个）里的 clang 不能在这里运行，它就改用本机的 clang 加这个 NDK 的 `sysroot` 交叉编译 —— `sysroot` 里的头文件和库本来就是手机的。
 
 名称以 `on_the_phone` 开头的测试会创建文件系统、挂载分区、设置加密密钥，这些操作只有手机能够完成。把一台已经进入 Skyward、数据分区已经打开的手机通过 adb 连接到电脑，`cargo ndk` 会把每个测试程序推送到手机上运行，测试逐个执行：
 

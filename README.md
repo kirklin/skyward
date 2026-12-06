@@ -256,10 +256,21 @@ target/release/skyward-pack recovery \
 Tests and lints run on the computer; what runs only on the phone is linted for it:
 
 ```sh
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
-cargo ndk -t arm64-v8a --platform 30 clippy --workspace --all-targets -- -D warnings
+scripts/check.sh
 ```
+
+It runs `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D
+warnings`, and what `scripts/clippy-android.sh` holds: `cargo ndk -t arm64-v8a
+--platform 30 clippy --workspace --all-targets -- -D warnings`. The last one is not
+optional: what is under `target_os = "android"` is compiled only for the phone, so
+an error there is one no check on the computer sees.
+
+`scripts/clippy-android.sh` finds an NDK in `ANDROID_NDK_HOME`, `ANDROID_NDK_ROOT`
+or the SDK's `ndk/` folder, and drives `cargo ndk` where the NDK carries a toolchain
+of this host's own. An NDK that only carries the Windows one — the one WSL reaches
+over `/mnt`, say — cannot have its clang run there, so clang from this host
+cross-compiles against that NDK's `sysroot` instead, whose headers and libraries are
+the phone's all the same.
 
 The tests whose names start with `on_the_phone` make filesystems, mount them and
 set encryption keys, which only a phone does. With a phone in Skyward attached over

@@ -561,8 +561,7 @@ fn about_cards(cx: &Ctx, c: &mut Canvas) -> (Vec<Hit>, f32, f32) {
     let rows = [Row::new(l.pick(texts::page::SPECS)), Row::new(l.pick(texts::page::LOGS))];
     let links = widgets::list_toned(c, t, f, y + m.card_gap, &rows, &tone);
     out.extend(hits(&links.rows[..2], &[Action::Open(Screen::Specs), Action::Open(Screen::Logs)]));
-    let bottom = widgets::footnote(c, t, f, links.bottom, l.pick(texts::about::BASED));
-    (out, summary.rows[0].y, bottom)
+    (out, summary.rows[0].y, links.bottom)
 }
 
 /// Who has helped the recovery be what it is, under the wordmark: a name

@@ -1426,7 +1426,6 @@ connect_usb_drive = "通过 OTG 连接 U 盘后，将在此显示其中的文件
 usb_drive_format = "请使用 FAT32 或 exFAT 格式的 U 盘。{why}"
 
 [about]
-based = "Skyward 由 Kirk Lin 编写；本版本由 FurryXinkong 基于 Skyward 0.5.1 制作，遵循 GPL-3.0-or-later。"
 
 [credits]
 title = "贡献者"

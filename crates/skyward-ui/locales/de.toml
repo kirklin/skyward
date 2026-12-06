@@ -1433,7 +1433,6 @@ connect_usb_drive = "Schließe einen USB-Stick über OTG an, um seine Dateien hi
 usb_drive_format = "Nutze einen USB-Stick, der mit FAT32 oder exFAT formatiert ist. {why}"
 
 [about]
-based = "Skyward ist Kirk Lins Werk. Dieser Build wurde von FurryXinkong aus Skyward 0.5.1 gemacht, unter GPL-3.0-or-later."
 
 [credits]
 title = "Mitwirkende"

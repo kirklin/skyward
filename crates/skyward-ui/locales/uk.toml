@@ -1447,7 +1447,6 @@ connect_usb_drive = "Під’єднайте USB-накопичувач чере
 usb_drive_format = "Використовуйте USB-накопичувач, відформатований у FAT32 або exFAT. {why}"
 
 [about]
-based = "Skyward — робота Kirk Lin. Цю збірку зробив FurryXinkong зі Skyward 0.5.1, під GPL-3.0-or-later."
 
 [credits]
 title = "Учасники"

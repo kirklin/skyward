@@ -1426,7 +1426,6 @@ connect_usb_drive = "Hubungkan drive USB melalui OTG untuk melihat filenya di si
 usb_drive_format = "Gunakan drive USB berformat FAT32 atau exFAT. {why}"
 
 [about]
-based = "Skyward adalah karya Kirk Lin. Build ini dibuat oleh FurryXinkong dari Skyward 0.5.1, dengan GPL-3.0-or-later."
 
 [credits]
 title = "Kontributor"

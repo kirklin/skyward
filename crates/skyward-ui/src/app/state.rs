@@ -107,6 +107,10 @@ pub struct State {
     /// What the phone's boot control holds of the slots, as the runtime
     /// last read it for the slot or reboot page, or why it could not.
     pub boot_slots: Option<Result<BootSlots, String>>,
+    /// Whether each slot holds a system at all, A first: a slot that was
+    /// never written reads as nothing but zeros, whatever the boot control
+    /// says of it.
+    pub slot_whole: [bool; 2],
     /// The slot picked on the slot page to start next; with none picked,
     /// the page shows the one the boot control starts next.
     pub next_slot: Option<Slot>,
@@ -287,6 +291,7 @@ impl Default for State {
             logs: [true, true],
             logs_to: 0,
             boot_slots: None,
+            slot_whole: [true, true],
             next_slot: None,
             avb: None,
             avb_next: None,

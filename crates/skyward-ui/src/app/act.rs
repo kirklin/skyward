@@ -342,10 +342,11 @@ impl App {
             Action::PickSlot(slot) => {
                 // A slot the bootloader may not start has nothing whole in
                 // it: picking it would leave the phone with nothing to start.
-                let whole = match &self.state.boot_slots {
-                    Some(Ok(slots)) => slots.bootable[slot.number() as usize],
-                    _ => true,
-                };
+                let whole = self.state.slot_whole[slot.number() as usize]
+                    && match &self.state.boot_slots {
+                        Some(Ok(slots)) => slots.bootable[slot.number() as usize],
+                        _ => true,
+                    };
                 if !whole {
                     self.say(l.pick(texts::slot::NO_SYSTEM), now);
                 } else {

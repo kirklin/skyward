@@ -37,6 +37,13 @@ pub enum SystemsWork {
 impl App {
     /// What the boot control holds of the slots, as the runtime read it, or
     /// why it could not.
+    /// Whether each slot holds a system at all, as the runtime read the
+    /// boot partitions themselves.
+    pub fn set_slot_whole(&mut self, whole: [bool; 2]) {
+        self.state.slot_whole = whole;
+        self.refresh();
+    }
+
     pub fn set_boot_slots(&mut self, slots: Result<BootSlots, String>) {
         self.state.boot_slots = Some(slots);
         self.refresh();

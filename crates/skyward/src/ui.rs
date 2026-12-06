@@ -1152,6 +1152,23 @@ fn set_ksu(on: bool, of: Option<&str>) -> Result<(), String> {
     set().map_err(|e| format!("{e:#}"))
 }
 
+/// Whether the slot holds a system at all: a boot partition that was never
+/// written, or was wiped, reads as nothing but zeros, and the bootloader
+/// would start nothing from it however bootable it is said to be.
+fn slot_whole(slot: skyward_vab::Slot) -> bool {
+    // The boot partitions are named in lower case; the slot letter is not.
+    let name = format!("boot_{}", slot.letter().to_lowercase());
+    for dir in ["/dev/block/by-name", "/dev/block/bootdevice/by-name"] {
+        let Ok(mut file) = std::fs::File::open(Path::new(dir).join(&name)) else { continue };
+        let mut head = [0u8; 4096];
+        return match std::io::Read::read_exact(&mut file, &mut head) {
+            Ok(()) => head.iter().any(|byte| *byte != 0),
+            Err(_) => false,
+        };
+    }
+    false
+}
+
 fn read_slots() -> Result<skyward_vab::BootSlots, String> {
     let read = || -> Result<skyward_vab::BootSlots> {
         let (binder, hardware) = (skyward_binder::driver::Binder::open()?, skyward_binder::driver::Binder::hardware()?);
@@ -2804,7 +2821,10 @@ impl Pages<'_> {
             }
             Effect::Cancel => self.cancel_install(now)?,
             Effect::ReadMounts => self.app.set_mounts(self.mounts()),
-            Effect::ReadSlots => self.app.set_boot_slots(read_slots()),
+            Effect::ReadSlots => {
+                self.app.set_slot_whole([skyward_vab::Slot::A, skyward_vab::Slot::B].map(slot_whole));
+                self.app.set_boot_slots(read_slots());
+            }
             Effect::SetSlot(slot) => self.app.slot_switched(set_slot(slot), now),
             Effect::ReadAvb => self.app.set_avb(read_avb()),
             Effect::SetAvb { check, on } => {

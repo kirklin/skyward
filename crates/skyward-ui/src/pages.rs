@@ -3351,6 +3351,9 @@ pub fn slot(cx: &Ctx) -> Frame {
     let titles = [Slot::A, Slot::B].map(|slot| texts::slot::named(l, slot.letter()));
     let subs = [Slot::A, Slot::B].map(|slot| {
         let k = slot.number() as usize;
+        if !s.slot_whole[k] {
+            return l.pick(texts::slot::NO_SYSTEM);
+        }
         l.pick(match (slot == current, slots.bootable[k], slots.successful[k]) {
             (true, false, _) => texts::slot::RUNNING_UNBOOTABLE,
             (true, true, false) => texts::slot::RUNNING_UNSTARTED,

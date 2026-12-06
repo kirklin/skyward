@@ -27,7 +27,12 @@ fn drawn(url: &str) -> Result<Vec<u8>> {
     let status = run.wait()?;
     addon::noted(&format!("the module {} ended with {status}", found.name()));
     if !status.success() {
-        bail!("the browser module ended with {status}");
+        addon::noted(&format!("the module drew nothing, ending with {status}"));
+        let short = match status.code() {
+            Some(code) => format!("exit {code}"),
+            None => "stopped".to_string(),
+        };
+        bail!("{short}");
     }
     fs::read(&shot).with_context(|| format!("read the page the module wrote at {}", shot.display()))
 }

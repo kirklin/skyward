@@ -24,7 +24,13 @@ fn main() -> Result<()> {
     let mut words = std::env::args().skip(1);
     let link = match words.next() {
         Some(word) => word,
-        None => fs::read_to_string("link.txt").context("read link.txt")?.trim().to_string(),
+        // The module's own folder is in the image and cannot be written to,
+        // so the link the owner wants fetched is read from the shared
+        // storage, where they can edit it with the file manager.
+        None => ["/sdcard/Skyward/link.txt", "link.txt"]
+            .iter()
+            .find_map(|at| fs::read_to_string(at).ok().map(|text| text.trim().to_string()))
+            .context("no link: put the address in sdcard/Skyward/link.txt")?,
     };
     if link.is_empty() {
         anyhow::bail!("no address: put one in link.txt, or give one to run it with");

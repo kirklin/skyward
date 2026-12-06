@@ -16,7 +16,12 @@ fn main() -> Result<()> {
     let mut words = std::env::args().skip(1);
     let path = match words.next() {
         Some(word) => word,
-        None => fs::read_to_string("picture.txt").context("read picture.txt")?.trim().to_string(),
+        // The image's own folder cannot be written to, so the owner's
+        // choice of picture is read from the shared storage.
+        None => ["/sdcard/Skyward/picture.txt", "picture.txt"]
+            .iter()
+            .find_map(|at| fs::read_to_string(at).ok().map(|text| text.trim().to_string()))
+            .context("no picture: put a path in sdcard/Skyward/picture.txt")?,
     };
     if path.is_empty() {
         anyhow::bail!("no picture: put a path in picture.txt, or give one to run it with");

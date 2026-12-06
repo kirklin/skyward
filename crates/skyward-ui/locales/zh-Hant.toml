@@ -107,6 +107,10 @@ backed_up = "vbmeta 映像已保存在 metadata 分區"
 restored = "vbmeta 映像已還原"
 
 [ksu]
+module = "模組檔案"
+builtin = "recovery 內建的模組"
+clear = "改回 recovery 內建的模組"
+version = "模組版本"
 title = "KernelSU"
 unreadable = "無法讀取 KernelSU 狀態"
 state = "狀態"

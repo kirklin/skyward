@@ -107,6 +107,10 @@ backed_up = "vbmeta imgesi metadata bölümünde saklanıyor"
 restored = "vbmeta imgesi eski hâline döndü"
 
 [ksu]
+module = "Modül dosyası"
+builtin = "Recovery ile gelen"
+clear = "Yeniden recovery ile geleni kullan"
+version = "Modül sürümü"
 title = "KernelSU"
 unreadable = "KernelSU durumu okunamadı"
 state = "Durum"

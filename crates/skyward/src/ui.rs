@@ -1103,7 +1103,13 @@ fn read_ksu() -> Result<Ksu, String> {
             _ => None,
         };
         let manager = installed_manager().map(str::to_string);
-        Ok(Ksu { release, kmi: kmi.map(|kmi| kmi.name()), carried, patched, of, manager })
+        // What the module the image carries says of itself, shown beside the
+        // one a user may choose to patch with instead.
+        let version = kmi
+            .and_then(|kmi| flavors.iter().find_map(|flavor| flavor.module_for(kmi)))
+            .and_then(|module| std::fs::read(module).ok())
+            .and_then(|bytes| skyward_ksu::module_version(&bytes));
+        Ok(Ksu { release, kmi: kmi.map(|kmi| kmi.name()), carried, patched, of, manager, version })
     };
     read().map_err(|e| format!("{e:#}"))
 }
@@ -1111,7 +1117,7 @@ fn read_ksu() -> Result<Ksu, String> {
 /// Put KernelSU's patch into the slot's boot image, or take it out again.
 /// `of` names the implementation to patch with; an image carrying another
 /// one's patch is taken back to stock first, since the patch goes in once.
-fn set_ksu(on: bool, of: Option<&str>) -> Result<(), String> {
+fn set_ksu(on: bool, of: Option<&str>, custom: Option<&str>) -> Result<(), String> {
     let set = || -> Result<()> {
         let suffix = suffix_now()?;
         let partition = init_boot(&suffix)?;
@@ -1127,7 +1133,12 @@ fn set_ksu(on: bool, of: Option<&str>) -> Result<(), String> {
                     .with_context(|| format!("the kernel calls itself {release}, which is of no kernel module interface"))?;
                 let module = carried.module_for(kmi).with_context(|| format!("{} carries no module of {kmi} for {name}", dir.display()))?;
                 let ksuinit = std::fs::read(&carried.ksuinit).with_context(|| format!("read {}", carried.ksuinit.display()))?;
-                let module = std::fs::read(module).with_context(|| format!("read {}", module.display()))?;
+                let module = match custom {
+                    // A module the owner gave is patched in whole, instead of
+                    // the one carried for this kernel's interface.
+                    Some(path) => std::fs::read(path).with_context(|| format!("read {}", path))?,
+                    None => std::fs::read(module).with_context(|| format!("read {}", module.display()))?,
+                };
                 let bytes = match skyward_ksu::patched(&bytes)? {
                     true => skyward_ksu::unpatch(&bytes)?,
                     false => bytes,
@@ -2867,8 +2878,8 @@ impl Pages<'_> {
             Effect::AvbBackup => self.app.avb_kept(keep_vbmeta(), now),
             Effect::AvbRestore => self.app.avb_put_back(put_back_vbmeta(), now),
             Effect::ReadKsu => self.app.set_ksu(read_ksu()),
-            Effect::SetKsu { on, of } => {
-                let went = set_ksu(on, of.as_deref());
+            Effect::SetKsu { on, of, custom } => {
+                let went = set_ksu(on, of.as_deref(), custom.as_deref());
                 self.app.ksu_changed(on, went, now);
                 self.app.set_ksu(read_ksu());
             }

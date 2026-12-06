@@ -3308,10 +3308,22 @@ pub fn kernel_su(cx: &Ctx) -> Frame {
         out.extend(hits(&list.rows, &picks));
         y = widgets::footnote(&mut c, t, f, list.bottom, l.pick(texts::ksu::FLAVOR_NOTE));
     }
+    // The module the patch loads is either the one the image carries or one
+    // the owner gave: what is chosen is shown, and can be given back.
+    let module = s.ksu_custom.as_deref().unwrap_or_else(|| l.pick(texts::ksu::BUILTIN));
+    let rows = [Row::new(l.pick(texts::ksu::MODULE)).subtitle(module).trail(Trail::None)];
+    let list = widgets::list(&mut c, t, f, y, &rows);
+    out.extend(hits(&list.rows, &[Action::PickKsuModule]));
+    let mut y = list.bottom;
+    if s.ksu_custom.is_some() {
+        let back = widgets::list(&mut c, t, f, y, &[Row::new(l.pick(texts::ksu::CLEAR)).trail(Trail::None)]);
+        out.extend(hits(&back.rows, &[Action::ClearKsuModule]));
+        y = back.bottom;
+    }
     let none = l.pick(texts::ksu::NONE).to_string();
     let kmi = read.kmi.clone().unwrap_or_else(|| none.clone());
     let carried = match read.carried.is_empty() {
-        true => none,
+        true => none.clone(),
         false => read.carried.iter().map(|carried| carried.title()).collect::<Vec<&str>>().join(", "),
     };
     let y = widgets::section(&mut c, t, f, y, l.pick(texts::ksu::KERNEL));
@@ -3319,6 +3331,7 @@ pub fn kernel_su(cx: &Ctx) -> Frame {
         (l.pick(texts::ksu::RELEASE), read.release.clone()),
         (l.pick(texts::ksu::INTERFACE), kmi),
         (l.pick(texts::ksu::CARRIED), carried),
+        (l.pick(texts::ksu::VERSION), read.version.clone().unwrap_or_else(|| none.clone())),
     ]);
     let mut y = widgets::footnote(&mut c, t, f, y + t.m.dp(4.0), l.pick(texts::ksu::NOTE));
     if !read.offered() {

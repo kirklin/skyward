@@ -25,6 +25,79 @@ mod patch;
 
 pub use patch::{module_in, patch, patched, unpatch};
 
+/// The version a kernel module says of itself in its own `.modinfo`, read
+/// from an ELF file without asking any library to load it: what the page
+/// shows before a user's module is put in a boot image, and what the one the
+/// recovery carries says.
+///
+/// A module built without a version says `vermagic` instead, which names
+/// the kernel interface it was built for; where neither is there, the page
+/// is told there is no version to show.
+pub fn module_version(bytes: &[u8]) -> Option<String> {
+    if bytes.len() < 64 || &bytes[..4] != b"\x7fELF" || bytes[4] != 2 {
+        // Only the 64-bit little-endian kernel modules a phone runs are
+        // read; anything else is not one of them.
+        return None;
+    }
+    let word = |at: usize| -> Option<u64> {
+        let part = bytes.get(at..at + 8)?;
+        Some(u64::from_le_bytes(part.try_into().ok()?))
+    };
+    let half = |at: usize| -> Option<u16> {
+        let part = bytes.get(at..at + 2)?;
+        Some(u16::from_le_bytes(part.try_into().ok()?))
+    };
+    let (shoff, size, count, names) = (word(0x28)?, half(0x3a)? as u64, half(0x3c)? as u64, half(0x3e)? as u64);
+    if size < 64 || names >= count {
+        return None;
+    }
+    let section = |at: u64| -> Option<(u32, u64, u64)> {
+        let at = shoff.checked_add(at.checked_mul(size)?)? as usize;
+        let name = u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?);
+        let from = word(at + 0x18)?;
+        let len = word(at + 0x20)?;
+        Some((name, from, len))
+    };
+    let (_, strings, strings_len) = section(names)?;
+    let table = bytes.get(strings as usize..(strings.checked_add(strings_len)?) as usize)?;
+    let named = |name: u32| -> Option<&[u8]> {
+        let start = name as usize;
+        let text = table.get(start..)?;
+        let end = text.iter().position(|byte| *byte == 0)?;
+        text.get(..end)
+    };
+    for at in 0..count {
+        let (name, from, len) = section(at)?;
+        if named(name)? != b".modinfo" {
+            continue;
+        }
+        let info = bytes.get(from as usize..(from.checked_add(len)?) as usize)?;
+        for field in info.split(|byte| *byte == 0) {
+            for key in [b"version=".as_slice(), b"vermagic=".as_slice()] {
+                if let Some(value) = field.strip_prefix(key) {
+                    let text = String::from_utf8_lossy(value).trim().to_string();
+                    if !text.is_empty() {
+                        return Some(text);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::module_version;
+
+    #[test]
+    fn a_module_that_does_not_say_its_version_has_none() {
+        assert_eq!(module_version(b"not an elf"), None);
+        assert_eq!(module_version(&[]), None);
+    }
+}
+
+
 use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};
 

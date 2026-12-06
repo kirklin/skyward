@@ -480,6 +480,7 @@ fn main() -> Result<()> {
                 patched: false,
                 of: None,
                 manager: Some("kernelsu-next".into()),
+                version: Some("1.0".into()),
             }));
         }),
         ("16-ksu-dark-changing", Screen::KernelSu, true, &|app| {
@@ -490,6 +491,7 @@ fn main() -> Result<()> {
                 patched: true,
                 of: Some("kernelsu-next".into()),
                 manager: Some("kernelsu-next".into()),
+                version: Some("1.0".into()),
             }));
             app.state.ksu_next = Some(false);
         }),
@@ -504,6 +506,7 @@ fn main() -> Result<()> {
                 patched: true,
                 of: Some("kernelsu".into()),
                 manager: Some("kernelsu-next".into()),
+                version: Some("1.0".into()),
             }));
             app.state.ksu_flavor = Some(1);
             app.state.ksu_next = Some(true);
@@ -516,6 +519,7 @@ fn main() -> Result<()> {
                 patched: false,
                 of: None,
                 manager: None,
+                version: None,
             }));
         }),
         ("15-verified-boot-light", Screen::VerifiedBoot, false, &|app| {

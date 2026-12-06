@@ -129,6 +129,11 @@ pub struct State {
     /// among those the image carries; none until one is picked, and the
     /// page then puts in the one the phone's manager is.
     pub ksu_flavor: Option<usize>,
+    /// A kernel module the owner gave to patch with, where they chose one
+    /// instead of the one the image carries.
+    pub ksu_custom: Option<String>,
+    /// Whether a file is being chosen to be that module.
+    pub ksu_picking: bool,
     /// The phone has what a second system needs: boot and init_boot
     /// partitions in both slots, which a switch writes, and recovery
     /// partitions apart from them, which keep Skyward through it.
@@ -296,6 +301,8 @@ impl Default for State {
             ksu: None,
             ksu_next: None,
             ksu_flavor: None,
+            ksu_custom: None,
+            ksu_picking: false,
             dual_boot: false,
             systems: None,
             addons: None,

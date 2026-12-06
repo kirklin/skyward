@@ -444,6 +444,11 @@ pub enum Action {
     /// Pick the implementation of KernelSU's patch to put in, by its place
     /// among those the image carries.
     PickKsuFlavor(usize),
+    /// Choose a kernel module file to patch with instead of the one the
+    /// image carries.
+    PickKsuModule,
+    /// Go back to the module the image carries.
+    ClearKsuModule,
     /// A control whose work is not wired up yet; touching it says so.
     Unavailable(&'static str),
 }
@@ -687,7 +692,7 @@ pub enum Effect {
     /// again, telling how it went with [`App::ksu_changed`]. `of` names the
     /// implementation to patch with, by the name its folder carries; none
     /// takes the patch out, which needs no implementation.
-    SetKsu { on: bool, of: Option<String> },
+    SetKsu { on: bool, of: Option<String>, custom: Option<String> },
     /// Merge the update that waits in the slot the phone runs from,
     /// telling how it goes with [`App::set_update`].
     Merge,

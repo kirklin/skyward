@@ -93,6 +93,14 @@ impl App {
             Action::AvbRestore => return vec![Effect::AvbRestore],
             Action::PickKsu(on) => self.pick_ksu(on),
             Action::PickKsuFlavor(at) => self.pick_ksu_flavor(at),
+            Action::PickKsuModule => {
+                self.state.ksu_picking = true;
+                return self.act(Action::Open(Screen::Choose(Place::Storage)), now);
+            }
+            Action::ClearKsuModule => {
+                self.state.ksu_custom = None;
+                self.refresh();
+            }
             Action::MountToggle(i) => {
                 if self.state.mount_failure.take().is_some() {
                     self.refresh();
@@ -450,6 +458,16 @@ impl App {
                         // A package chosen for a module is taken apart and
                         // put beside the recovery, not installed: what a
                         // module is is not what an install package is.
+                        if self.state.ksu_picking {
+                            // The file a user chose is patched in instead of
+                            // the one the image carries; nothing is installed.
+                            self.state.ksu_picking = false;
+                            self.state.ksu_custom = Some(path.clone());
+                            self.back(now);
+                            self.open(Screen::KernelSu);
+                            self.refresh();
+                            return Vec::new();
+                        }
                         if self.state.importing {
                             return self.import_addon(entry.name.clone(), path);
                         }
@@ -869,7 +887,7 @@ impl App {
                 if let Some(on) = self.state.ksu_next.take() {
                     let of = if on { self.ksu_flavor() } else { None };
                     self.refresh();
-                    fx.push(Effect::SetKsu { on, of });
+                    fx.push(Effect::SetKsu { on, of, custom: self.state.ksu_custom.clone() });
                 }
             }
             Confirm::FactoryReset => fx.push(Effect::FactoryReset),

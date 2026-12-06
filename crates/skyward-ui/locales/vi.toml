@@ -107,6 +107,10 @@ backed_up = "Ảnh vbmeta được giữ trên phân vùng metadata"
 restored = "Ảnh vbmeta đã trở lại như cũ"
 
 [ksu]
+module = "Tệp mô-đun"
+builtin = "Bản đi kèm recovery"
+clear = "Dùng lại bản đi kèm recovery"
+version = "Phiên bản mô-đun"
 title = "KernelSU"
 unreadable = "Không đọc được trạng thái KernelSU"
 state = "Trạng thái"

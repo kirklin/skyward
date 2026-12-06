@@ -107,6 +107,10 @@ backed_up = "vbmeta イメージを metadata パーティションに保存し�
 restored = "vbmeta イメージを元に戻しました"
 
 [ksu]
+module = "モジュールファイル"
+builtin = "Recovery に同梱のもの"
+clear = "Recovery 同梱のものに戻す"
+version = "モジュールのバージョン"
 title = "KernelSU"
 unreadable = "KernelSU の状態を読み取れませんでした"
 state = "状態"

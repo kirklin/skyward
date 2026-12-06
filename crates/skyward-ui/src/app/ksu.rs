@@ -55,6 +55,9 @@ pub struct Ksu {
     /// The implementation the phone's manager is, where the phone has one:
     /// what the page puts in when nothing else says.
     pub manager: Option<String>,
+    /// The version the module the image carries says of itself, where it
+    /// says one; shown beside the one a user may provide instead.
+    pub version: Option<String>,
 }
 
 impl Ksu {

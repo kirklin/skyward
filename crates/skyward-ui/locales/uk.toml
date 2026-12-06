@@ -107,6 +107,10 @@ backed_up = "Образ vbmeta збережено в розділі metadata"
 restored = "Образ vbmeta повернуто як був"
 
 [ksu]
+module = "Файл модуля"
+builtin = "Вбудований у recovery"
+clear = "Знову використовувати вбудований у recovery"
+version = "Версія модуля"
 title = "KernelSU"
 unreadable = "Не вдалося прочитати стан KernelSU"
 state = "Стан"

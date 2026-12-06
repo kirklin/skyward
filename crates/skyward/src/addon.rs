@@ -6,9 +6,9 @@
 //! there, its `/dev` is remade as memory carrying only the four devices a
 //! program opens of its own accord, and the shared storage is bound in as
 //! far as the module's own `main.json` allows. The folder is entered by
-//! `pivot_root`, not by `chroot`: a program running as root walks out of a
-//! chroot with two system calls, and this is the last thing the phone has
-//! left. What it starts leads a group of its own, mounts in a namespace of
+//! `chroot` inside a mount namespace of its own: this phone's recovery root
+//! is a `rootfs`, which refuses to pivot, and a private namespace keeps what
+//! the module mounts away from the recovery. What it starts leads a group of
 //! its own, and the kernel kills that group when the thread that started it
 //! goes.
 
@@ -32,10 +32,6 @@ use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
 /// than copied, so that it reads the phone's own processes and devices and
 /// not a picture of them.
 const BOUND: [&str; 2] = ["proc", "sys"];
-
-/// The folder inside the module's own where the phone's root is put while it
-/// runs, and let go as it starts.
-const OLD: &str = ".oldroot";
 
 /// The devices a program expects to find, made anew inside the module's own
 /// folder: nothing of the phone's `/dev` is in reach, and in particular not
@@ -84,12 +80,6 @@ impl Run {
             return Err(e);
         }
         let root = CString::new(found.at.as_os_str().as_bytes()).context("the folder's path holds a zero")?;
-        let slash = CString::new("/").expect("a slash holds no zero");
-        // Where the phone's root is put once the module's is the one in
-        // force, inside the module's own folder; the module lets it go as it
-        // starts.
-        let old = CString::new(found.at.join(OLD).as_os_str().as_bytes()).context("the folder's path holds a zero")?;
-        let gone = CString::new(format!("/{OLD}")).expect("a slash and a name hold no zero");
         let mut command = Command::new(&inside);
         command.args(args);
         // What it prints is read line by line, and what it prints to its
@@ -98,7 +88,7 @@ impl Run {
         // Only system calls run between the fork and the exec, on what was
         // worked out before it.
         unsafe {
-            command.pre_exec(move || entered(&root, &old, &gone, &slash));
+            command.pre_exec(move || entered(&root));
         }
         match command.spawn() {
             Ok(child) => {
@@ -151,7 +141,9 @@ impl Drop for Run {
 /// What the child does between the fork and the exec: system calls, on the
 /// strings worked out before it, and nothing that may take a lock the
 /// thread that forked it held.
-fn entered(root: &CString, old: &CString, gone: &CString, slash: &CString) -> io::Result<()> {
+fn entered(root: &CString) -> io::Result<()> {
+    // Only system calls run here: the fork left a process with one thread
+    // and every allocation lock the others held.
     // A group of its own, so that what the module starts can be stopped
     // together with it.
     if unsafe { libc::setpgid(0, 0) } != 0 {
@@ -169,21 +161,19 @@ fn entered(root: &CString, old: &CString, gone: &CString, slash: &CString) -> io
     if unsafe { libc::unshare(libc::CLONE_NEWNS) } != 0 {
         return Err(io::Error::last_os_error());
     }
+    let slash = CString::new("/").expect("a slash holds no zero");
     if unsafe { libc::mount(std::ptr::null(), slash.as_ptr(), std::ptr::null(), libc::MS_REC | libc::MS_PRIVATE, std::ptr::null()) } != 0 {
         return Err(io::Error::last_os_error());
     }
-    // Entered by pivoting the root rather than changing it: a chroot is a
-    // note to the kernel that a program running as root is free to ignore,
-    // and this is the recovery the phone falls back on.
-    if unsafe { libc::syscall(libc::SYS_pivot_root, root.as_ptr(), old.as_ptr()) } != 0 {
+    // The module's folder becomes the whole world. A root can walk out of
+    // a chroot, but the private namespace above keeps every mount it makes
+    // from reaching the recovery, and this phone's rootfs will not pivot.
+    if unsafe { libc::chroot(root.as_ptr()) } != 0 {
         return Err(io::Error::last_os_error());
     }
     if unsafe { libc::chdir(slash.as_ptr()) } != 0 {
         return Err(io::Error::last_os_error());
     }
-    // The phone's root is a folder inside the module's now, and is let go.
-    let _ = unsafe { libc::umount2(gone.as_ptr(), libc::MNT_DETACH) };
-    let _ = unsafe { libc::rmdir(gone.as_ptr()) };
     // What it says of a failure is read with what it prints.
     if unsafe { libc::dup2(1, 2) } < 0 {
         return Err(io::Error::last_os_error());
@@ -196,13 +186,6 @@ fn entered(root: &CString, old: &CString, gone: &CString, slash: &CString) -> io
 /// folders, and the shared storage, read-only unless the module says it
 /// writes.
 fn prepare(root: &Path, access: Access, bound: &mut Vec<PathBuf>) -> Result<()> {
-    // Its folder becomes a mount of its own, the first thing put there: what
-    // the phone's root is pivoted into has to be one, and what is laid on
-    // top of it is given back before it is.
-    bind(root, root)?;
-    bound.push(root.to_path_buf());
-    let old = root.join(OLD);
-    fs::create_dir_all(&old).with_context(|| format!("make {}", old.display()))?;
     let tmp = root.join("tmp");
     fs::create_dir_all(&tmp).with_context(|| format!("make {}", tmp.display()))?;
     mount_tmpfs(&tmp)?;

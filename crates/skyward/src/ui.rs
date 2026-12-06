@@ -1,3 +1,4 @@
+use crate::addon;
 use crate::backup;
 use crate::decrypt::{self, Decryptor};
 use crate::filework;
@@ -1435,6 +1436,8 @@ struct Pages<'a> {
     /// Asking the update server, and downloading the full package.
     checker: Option<updates::Worker>,
     downloader: Option<updates::Worker>,
+    /// The module the module page runs, on a thread of its own.
+    module_runner: Option<addon::Session>,
     /// Asking GitHub for Skyward's newest release, and updating to it.
     skyward_checker: Option<updates::Worker>,
     skyward_updater: Option<updates::Worker>,
@@ -1652,6 +1655,7 @@ impl<'a> Pages<'a> {
             scanned_at: Instant::now(),
             checker: None,
             downloader: None,
+            module_runner: None,
             skyward_checker: None,
             skyward_updater: None,
             shell: None,
@@ -1858,6 +1862,7 @@ impl<'a> Pages<'a> {
         self.merge_told(now)?;
         self.systems_told(now)?;
         self.wlan_told()?;
+        self.module_told();
         self.keep_settings(now)?;
         self.updates_told(now)?;
         self.skyward_told(now)?;
@@ -2051,6 +2056,9 @@ impl<'a> Pages<'a> {
         if let Some(d) = &self.downloader {
             fds.push(d.fd());
         }
+        if let Some(m) = &self.module_runner {
+            fds.push(m.fd());
+        }
         if let Some(c) = &self.skyward_checker {
             fds.push(c.fd());
         }
@@ -2081,6 +2089,7 @@ impl<'a> Pages<'a> {
             || self.part_worker.is_some()
             || self.checker.is_some()
             || self.downloader.is_some()
+            || self.module_runner.is_some()
             || self.skyward_checker.is_some()
             || self.skyward_updater.is_some()
             || systems_busy;
@@ -2402,6 +2411,28 @@ impl Pages<'_> {
     }
 
     /// What the work on the two systems told.
+    /// What the module the page shows has said since the last turn, and its
+    /// end. Leaving its page stops it, with everything it started.
+    fn module_told(&mut self) {
+        if self.app.screen() != skyward_ui::app::Screen::Module {
+            let _ = self.module_runner.take();
+            return;
+        }
+        let Some(session) = self.module_runner.as_ref() else { return };
+        for said in session.told() {
+            match said {
+                addon::Telling::Line(line) => self.app.module_line(line),
+                addon::Telling::Drawn(picture) => self.app.module_drawn(picture),
+                addon::Telling::Ended(code) => self.app.module_ended(code),
+            }
+        }
+        if session.ended() {
+            // What ended of itself is let go: the thread has nothing more to
+            // say, and letting it go waits for it.
+            self.module_runner = None;
+        }
+    }
+
     fn systems_told(&mut self, now: u64) -> Result<()> {
         let Some(worker) = &mut self.systems_worker else { return Ok(()) };
         for ev in worker.events() {
@@ -2873,6 +2904,14 @@ impl Pages<'_> {
                     Err(e) => self.app.addon_failed(name, format!("{e:#}")),
                 }
             }
+            // A module runs on a thread of its own, its lines told to its
+            // page as it prints them.
+            Effect::RunModule(id) => {
+                let session = addon::Session::start(id)?;
+                self.app.module_started();
+                self.module_runner = Some(session);
+            }
+            Effect::StopModule => self.module_runner = None,
             // An install still under way may yet write the boot
             // partitions; a switch waits for it.
             Effect::SwitchSystem(to) => {

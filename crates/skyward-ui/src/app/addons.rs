@@ -1,6 +1,27 @@
 use super::*;
 use skyward_addon::Found;
 
+/// How a module ended: with a code of its own, or with none, stopped by a
+/// signal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ended {
+    Code(i32),
+    Stopped,
+}
+
+/// What a module says while it runs: the lines it printed, the picture it
+/// left in its folder for the page, and how it ended.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ModuleRun {
+    pub lines: Vec<String>,
+    pub picture: Option<Result<Vec<u8>, String>>,
+    pub ended: Option<Ended>,
+}
+
+/// The most lines of a module's own the page keeps: a module that prints
+/// without end is not let to hold the page's memory in its own hands.
+const LINES: usize = 200;
+
 /// A module being put beside the recovery, or taken away, and how it ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AddonJob {
@@ -77,6 +98,36 @@ impl App {
     /// The work did not go: why, as the runtime gave it.
     pub fn addon_failed(&mut self, name: String, why: String) {
         self.state.addon_job = Some(AddonJob::Failed { name, why });
+        self.refresh();
+    }
+
+    /// The module the page shows has started: nothing of an earlier run of
+    /// it is the page's to show.
+    pub fn module_started(&mut self) {
+        self.state.module_run = Some(ModuleRun::default());
+        self.refresh();
+    }
+
+    /// A line the module printed, kept while there is room for it.
+    pub fn module_line(&mut self, line: String) {
+        let Some(run) = &mut self.state.module_run else { return };
+        if run.lines.len() < LINES {
+            run.lines.push(line);
+        }
+        self.refresh();
+    }
+
+    /// The picture the module left the page, or why it could not be read.
+    pub fn module_drawn(&mut self, picture: Result<Vec<u8>, String>) {
+        let Some(run) = &mut self.state.module_run else { return };
+        run.picture = Some(picture);
+        self.refresh();
+    }
+
+    /// The module ended: with this code of its own, or with none of any.
+    pub fn module_ended(&mut self, code: Option<i32>) {
+        let Some(run) = &mut self.state.module_run else { return };
+        run.ended = Some(code.map_or(Ended::Stopped, Ended::Code));
         self.refresh();
     }
 }

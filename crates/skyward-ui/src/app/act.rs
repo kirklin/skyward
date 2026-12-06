@@ -292,7 +292,15 @@ impl App {
                 self.state.module_open = Some(i);
                 self.state.asking_delete = false;
                 self.state.confirm = 0.0;
+                self.state.module_run = None;
+                let id = self.state.addons.as_ref().and_then(|found| found.get(i)).map(|found| (found.name().to_string(), found.state == skyward_addon::State::Ready));
                 self.open(Screen::Module);
+                // A module written for another interface, or one that cannot
+                // be run at all, is opened on what it says of itself alone.
+                match id {
+                    Some((id, true)) => return vec![Effect::RunModule(id)],
+                    _ => return Vec::new(),
+                }
             }
             Action::ImportAddon => {
                 self.state.importing = true;

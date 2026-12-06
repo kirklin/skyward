@@ -1,7 +1,7 @@
 use crate::app::{
     Action, AddonJob, AvbCheck, BackupAt, BackupEnd, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
     FileOp, FileTask, Fold, Folder, Frame, FsAction, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, Keys, Pick, Place, Region, Rows,
-    Screen, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, Target, UsbDrive, UsbLink, Wipe,
+    Ended, Screen, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, Target, UsbDrive, UsbLink, Wipe,
     ADDABLE, BACKUP_PARTS, DATA_PART, DATA_PARTITION, DOWNLOADS, FASTBOOT_CHOICES, MEDIA_PART, SCREEN_OFF, TARGETS, TIME_ZONES, UTC, WIPES, installs, listed, starting,
 };
 use crate::canvas::Canvas;
@@ -3439,8 +3439,9 @@ pub fn modules(cx: &Ctx) -> Frame {
 }
 
 /// One module: what it says of itself, who wrote it against which
-/// interface, what it offers, and the way to the page it draws with or to
-/// take it away, whole folder and all.
+/// interface, how much of the phone it may reach, what it says while it
+/// runs and the picture it leaves, and the way to take it away, whole folder
+/// and all.
 pub fn module(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let mut c = long_page(cx);
@@ -3473,6 +3474,45 @@ pub fn module(cx: &Ctx) -> Frame {
     }
     for line in &said {
         y = widgets::footnote(&mut c, t, f, y, line);
+    }
+    if let Some(manifest) = &found.manifest {
+        let reached = match manifest.access {
+            skyward_addon::Access::Readonly => l.pick(texts::modules::ACCESS_READONLY),
+            skyward_addon::Access::Data => l.pick(texts::modules::ACCESS_DATA),
+            skyward_addon::Access::Full => l.pick(texts::modules::ACCESS_FULL),
+        };
+        y = widgets::footnote(&mut c, t, f, y, reached);
+    }
+    // What it says while it runs, and the picture it leaves the page: the
+    // only two things Skyward reads of a module's work.
+    if let Some(run) = &s.module_run {
+        if run.lines.is_empty() {
+            let said = if run.ended.is_some() { l.pick(texts::modules::NOTHING).to_string() } else { l.pick(texts::modules::RUNNING).to_string() };
+            y = widgets::footnote(&mut c, t, f, y + t.m.card_gap, &said);
+        } else {
+            y = widgets::paragraph(&mut c, t, f, y + t.m.card_gap, &run.lines.join("\n"));
+        }
+        if let Some(picture) = &run.picture {
+            let drawn = picture.as_ref().map_err(Clone::clone).and_then(|png| Canvas::read_png(png).map_err(|e| format!("{e:#}")));
+            match drawn {
+                Ok(picture) => {
+                    let across = (t.m.w as f32 - t.m.margin * 2.0) as u32;
+                    let down = ((picture.h as u64 * across as u64) / picture.w.max(1) as u64) as u32;
+                    let picture = if picture.w == across { picture } else { picture.scaled(across, down) };
+                    c.lay(&picture, t.m.margin as i32, (y + t.m.card_gap) as i32, 1.0);
+                    y += picture.h as f32 + t.m.card_gap;
+                }
+                Err(why) => y = widgets::footnote(&mut c, t, f, y + t.m.card_gap, &texts::modules::drawn_failed(l, &why)),
+            }
+        }
+        if let Some(end) = run.ended {
+            let said = match end {
+                Ended::Code(0) => l.pick(texts::modules::ENDED).to_string(),
+                Ended::Code(code) => texts::modules::ended_with(l, code),
+                Ended::Stopped => l.pick(texts::modules::STOPPED).to_string(),
+            };
+            y = widgets::footnote(&mut c, t, f, y + t.m.card_gap, &said);
+        }
     }
     let mut rows = Vec::new();
     let mut acts = Vec::new();

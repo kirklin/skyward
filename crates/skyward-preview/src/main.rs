@@ -1162,7 +1162,7 @@ fn main() -> Result<()> {
     }
 
     // The panel mid-gesture, to set beside recordings of the same moves.
-    let moments: [Moment; 31] = [
+    let moments: [Moment; 30] = [
         ("08-about-light", Screen::About, false, &|_, _| 2000),
         ("09-credits-light", Screen::Credits, false, &|_, _| 2000),
         ("09-credits-dark", Screen::Credits, true, &|_, _| 2000),

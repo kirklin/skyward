@@ -4,19 +4,26 @@
 //! A module's folder becomes its whole world: the phone's `/proc` and
 //! `/sys` are bound into it, since a program built for a phone expects them
 //! there, its `/dev` is remade as memory carrying only the four devices a
-//! program opens of its own accord, and nothing else of the phone is in
-//! reach. What it starts leads a group of its own, and the kernel kills that
-//! group when the thread that started it goes.
+//! program opens of its own accord, and the shared storage is bound in as
+//! far as the module's own `main.json` allows. What it starts leads a group
+//! of its own, and the kernel kills that group when the thread that started
+//! it goes.
 
+#[cfg(target_os = "android")]
+use std::os::fd::RawFd;
+#[cfg(target_os = "android")]
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+#[cfg(target_os = "android")]
+use std::sync::Arc;
 use anyhow::{anyhow, bail, Context, Result};
-use skyward_addon::Found;
+use skyward_addon::{Access, Found};
 use std::ffi::CString;
-use std::io::Write;
-use std::io;
+use std::fs;
+use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus};
+use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
 
 /// The folders of the phone a module finds inside its own: bound rather
 /// than copied, so that it reads the phone's own processes and devices and
@@ -29,6 +36,11 @@ const BOUND: [&str; 2] = ["proc", "sys"];
 /// sits in is not a filesystem that carries device nodes, and because a
 /// module brought beside the recovery need not carry a `/dev` of its own.
 const MADE: [(&str, u32, u32); 4] = [("null", 1, 3), ("zero", 1, 5), ("random", 1, 8), ("urandom", 1, 9)];
+
+/// Where the phone's shared storage is, and the folders of the phone a
+/// module asking for the whole of it finds beside it.
+const STORAGE: &str = "/data/media/0";
+const PHONE: [&str; 6] = ["system", "vendor", "odm", "product", "system_ext", "metadata"];
 
 /// The module called `id`, as its folder stands now.
 pub fn find(id: &str) -> Result<Found> {
@@ -51,7 +63,7 @@ pub struct Run {
 
 impl Run {
     /// Start what `found` says to start, with `args`, in a chroot of its own
-    /// folder.
+    /// folder, given as much of the phone as its `main.json` allows.
     pub fn start(found: &Found, args: &[&str]) -> Result<Run> {
         let manifest = found.manifest.as_ref().ok_or_else(|| anyhow!("{} does not say what to start", found.at.display()))?;
         let entry = found.at.join(&manifest.entry);
@@ -60,26 +72,17 @@ impl Run {
         // phone's own path to it is not there.
         let inside = format!("/{}", manifest.entry);
         let mut bound = Vec::new();
-        if let Err(e) = make_dev(&found.at, &mut bound) {
+        if let Err(e) = prepare(&found.at, manifest.access, &mut bound) {
             give_back(&mut bound);
             return Err(e);
-        }
-        for name in BOUND {
-            let into = found.at.join(name);
-            if !into.is_dir() {
-                continue;
-            }
-            let from = Path::new("/").join(name);
-            if let Err(e) = bind(&from, &into) {
-                give_back(&mut bound);
-                return Err(e);
-            }
-            bound.push(into);
         }
         let root = CString::new(found.at.as_os_str().as_bytes()).context("the folder's path holds a zero")?;
         let slash = CString::new("/").expect("a slash holds no zero");
         let mut command = Command::new(&inside);
         command.args(args);
+        // What it prints is read line by line, and what it prints to its
+        // error comes to the same place: a module that fails says why there.
+        command.stdin(Stdio::null()).stdout(Stdio::piped());
         // Only system calls run between the fork and the exec, on what was
         // worked out before it.
         unsafe {
@@ -103,6 +106,11 @@ impl Run {
     /// What the kernel knows it by.
     pub fn pid(&self) -> u32 {
         self.child.id()
+    }
+
+    /// What it prints, to be read a line at a time; none once taken.
+    pub fn out(&mut self) -> Option<BufReader<ChildStdout>> {
+        self.child.stdout.take().map(BufReader::new)
     }
 
     /// Wait for it to end, giving back what was bound.
@@ -147,6 +155,54 @@ fn entered(root: &CString, slash: &CString) -> io::Result<()> {
     if unsafe { libc::chdir(slash.as_ptr()) } != 0 {
         return Err(io::Error::last_os_error());
     }
+    // What it says of a failure is read with what it prints.
+    if unsafe { libc::dup2(1, 2) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Put the phone's own folders into the module's, as far as `access` allows:
+/// memory of its own for temporary files, the four devices, the kernel's own
+/// folders, and the shared storage, read-only unless the module says it
+/// writes.
+fn prepare(root: &Path, access: Access, bound: &mut Vec<PathBuf>) -> Result<()> {
+    let tmp = root.join("tmp");
+    fs::create_dir_all(&tmp).with_context(|| format!("make {}", tmp.display()))?;
+    mount_tmpfs(&tmp)?;
+    bound.push(tmp);
+    make_dev(root, bound)?;
+    for name in BOUND {
+        // The kernel's own folders, as the phone keeps them: a program built
+        // for a phone reads them, and writes to none of them.
+        give(root, &Path::new("/").join(name), name, false, bound)?;
+    }
+    give(root, Path::new(STORAGE), "sdcard", access != Access::Readonly, bound)?;
+    if access == Access::Full {
+        give(root, Path::new("/data"), "data", true, bound)?;
+        for name in PHONE {
+            let from = Path::new("/").join(name);
+            if from.is_dir() {
+                give(root, &from, name, true, bound)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Bind the phone's `from` into the module's folder as `name`, making the
+/// place for it there, and read-only where `writable` is not.
+fn give(root: &Path, from: &Path, name: &str, writable: bool, bound: &mut Vec<PathBuf>) -> Result<()> {
+    if !from.exists() {
+        return Ok(());
+    }
+    let into = root.join(name);
+    fs::create_dir_all(&into).with_context(|| format!("make {}", into.display()))?;
+    bind(from, &into)?;
+    bound.push(into.clone());
+    if !writable {
+        read_only(&into)?;
+    }
     Ok(())
 }
 
@@ -155,7 +211,7 @@ fn entered(root: &CString, slash: &CString) -> io::Result<()> {
 /// folder it sits in would not carry them.
 fn make_dev(root: &Path, bound: &mut Vec<PathBuf>) -> Result<()> {
     let dev = root.join("dev");
-    std::fs::create_dir_all(&dev).with_context(|| format!("make {}", dev.display()))?;
+    fs::create_dir_all(&dev).with_context(|| format!("make {}", dev.display()))?;
     mount_tmpfs(&dev)?;
     bound.push(dev.clone());
     for (name, major, minor) in MADE {
@@ -167,7 +223,7 @@ fn make_dev(root: &Path, bound: &mut Vec<PathBuf>) -> Result<()> {
         }
     }
     let shm = dev.join("shm");
-    std::fs::create_dir_all(&shm).with_context(|| format!("make {}", shm.display()))?;
+    fs::create_dir_all(&shm).with_context(|| format!("make {}", shm.display()))?;
     mount_tmpfs(&shm)?;
     bound.push(shm);
     Ok(())
@@ -204,6 +260,18 @@ fn bind(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Have what was bound at `at` read and not written: a bind of its own,
+/// turned to read-only where it stands.
+fn read_only(at: &Path) -> Result<()> {
+    let at_c = CString::new(at.as_os_str().as_bytes()).context("a path holds a zero")?;
+    let flags = libc::MS_BIND | libc::MS_REMOUNT | libc::MS_RDONLY;
+    let went = unsafe { libc::mount(std::ptr::null(), at_c.as_ptr(), std::ptr::null(), flags, std::ptr::null()) };
+    if went != 0 {
+        return Err(io::Error::last_os_error()).with_context(|| format!("make {} read-only", at.display()));
+    }
+    Ok(())
+}
+
 fn unbind(at: &Path) -> Result<()> {
     let at_c = CString::new(at.as_os_str().as_bytes()).context("a path holds a zero")?;
     let went = unsafe { libc::umount2(at_c.as_ptr(), libc::MNT_DETACH) };
@@ -233,6 +301,122 @@ pub fn noted(line: &str) {
 
 /// Where those lines are kept, beside the modules they are about.
 const NOTES: &str = "/data/media/0/Skyward/modules.log";
+
+/// What a module tells the page while it runs, and how it ended.
+#[cfg(target_os = "android")]
+pub enum Telling {
+    /// A line it printed, or one it said of a failure.
+    Line(String),
+    /// The picture it left for the page, or why it could not be read.
+    Drawn(Result<Vec<u8>, String>),
+    /// It ended: with this code, or with none of its own where it was
+    /// stopped by a signal.
+    Ended(Option<i32>),
+}
+
+/// A module running on a thread of its own, so that the page draws while it
+/// runs and can stop it: what it prints is told as it is printed, and the
+/// page reads that.
+#[cfg(target_os = "android")]
+pub struct Session {
+    /// The group it leads, once it is running, so that it can be stopped
+    /// before its thread has ended.
+    pid: Arc<AtomicI32>,
+    /// Whether it is to be stopped, read by the thread when it starts: a
+    /// module stopped before it was running is killed as soon as it is.
+    stopping: Arc<AtomicBool>,
+    worker: skyward_sys::worker::Worker<Telling>,
+}
+
+#[cfg(target_os = "android")]
+impl Session {
+    /// Run the module called `id`, telling the page what it prints.
+    pub fn start(id: String) -> Result<Session> {
+        let pid = Arc::new(AtomicI32::new(0));
+        let stopping = Arc::new(AtomicBool::new(false));
+        let (mine, stop) = (Arc::clone(&pid), Arc::clone(&stopping));
+        let worker = skyward_sys::worker::Worker::start("module", move |tell| {
+            telling(&id, &mine, &stop, &tell);
+        })?;
+        Ok(Session { pid, stopping, worker })
+    }
+
+    /// Readable while the module has something to say.
+    pub fn fd(&self) -> RawFd {
+        self.worker.fd()
+    }
+
+    /// What it said since the last call.
+    pub fn told(&self) -> Vec<Telling> {
+        self.worker.events()
+    }
+
+    /// Whether it has ended and been heard.
+    pub fn ended(&self) -> bool {
+        self.worker.ended()
+    }
+
+    /// Stop it, and all that it started.
+    pub fn stop(&self) {
+        self.stopping.store(true, Ordering::SeqCst);
+        let pid = self.pid.load(Ordering::SeqCst);
+        if pid > 0 {
+            let _ = unsafe { libc::kill(-pid, libc::SIGKILL) };
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+impl Drop for Session {
+    fn drop(&mut self) {
+        // A module still running goes with the page that ran it.
+        self.stop();
+    }
+}
+
+/// What the module's thread does: start it, read what it prints, and read
+/// the picture it left once it has ended.
+#[cfg(target_os = "android")]
+fn telling(id: &str, pid: &AtomicI32, stopping: &AtomicBool, tell: &skyward_sys::worker::Teller<Telling>) {
+    let found = match find(id) {
+        Ok(found) => found,
+        Err(e) => {
+            tell.tell(Telling::Line(format!("{e:#}")));
+            tell.tell(Telling::Ended(None));
+            return;
+        }
+    };
+    // A picture left by an earlier run is not this one's.
+    let picture = found.at.join(skyward_addon::PICTURE);
+    let _ = fs::remove_file(&picture);
+    let mut started = match Run::start(&found, &[]) {
+        Ok(run) => run,
+        Err(e) => {
+            tell.tell(Telling::Line(format!("{e:#}")));
+            tell.tell(Telling::Ended(None));
+            return;
+        }
+    };
+    pid.store(started.pid() as i32, Ordering::SeqCst);
+    if stopping.load(Ordering::SeqCst) {
+        let _ = unsafe { libc::kill(-(started.pid() as i32), libc::SIGKILL) };
+    }
+    if let Some(out) = started.out() {
+        for line in out.lines().map_while(Result::ok) {
+            tell.tell(Telling::Line(line));
+        }
+    }
+    let status = started.wait();
+    if picture.is_file() {
+        let drawn = fs::read(&picture).map_err(|e| format!("{e}"));
+        tell.tell(Telling::Drawn(drawn));
+    }
+    let code = status.as_ref().ok().and_then(|status| status.code());
+    if let Err(e) = &status {
+        tell.tell(Telling::Line(format!("{e:#}")));
+    }
+    tell.tell(Telling::Ended(code));
+}
 
 /// Put the package at `path` beside the recovery as a module, named by what
 /// it calls itself: taken apart in a folder of its own first, looked at
@@ -290,8 +474,9 @@ pub fn remove(id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Run a module to its end, as the modules page would: in a chroot of its
-/// own folder, with the phone's devices in reach and nothing else of it.
+/// Run a module to its end, as the terminal would: in a chroot of its own
+/// folder, with the phone's folders in reach as far as its `main.json`
+/// allows, printing what it prints.
 pub fn run(id: &str, args: &[String]) -> Result<()> {
     let found = find(id)?;
     match &found.state {
@@ -302,13 +487,18 @@ pub fn run(id: &str, args: &[String]) -> Result<()> {
         skyward_addon::State::Broken(why) => bail!("{id} cannot be run: {why}"),
     }
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let run = Run::start(&found, &args)?;
+    let mut run = Run::start(&found, &args)?;
     // Said to the kernel log as well as to the terminal: a module that takes
     // the computer's link with it leaves nothing on a pipe, but the kernel
     // log outlives it.
     let said = format!("{id} is running as {}", run.pid());
     noted(&said);
     println!("{said}");
+    if let Some(out) = run.out() {
+        for line in out.lines().map_while(Result::ok) {
+            println!("{line}");
+        }
+    }
     let status = run.wait()?;
     noted(&format!("{id} ended with {status}"));
     if !status.success() {

@@ -179,8 +179,8 @@ pub enum Screen {
     Systems,
     /// The modules put beside the recovery, and what Skyward makes of each.
     Modules,
-    /// One of them: what it says of itself, what it offers, and the way to
-    /// the page it draws with, or to take it away.
+    /// One of them: what it says of itself, what it may reach, what it says
+    /// while it runs, and the way to take it away.
     Module,
     /// The phone's own fastbootd serving the computer's fastboot, and where
     /// to go from it. Its only page, worked with the keys: the partitions
@@ -521,6 +521,12 @@ pub enum Effect {
     /// Take the module with this name away, whole folder and all, telling
     /// how it went with [`App::addon_removed`].
     RemoveAddon(String),
+    /// Run the module with this name on its own page, telling what it says
+    /// with [`App::module_line`], [`App::module_drawn`] and
+    /// [`App::module_ended`].
+    RunModule(String),
+    /// Stop the module running, with everything it started.
+    StopModule,
     /// Write this system's boot set into the boot partitions and restart
     /// into it, telling of a switch that did not go with
     /// [`App::systems_work_failed`].

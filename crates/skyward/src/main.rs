@@ -9,8 +9,6 @@ use std::path::{Path, PathBuf};
 
 mod addon;
 #[cfg(target_os = "android")]
-
-#[cfg(target_os = "android")]
 mod backup;
 #[cfg(target_os = "android")]
 mod decrypt;

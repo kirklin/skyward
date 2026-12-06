@@ -28,6 +28,32 @@ pub const MANIFEST: &str = "main.json";
 /// at the page what may break, and that word is remembered with the module.
 pub const API_VERSION: u32 = 1;
 
+/// Where a module leaves the picture it wants the page to show, in its own
+/// folder: what Skyward reads once the module has ended, if it is there.
+pub const PICTURE: &str = "out/screen.png";
+
+/// How much of the phone a module is given to read and to write, as its
+/// `main.json` says.
+///
+/// Nothing of the phone is in reach of a module but what this allows: its
+/// own folder and a memory of its own for temporary files are always its
+/// own to write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Access {
+    /// The shared storage, to read and not to write: what a module that only
+    /// looks at the phone's files needs, and the word a module saying
+    /// nothing of its own is given.
+    #[default]
+    Readonly,
+    /// The shared storage, to read and to write; the rest of the phone stays
+    /// out of reach.
+    Data,
+    /// Every partition of the phone, to read and to write: for a module that
+    /// changes the system rather than looks at it.
+    Full,
+}
+
 /// What a module says of itself, read from its `main.json`.
 ///
 /// The names are the module's own: `id` is what Skyward calls it when it
@@ -51,6 +77,9 @@ pub struct Manifest {
     /// What the module offers, in the words Skyward knows.
     #[serde(default)]
     pub capabilities: Vec<String>,
+    /// How much of the phone it is given to read and to write.
+    #[serde(default)]
+    pub access: Access,
     /// What Skyward runs, as a path inside the module's folder.
     pub entry: String,
     /// Who wrote it, as the module says: Skyward repeats the name as given.
@@ -245,6 +274,7 @@ mod tests {
         assert_eq!(manifest.name, "Clock");
         assert!(manifest.offers("download"));
         assert!(!manifest.offers("render.audio"));
+        assert_eq!(manifest.access, Access::Readonly, "a module that says nothing of its own writes nothing");
     }
 
     #[test]
@@ -302,6 +332,21 @@ mod tests {
         assert_eq!(found.name(), "clock", "the folder still names it");
         assert!(matches!(found.state, State::Broken(_)));
         assert!(found.manifest.is_none(), "nothing readable came of it");
+    }
+
+    #[test]
+    fn what_a_module_may_reach_is_the_word_it_gives_or_none_of_it() {
+        let root = tempfile::tempdir().unwrap();
+        folder(
+            root.path(),
+            "clock",
+            r#"{"id":"clock","name":"Clock","api_version":1,"entry":"run.sh","access":"data"}"#,
+        );
+        assert_eq!(one(root.path()).manifest.unwrap().access, Access::Data, "the shared storage, to write too");
+
+        let root = tempfile::tempdir().unwrap();
+        folder(root.path(), "clock", r#"{"id":"clock","name":"Clock","api_version":1,"entry":"run.sh","access":"everything"}"#);
+        assert!(one(root.path()).manifest.is_none(), "a word Skyward does not know is not a grant");
     }
 
     #[test]

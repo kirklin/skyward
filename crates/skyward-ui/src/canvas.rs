@@ -217,6 +217,70 @@ impl Canvas {
         Ok(())
     }
 
+    /// A picture read as a canvas of its own, whole: the pixels a program
+    /// beside the recovery drew, in the order this canvas keeps them.
+    pub fn read_png(bytes: &[u8]) -> anyhow::Result<Canvas> {
+        let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+        decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+        let mut reader = decoder.read_info()?;
+        let mut image = vec![0; reader.output_buffer_size()];
+        let frame = reader.next_frame(&mut image)?;
+        let (w, h) = (frame.width, frame.height);
+        let mut data = kept((w * h * 4) as usize);
+        data.clear();
+        match frame.color_type {
+            png::ColorType::Rgba => data.extend_from_slice(&image[..frame.buffer_size()]),
+            png::ColorType::Rgb => {
+                for px in image[..frame.buffer_size()].as_chunks::<3>().0 {
+                    data.extend_from_slice(&[px[0], px[1], px[2], 255]);
+                }
+            }
+            png::ColorType::Grayscale => {
+                for &grey in &image[..frame.buffer_size()] {
+                    data.extend_from_slice(&[grey, grey, grey, 255]);
+                }
+            }
+            all => anyhow::bail!("a picture in {all:?} is not one this reads"),
+        }
+        Ok(Canvas { w, h, data, top: 0, bottom: h, left: 0, span: w })
+    }
+
+    /// This canvas at another size, whole: each pixel taken from the four
+    /// around its place here, so that a page drawn small reads at the
+    /// screen's size.
+    pub fn scaled(&self, w: u32, h: u32) -> Canvas {
+        assert!(self.whole(), "a picture is scaled from a canvas that holds all of itself");
+        assert!(w > 0 && h > 0, "a picture scaled to nothing is no picture");
+        let (last_x, last_y) = (self.w.saturating_sub(1), self.h.saturating_sub(1));
+        let mut data = kept((w * h * 4) as usize);
+        data.clear();
+        let (sw, sh) = (self.w as f32, self.h as f32);
+        for y in 0..h {
+            let sy = ((y as f32 + 0.5) * sh / h as f32 - 0.5).clamp(0.0, last_y as f32);
+            let (y0, fy) = (sy.floor() as u32, sy - sy.floor());
+            let y1 = (y0 + 1).min(last_y);
+            for x in 0..w {
+                let sx = ((x as f32 + 0.5) * sw / w as f32 - 0.5).clamp(0.0, last_x as f32);
+                let (x0, fx) = (sx.floor() as u32, sx - sx.floor());
+                let x1 = (x0 + 1).min(last_x);
+                let at = |xx: u32, yy: u32| {
+                    let i = ((yy * self.w + xx) * 4) as usize;
+                    (self.data[i], self.data[i + 1], self.data[i + 2], self.data[i + 3])
+                };
+                let (a, b, c, d) = (at(x0, y0), at(x1, y0), at(x0, y1), at(x1, y1));
+                for (top, bottom) in [(a.0, c.0), (a.1, c.1), (a.2, c.2), (a.3, c.3)]
+                    .iter()
+                    .zip([(b.0, d.0), (b.1, d.1), (b.2, d.2), (b.3, d.3)])
+                {
+                    let near = top.0 as f32 + (top.1 as f32 - top.0 as f32) * fx;
+                    let far = bottom.0 as f32 + (bottom.1 as f32 - bottom.0 as f32) * fx;
+                    data.push((near + (far - near) * fy).round().clamp(0.0, 255.0) as u8);
+                }
+            }
+        }
+        Canvas { w, h, data, top: 0, bottom: h, left: 0, span: w }
+    }
+
     /// Take on the rows `band` holds, the same columns of them as this
     /// canvas holds, which run on from this canvas's last row or up to its
     /// first.

@@ -431,9 +431,13 @@ fn telling(id: &str, args: &[String], pid: &AtomicI32, stopping: &AtomicBool, te
             return;
         }
     };
-    // A picture left by an earlier run is not this one's.
+    // A picture left by an earlier run is not this one's. A module whose
+    // own folder is a read-only image writes its picture to the shared
+    // storage instead, so both places are cleared and both are read.
     let picture = found.at.join(skyward_addon::PICTURE);
+    let shared = Path::new("/sdcard/Skyward").join(skyward_addon::PICTURE);
     let _ = fs::remove_file(&picture);
+    let _ = fs::remove_file(&shared);
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let mut started = match Run::start(&found, &words) {
         Ok(run) => run,
@@ -453,8 +457,14 @@ fn telling(id: &str, args: &[String], pid: &AtomicI32, stopping: &AtomicBool, te
         }
     }
     let status = started.wait();
-    if picture.is_file() {
-        let drawn = fs::read(&picture).map_err(|e| format!("{e}"));
+    let drawn = if picture.is_file() {
+        Some(fs::read(&picture).map_err(|e| format!("{e}")))
+    } else if shared.is_file() {
+        Some(fs::read(&shared).map_err(|e| format!("{e}")))
+    } else {
+        None
+    };
+    if let Some(drawn) = drawn {
         tell.tell(Telling::Drawn(drawn));
     }
     let code = status.as_ref().ok().and_then(|status| status.code());

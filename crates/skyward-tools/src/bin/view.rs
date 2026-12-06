@@ -32,8 +32,11 @@ fn main() -> Result<()> {
     let mut reader = png::Decoder::new(file).read_info().with_context(|| format!("read {}", at.display()))?;
     let mut pixels = vec![0u8; reader.output_buffer_size()];
     let frame = reader.next_frame(&mut pixels).with_context(|| format!("read {}", at.display()))?;
-    fs::create_dir_all("out").context("make out")?;
-    let shot = File::create("out/screen.png").context("make out/screen.png")?;
+    // The module's own folder is a read-only image, so the picture goes to
+    // the shared storage that Skyward reads back from.
+    let out = Path::new("/sdcard/Skyward/out");
+    fs::create_dir_all(out).context("make the picture folder")?;
+    let shot = File::create(out.join("screen.png")).context("make the picture")?;
     let mut encoder = png::Encoder::new(BufWriter::new(shot), frame.width, frame.height);
     encoder.set_color(frame.color_type);
     encoder.set_depth(frame.bit_depth);

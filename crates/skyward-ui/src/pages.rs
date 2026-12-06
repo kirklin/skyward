@@ -3331,7 +3331,7 @@ pub fn kernel_su(cx: &Ctx) -> Frame {
         (l.pick(texts::ksu::RELEASE), read.release.clone()),
         (l.pick(texts::ksu::INTERFACE), kmi),
         (l.pick(texts::ksu::CARRIED), carried),
-        (l.pick(texts::ksu::VERSION), read.version.clone().unwrap_or_else(|| none.clone())),
+        (l.pick(texts::ksu::VERSION), s.ksu_custom_version.clone().or_else(|| read.version.clone()).unwrap_or_else(|| none.clone())),
     ]);
     let mut y = widgets::footnote(&mut c, t, f, y + t.m.dp(4.0), l.pick(texts::ksu::NOTE));
     if !read.offered() {

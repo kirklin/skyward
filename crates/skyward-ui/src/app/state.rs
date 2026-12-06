@@ -132,6 +132,9 @@ pub struct State {
     /// A kernel module the owner gave to patch with, where they chose one
     /// instead of the one the image carries.
     pub ksu_custom: Option<String>,
+    /// The version the module the owner gave says of itself, where it says
+    /// one; the page shows it beside the path.
+    pub ksu_custom_version: Option<String>,
     /// Whether a file is being chosen to be that module.
     pub ksu_picking: bool,
     /// The phone has what a second system needs: boot and init_boot
@@ -302,6 +305,7 @@ impl Default for State {
             ksu_next: None,
             ksu_flavor: None,
             ksu_custom: None,
+            ksu_custom_version: None,
             ksu_picking: false,
             dual_boot: false,
             systems: None,

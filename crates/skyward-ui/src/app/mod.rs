@@ -685,6 +685,9 @@ pub enum Effect {
     /// Put the copy kept back into the slot's vbmeta image, telling how it
     /// went with [`App::avb_put_back`].
     AvbRestore,
+    /// Read what the module at this path says of itself, to show the
+    /// version of a module the owner gave.
+    ReadKsuModule(String),
     /// Read what KernelSU's patch stands at, telling it with
     /// [`App::set_ksu`].
     ReadKsu,

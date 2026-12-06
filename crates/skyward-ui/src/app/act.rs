@@ -99,6 +99,7 @@ impl App {
             }
             Action::ClearKsuModule => {
                 self.state.ksu_custom = None;
+                self.state.ksu_custom_version = None;
                 self.refresh();
             }
             Action::MountToggle(i) => {
@@ -463,10 +464,11 @@ impl App {
                             // the one the image carries; nothing is installed.
                             self.state.ksu_picking = false;
                             self.state.ksu_custom = Some(path.clone());
+                            self.state.ksu_custom_version = None;
                             self.back(now);
                             self.open(Screen::KernelSu);
                             self.refresh();
-                            return Vec::new();
+                            return vec![Effect::ReadKsuModule(path)];
                         }
                         if self.state.importing {
                             return self.import_addon(entry.name.clone(), path);

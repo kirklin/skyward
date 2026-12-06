@@ -2877,6 +2877,10 @@ impl Pages<'_> {
             }
             Effect::AvbBackup => self.app.avb_kept(keep_vbmeta(), now),
             Effect::AvbRestore => self.app.avb_put_back(put_back_vbmeta(), now),
+            Effect::ReadKsuModule(path) => {
+                let version = std::fs::read(&path).ok().and_then(|bytes| skyward_ksu::module_version(&bytes));
+                self.app.ksu_custom_version(version);
+            }
             Effect::ReadKsu => self.app.set_ksu(read_ksu()),
             Effect::SetKsu { on, of, custom } => {
                 let went = set_ksu(on, of.as_deref(), custom.as_deref());

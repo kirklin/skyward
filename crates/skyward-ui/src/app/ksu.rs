@@ -60,6 +60,15 @@ pub struct Ksu {
     pub version: Option<String>,
 }
 
+impl App {
+    /// What the module the owner gave says of itself, where it said
+    /// anything readable.
+    pub fn ksu_custom_version(&mut self, version: Option<String>) {
+        self.state.ksu_custom_version = version;
+        self.refresh();
+    }
+}
+
 impl Ksu {
     /// Whether the image can patch the kernel the phone runs with the
     /// implementation at `at`: it has a module for that kernel's interface.

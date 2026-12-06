@@ -5,7 +5,7 @@
 
 use anyhow::{bail, ensure, Context, Result};
 use skyward_config::{Firmware, Wlan as Config};
-use skyward_net::dhcp::{self, Kept, Lease};
+use skyward_net::dhcp::{self, Lease};
 use skyward_net::http::Servers;
 use skyward_net::iface;
 use skyward_net::reach::{self, Reach};
@@ -92,7 +92,7 @@ enum Inbox {
 
 enum Asked {
     Got(Lease),
-    Kept(Kept),
+    Kept(dhcp::Kept),
 }
 
 /// What the thread tells the screen: how the WLAN stands, or how fast data
@@ -506,14 +506,14 @@ impl Station {
         }
         r.asking = None;
         let lease = match answer {
-            Ok(Asked::Got(lease)) | Ok(Asked::Kept(Kept::Kept(lease))) => lease,
-            Ok(Asked::Kept(Kept::Unanswered)) => {
+            Ok(Asked::Got(lease)) | Ok(Asked::Kept(dhcp::Kept::Kept(lease))) => lease,
+            Ok(Asked::Kept(dhcp::Kept::Unanswered)) => {
                 if let Some(h) = &mut r.lease {
                     h.phase += 1;
                 }
                 return;
             }
-            Ok(Asked::Kept(Kept::Refused)) => {
+            Ok(Asked::Kept(dhcp::Kept::Refused)) => {
                 self.unaddress();
                 return self.ask_address();
             }

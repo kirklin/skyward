@@ -16,7 +16,7 @@ path = "src/bin/view.rs"
 [dependencies]
 anyhow = { workspace = true }
 skyward-net = { path = "../skyward-net" }
-png = "0.17.16"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp", "tiff", "ico", "pnm", "qoi", "tga", "ff", "hdr", "dds"] }
 
 [lints]
 workspace = true

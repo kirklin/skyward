@@ -1472,5 +1472,6 @@ mod tests {
         assert_eq!(dst.data[at(4, 2)..at(4, 2) + 4], [90, 120, 150, 255]);
         assert_eq!(dst.data[at(5, 2)], 0);
     }
+
 }
 

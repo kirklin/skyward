@@ -165,6 +165,9 @@ impl App {
                 self.state.clip = None;
             }
             Screen::Choose(place) => {
+                // A pick of a KernelSU module was given up by going back.
+                // The next file chosen anywhere is an ordinary file again.
+                self.state.ksu_picking = false;
                 if climb && let Some(up) = self.state.folder(Screen::Choose(place)).up() {
                     fx.push(Effect::ReadPlace(place, up));
                     return false;
@@ -371,6 +374,9 @@ impl App {
                 self.state.skyward_check = SkywardCheck::Asking;
                 vec![Effect::CheckSkyward]
             }
+            // The credits page refreshes who helped, when a network is
+            // joined to ask over. A failure leaves the local list standing.
+            Screen::Credits if self.state.online() => vec![Effect::LoadContributors],
             Screen::Wlan if self.state.wlan.as_ref().is_some_and(|w| w.power == Power::On) => vec![Effect::ScanWlan],
             _ => Vec::new(),
         }

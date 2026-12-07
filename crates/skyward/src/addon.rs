@@ -67,7 +67,7 @@ pub struct Run {
 impl Run {
     /// Start what `found` says to start, with `args`, in a chroot of its own
     /// folder, given as much of the phone as its `main.json` allows.
-    pub fn start(found: &Found, args: &[&str]) -> Result<Run> {
+    pub fn start(found: &Found, args: &[&str], config: &std::collections::BTreeMap<String, String>) -> Result<Run> {
         let manifest = found.manifest.as_ref().ok_or_else(|| anyhow!("{} does not say what to start", found.at.display()))?;
         let entry = found.at.join(&manifest.entry);
         // Said as the module's own root sees it: what is started is looked
@@ -82,6 +82,16 @@ impl Run {
         let root = CString::new(found.at.as_os_str().as_bytes()).context("the folder's path holds a zero")?;
         let mut command = Command::new(&inside);
         command.args(args);
+        // The values the owner set on the module's own page travel as
+        // environment variables, named for the settings the module declared.
+        // A module that declares nothing gets none of them.
+        // A setting left untouched still reaches the module as the value
+        // its manifest calls the default; otherwise a downloader with no
+        // address typed would read nothing at all.
+        for field in &manifest.config {
+            let value = config.get(&field.key).map_or(field.default.as_str(), String::as_str);
+            command.env(format!("SKYWARD_{}", field.key.to_ascii_uppercase()), value);
+        }
         // What it prints is read line by line, and what it prints to its
         // error comes to the same place: a module that fails says why there.
         command.stdin(Stdio::null()).stdout(Stdio::piped());
@@ -178,6 +188,17 @@ fn entered(root: &CString) -> io::Result<()> {
     if unsafe { libc::dup2(1, 2) } < 0 {
         return Err(io::Error::last_os_error());
     }
+    // A module runs as root only to reach what the phone gave it. It has
+    // no reason to leave its own root or to change what was bound in:
+    // taking these out of the bounding set means the exec that follows
+    // cannot chroot through /proc/1/root or remount sdcard writable, so
+    // the access its manifest declares is the access it actually gets.
+    for name in ["SYS_CHROOT", "SYS_ADMIN"] {
+        let cap = skyward_config::capability(name).expect("a capability the kernel knows");
+        if unsafe { libc::prctl(libc::PR_CAPBSET_DROP, cap as libc::c_ulong, 0, 0, 0) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
     Ok(())
 }
 
@@ -188,7 +209,7 @@ fn entered(root: &CString) -> io::Result<()> {
 fn prepare(root: &Path, access: Access, bound: &mut Vec<PathBuf>) -> Result<()> {
     let tmp = root.join("tmp");
     fs::create_dir_all(&tmp).with_context(|| format!("make {}", tmp.display()))?;
-    mount_tmpfs(&tmp)?;
+    mount_tmpfs(&tmp, false)?;
     bound.push(tmp);
     make_dev(root, bound)?;
     for name in BOUND {
@@ -257,7 +278,9 @@ fn give_file(root: &Path, from: &Path, name: &str, bound: &mut Vec<PathBuf>) -> 
 fn make_dev(root: &Path, bound: &mut Vec<PathBuf>) -> Result<()> {
     let dev = root.join("dev");
     fs::create_dir_all(&dev).with_context(|| format!("make {}", dev.display()))?;
-    mount_tmpfs(&dev)?;
+    // The four device nodes below are made here, so this memory must
+    // allow devices; the other two memories carry no nodes.
+    mount_tmpfs(&dev, true)?;
     bound.push(dev.clone());
     for (name, major, minor) in MADE {
         let at = dev.join(name);
@@ -269,23 +292,18 @@ fn make_dev(root: &Path, bound: &mut Vec<PathBuf>) -> Result<()> {
     }
     let shm = dev.join("shm");
     fs::create_dir_all(&shm).with_context(|| format!("make {}", shm.display()))?;
-    mount_tmpfs(&shm)?;
+    mount_tmpfs(&shm, false)?;
     bound.push(shm);
     Ok(())
 }
 
-fn mount_tmpfs(at: &Path) -> Result<()> {
+fn mount_tmpfs(at: &Path, devices: bool) -> Result<()> {
     let at_c = CString::new(at.as_os_str().as_bytes()).context("a path holds a zero")?;
     let kind = CString::new("tmpfs").expect("a name holds no zero");
     let options = CString::new("mode=755").expect("an option holds no zero");
+    let flags = libc::MS_NOSUID | if devices { 0 } else { libc::MS_NODEV };
     let went = unsafe {
-        libc::mount(
-            kind.as_ptr(),
-            at_c.as_ptr(),
-            kind.as_ptr(),
-            libc::MS_NOSUID | libc::MS_NODEV,
-            options.as_ptr().cast(),
-        )
+        libc::mount(kind.as_ptr(), at_c.as_ptr(), kind.as_ptr(), flags, options.as_ptr().cast())
     };
     if went != 0 {
         return Err(io::Error::last_os_error()).with_context(|| format!("mount memory at {}", at.display()));
@@ -376,12 +394,12 @@ pub struct Session {
 #[cfg(target_os = "android")]
 impl Session {
     /// Run the module called `id`, telling the page what it prints.
-    pub fn start(id: String, args: Vec<String>) -> Result<Session> {
+    pub fn start(id: String, args: Vec<String>, config: std::collections::BTreeMap<String, String>) -> Result<Session> {
         let pid = Arc::new(AtomicI32::new(0));
         let stopping = Arc::new(AtomicBool::new(false));
         let (mine, stop) = (Arc::clone(&pid), Arc::clone(&stopping));
         let worker = skyward_sys::worker::Worker::start("module", move |tell| {
-            telling(&id, &args, &mine, &stop, &tell);
+            telling(&id, &args, &config, &mine, &stop, &tell);
         })?;
         Ok(Session { pid, stopping, worker })
     }
@@ -422,7 +440,7 @@ impl Drop for Session {
 /// What the module's thread does: start it, read what it prints, and read
 /// the picture it left once it has ended.
 #[cfg(target_os = "android")]
-fn telling(id: &str, args: &[String], pid: &AtomicI32, stopping: &AtomicBool, tell: &skyward_sys::worker::Teller<Telling>) {
+fn telling(id: &str, args: &[String], config: &std::collections::BTreeMap<String, String>, pid: &AtomicI32, stopping: &AtomicBool, tell: &skyward_sys::worker::Teller<Telling>) {
     let found = match find(id) {
         Ok(found) => found,
         Err(e) => {
@@ -439,7 +457,7 @@ fn telling(id: &str, args: &[String], pid: &AtomicI32, stopping: &AtomicBool, te
     let _ = fs::remove_file(&picture);
     let _ = fs::remove_file(&shared);
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
-    let mut started = match Run::start(&found, &words) {
+    let mut started = match Run::start(&found, &words, config) {
         Ok(run) => run,
         Err(e) => {
             tell.tell(Telling::Line(format!("{e:#}")));
@@ -546,7 +564,7 @@ pub fn run(id: &str, args: &[String]) -> Result<()> {
         skyward_addon::State::Broken(why) => bail!("{id} cannot be run: {why}"),
     }
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let mut run = Run::start(&found, &args)?;
+    let mut run = Run::start(&found, &args, &std::collections::BTreeMap::new())?;
     // Said to the kernel log as well as to the terminal: a module that takes
     // the computer's link with it leaves nothing on a pipe, but the kernel
     // log outlives it.

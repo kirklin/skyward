@@ -149,8 +149,17 @@ pub struct State {
     pub addons: Option<Vec<skyward_addon::Found>>,
     /// The ids of modules the owner turned off; the rest are on.
     pub addons_off: std::collections::BTreeSet<String>,
+    /// What the owner set for each module, by the module's id and then
+    /// the name the module gave the setting.
+    pub addons_values: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
     /// The module the module page shows, by its place among those found.
     pub module_open: Option<usize>,
+    /// Whether the menu under the module's actions row is open.
+    pub module_menu: bool,
+    /// The setting of the module whose value the keyboard is typing.
+    pub config_field: Option<(String, String)>,
+    /// Where keys go on a config page before a field was picked: nowhere.
+    pub module_scratch: String,
     /// Whether a package is being chosen to be put beside the recovery as a
     /// module, rather than to be installed.
     pub importing: bool,
@@ -228,6 +237,9 @@ pub struct State {
     /// The WLAN, as the runtime last told it; none on a phone whose WLAN the
     /// recovery does not bring up.
     pub wlan: Option<Wlan>,
+    /// Who the credits page names: the local list until GitHub answers,
+    /// then the repository's contributors when it can be reached.
+    pub contributors: Vec<skyward_net::github::Contributor>,
     /// The network the password page is for, and what is typed there.
     pub joining: Option<Network>,
     /// The network the details page is of, as it was found.
@@ -313,7 +325,11 @@ impl Default for State {
             systems: None,
             addons: None,
             addons_off: std::collections::BTreeSet::new(),
+            addons_values: std::collections::BTreeMap::new(),
             module_open: None,
+            module_menu: false,
+            config_field: None,
+            module_scratch: String::new(),
             importing: false,
             addon_job: None,
             module_run: None,
@@ -346,6 +362,13 @@ impl Default for State {
             part_work: None,
             update: Standing::None,
             wlan: None,
+            contributors: skyward_net::github::FALLBACK_CONTRIBUTORS
+                .iter()
+                .map(|(name, handle)| skyward_net::github::Contributor {
+                    name: (*name).to_string(),
+                    handle: (*handle).to_string(),
+                })
+                .collect(),
             joining: None,
             details: None,
             adding: None,

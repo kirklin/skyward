@@ -6,7 +6,7 @@ use super::*;
 /// Which sidebar root entry owns `screen`, for highlighting the active item.
 pub(super) fn sidebar_section(screen: Screen, restore_job: bool) -> Option<Screen> {
     match screen {
-        Screen::About | Screen::Specs | Screen::License | Screen::FontLicense => Some(Screen::About),
+        Screen::About | Screen::Credits | Screen::Specs | Screen::License | Screen::FontLicense => Some(Screen::About),
         Screen::Update => Some(Screen::Update),
         Screen::Slot => Some(Screen::Slot),
         Screen::Systems => Some(Screen::Systems),
@@ -38,7 +38,9 @@ pub(super) fn sidebar_section(screen: Screen, restore_job: bool) -> Option<Scree
         | Screen::TimeZone
         | Screen::TimeZones(_)
         | Screen::SkywardUpdate => Some(Screen::Settings),
-        Screen::Reboot => Some(Screen::Reboot),
+        Screen::Reboot | Screen::VerifiedBoot => Some(Screen::Reboot),
+        Screen::KernelSu => Some(Screen::Advanced),
+        Screen::Modules | Screen::Module => Some(Screen::Advanced),
         Screen::Home | Screen::Search | Screen::Fastboot | Screen::CantStart | Screen::Unhandled => None,
     }
 }
@@ -958,16 +960,23 @@ mod tests {
         // Step down Sidebar to its last item (Reboot); verify off-screen scroll behavior as well.
         for ms in 1..=30u64 {
             press(&mut app, Key::VolumeDown, 120 + ms * 10);
-            if app.focus_pane() == Pane::Sidebar && app.lit().map(|s| s.stop) == Some(Stop::Hit(Action::Open(Screen::Reboot))) {
+            if app.focus_pane() == Pane::Sidebar && app.lit().map(|s| s.stop) == Some(Stop::Hit(Action::Open(Screen::Credits))) {
                 break;
             }
         }
-        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::Open(Screen::Reboot))));
+        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::Open(Screen::Credits))));
         app.tick(3000);
         let tb_scroll = app.split.as_ref().unwrap().scroll;
 
         // Stepping past the bottom of Sidebar crosses into Detail, and VolumeUp crosses back.
-        press(&mut app, Key::VolumeDown, 3100);
+        // Our Credits entry adds one more sidebar item, so step until the
+        // focus actually crosses rather than assuming a single press.
+        for ms in 1..=5u64 {
+            if app.focus_pane() == Pane::Detail {
+                break;
+            }
+            press(&mut app, Key::VolumeDown, 3100 + ms * 10);
+        }
         assert_eq!(app.focus_pane(), Pane::Detail);
         assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::Open(Screen::Specs))));
         assert!(app.light_on(Pane::Sidebar, tb_scroll).is_none());
@@ -975,7 +984,7 @@ mod tests {
 
         press(&mut app, Key::VolumeUp, 3200);
         assert_eq!(app.focus_pane(), Pane::Sidebar);
-        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::Open(Screen::Reboot))));
+        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::Open(Screen::Credits))));
 
         // Navigate back up to Settings in Sidebar and activate it with Power.
         for ms in 1..=20u64 {
@@ -1052,12 +1061,12 @@ mod tests {
         short.compose(&mut short_out, &f, &i, "12:00", 0);
         for ms in 1..=30u64 {
             press(&mut short, Key::VolumeDown, ms * 10);
-            if short.focus_pane() == Pane::Sidebar && short.lit().map(|s| s.stop) == Some(Stop::Hit(Action::Open(Screen::Reboot))) {
+            if short.focus_pane() == Pane::Sidebar && short.lit().map(|s| s.stop) == Some(Stop::Hit(Action::Open(Screen::Credits))) {
                 break;
             }
         }
         short.tick(3000);
-        assert_eq!(lit(&mut short, &f, &i), Some(Stop::Hit(Action::Open(Screen::Reboot))));
+        assert_eq!(lit(&mut short, &f, &i), Some(Stop::Hit(Action::Open(Screen::Credits))));
         let reboot = short.lit().unwrap();
         let scroll = short.split.as_ref().unwrap().scroll;
         assert!(scroll > 0.0, "short split sidebar scrolled to reveal Reboot");

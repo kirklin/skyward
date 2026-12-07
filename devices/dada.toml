@@ -137,3 +137,12 @@ logs = [
     "/data/vendor/tombstones",
     "/data/vendor/wlan_logs",
 ]
+
+# Which kernel module interfaces the image carries KernelSU's modules for.
+# This phone's kernel calls itself 6.6.118-android15-8-gf72a02f47f4b-…, of
+# `android15-6.6`, and a release moves a kernel along its own version rather
+# than to another interface, so one module per implementation is all this
+# phone will ever load. Carrying every interface would put 3.9 MiB of the
+# partition into modules for phones this image will never run on.
+[ksu]
+interfaces = ["android15-6.6"]

@@ -306,8 +306,15 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
         Row::new(l.pick(texts::page::ADVANCED)).icon(SLATE, Icon::More),
         Row::new(l.pick(texts::page::SETTINGS)).icon(SLATE, Icon::Gear),
         Row::new(l.pick(texts::page::REBOOT)).icon(ORANGE, Icon::Power).trail(Trail::Value(target)),
+        Row::new(l.pick(texts::credits::TITLE)).icon(BLUE, Icon::Globe),
     ], system_active);
-    out.extend(hits(&system.rows, &system_screens.map(Action::Open)));
+    out.extend(hits(&system.rows, &[
+        Action::Open(Screen::Wipe),
+        Action::Open(Screen::Advanced),
+        Action::Open(Screen::Settings),
+        Action::Open(Screen::Reboot),
+        Action::Open(Screen::Credits),
+    ]));
     // However little it holds, the page scrolls far enough to fold its bar
     // away.
     let height = fitted(t, system.bottom).max(t.m.h + fold.span.ceil() as u32);
@@ -484,18 +491,6 @@ pub fn mount(cx: &Ctx) -> Frame {
 /// the one who wrote it, whose copyright the licence keeps.
 const AUTHOR: &str = "© 2026 Kirk Lin";
 
-/// Who has helped the recovery be what it is, each with the name they go
-/// by on GitHub: the one who wrote it, the one who made this build, and
-/// those whose work went in of its own.
-const HELPED: [(&str, &str); 6] = [
-    ("Kirk Lin", "@kirklin"),
-    ("Furry新空", "@FurryXinkong"),
-    ("CGl123", "@CGl123"),
-    ("yinshibai", "@Dingtaiqi"),
-    ("lingdianshiren", "@ldsrwu"),
-    ("GeekerKuan", "@GeekerKuan"),
-];
-
 /// About this device, modelled on the stock「我的设备」: the wordmark, the
 /// version and its author over a moving colour field, and the summary,
 /// hardware and link cards scrolling over it. Only the cards are drawn
@@ -590,7 +585,7 @@ fn credits_cards(cx: &Ctx, c: &mut Canvas) -> (Vec<Hit>, f32, f32) {
     let tone = Tone::hero(t);
     let top = m.dp(490.7);
     let said = widgets::footnote(c, t, f, top - m.dp(10.0), l.pick(texts::credits::THANKS));
-    let rows: Vec<Row> = HELPED.iter().map(|(name, handle)| Row::new(name).subtitle(handle).trail(Trail::None)).collect();
+    let rows: Vec<Row> = cx.state.contributors.iter().map(|p| Row::new(&p.name).subtitle(&p.handle).trail(Trail::None)).collect();
     let list = widgets::list_toned(c, t, f, said + m.card_gap, &rows, &tone);
     let bottom = list.bottom;
     (Vec::new(), top, bottom)
@@ -1534,6 +1529,14 @@ fn keyboard_hits(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, enter: &str, o
     let keys = widgets::keyboard(c, t, f, s.lang, top, s.layer, s.key_held(), enter);
     out.extend(keys.into_iter().map(|(rect, cap)| Hit { rect, action: Action::Type(cap) }));
     top
+}
+
+/// The same keyboard in a strip held at the foot of a long page, so a
+/// module's settings can be typed into the module's own page.
+fn keyboard_dock(t: &Theme, f: &Fonts, s: &State, enter: &str) -> Dock {
+    let mut c = Canvas::new(t.m.w, widgets::keyboard_height(t) as u32);
+    let keys = widgets::keyboard(&mut c, t, f, s.lang, 0.0, s.layer, s.key_held(), enter);
+    Dock { canvas: c, hits: keys.into_iter().map(|(rect, cap)| Hit { rect, action: Action::Type(cap) }).collect() }
 }
 
 /// Finding a feature or partition: the field where the title would be, the
@@ -3414,14 +3417,16 @@ pub fn slot(cx: &Ctx) -> Frame {
 /// next, and restarts into it. Under them, the second system, and removing
 /// it.
 /// The modules put beside the recovery: what each says it is, what Skyward
-/// makes of it, and the way to put another one there. Nothing on this page
-/// runs one: a module is opened on its own page.
+/// makes of it, and the way to put another one there. Tapping a module opens
+/// its page; holding its row opens what can be done with it, as in the file
+/// manager.
 pub fn modules(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let mut c = long_page(cx);
     let top = t.m.content_top;
     let mut y = top;
     let mut out = Vec::new();
+    let mut rows: Vec<Rect> = Vec::new();
     if !s.data.storage_open() {
         y = widgets::footnote(&mut c, t, f, y - t.m.dp(10.0), l.pick(texts::modules::LOCKED));
     } else {
@@ -3443,14 +3448,15 @@ pub fn modules(cx: &Ctx) -> Frame {
                         if found.builtin { format!("{} · {}", l.pick(texts::modules::BUILTIN), note) } else { note }
                     })
                     .collect();
-                let rows: Vec<Row> = found
+                let listed: Vec<Row> = found
                     .iter()
                     .zip(notes.iter())
                     .map(|(found, note)| {
                         Row::new(found.manifest.as_ref().map_or_else(|| found.name(), |m| m.name.as_str())).subtitle(note)
                     })
                     .collect();
-                let list = widgets::list(&mut c, t, f, y, &rows);
+                let list = widgets::list(&mut c, t, f, y, &listed);
+                rows = list.rows.clone();
                 let acts: Vec<Action> = (0..found.len()).map(Action::OpenModule).collect();
                 out.extend(hits(&list.rows, &acts));
                 y = list.bottom;
@@ -3474,79 +3480,95 @@ pub fn modules(cx: &Ctx) -> Frame {
         y = row.bottom;
     }
     let hint = widgets::footnote(&mut c, t, f, y + t.m.card_gap, l.pick(texts::modules::HINT));
-    Frame::new(t, fit(c, t, hint), out, l.pick(texts::modules::TITLE), top)
+    let mut bottom = hint;
+    // Taking a module away is confirmed here, where the menu that asked
+    // for it lies.
+    if s.asking_delete {
+        let (label, danger) = confirm_label(Confirm::RemoveModule, s);
+        let track = widgets::confirm(&mut c, t, f, bottom + t.m.dp(24.0), label, danger, s.confirm);
+        out.push(Hit { rect: track, action: Action::Confirm(Confirm::RemoveModule) });
+        bottom = track.y + track.h;
+    }
+    // The menu from a held row is the only thing that answers a touch:
+    // a touch off it closes it, as the protection list on WLAN does.
+    if s.module_menu
+        && let Some(i) = s.module_open
+        && let (Some(rect), Some(found)) = (rows.get(i), s.addons.as_ref().and_then(|found| found.get(i)))
+    {
+        let mut picks: Vec<(&str, Action)> = Vec::new();
+        picks.push((l.pick(if s.addons_off.contains(found.name()) { texts::modules::TURN_ON } else { texts::modules::TURN_OFF }), Action::ToggleModule));
+        if !found.builtin {
+            picks.push((l.pick(texts::modules::REMOVE), Action::AskDelete));
+        }
+        let names: Vec<&str> = picks.iter().map(|(name, _)| *name).collect();
+        let actions: Vec<Action> = picks.into_iter().map(|(_, action)| action).collect();
+        let held = actions.iter().position(|a| s.held == Some(*a));
+        let rects = widgets::choices(&mut c, t, f, *rect, &names, None, held);
+        out.clear();
+        out.push(Hit { rect: Rect::new(0.0, 0.0, t.m.w as f32, t.m.h as f32), action: Action::CloseModuleMenu });
+        out.extend(hits(&rects, &actions));
+    }
+    Frame::new(t, fit(c, t, bottom), out, l.pick(texts::modules::TITLE), top)
 }
 
-/// One module: what it says of itself, who wrote it against which
-/// interface, how much of the phone it may reach, what it says while it
-/// runs and the picture it leaves, and the way to take it away, whole folder
-/// and all.
+/// One module: the settings it declared, what it says while it runs and
+/// the picture it leaves. What can be done with it is held from the list.
 pub fn module(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let m = &t.m;
     let mut c = long_page(cx);
-    let top = t.m.content_top;
+    let top = m.content_top;
     let mut out = Vec::new();
     let mut y = top;
     let Some(found) = s.addon_shown() else {
-        let said = widgets::footnote(&mut c, t, f, y - t.m.dp(10.0), l.pick(texts::modules::GONE));
+        let said = widgets::footnote(&mut c, t, f, y - m.dp(10.0), l.pick(texts::modules::GONE));
         return Frame::new(t, fit(c, t, said), out, l.pick(texts::modules::TITLE), top);
     };
     let name = found.title();
-    let mut said = Vec::new();
-    if found.builtin {
-        said.push(l.pick(texts::modules::BUILTIN).to_string());
-    }
-    if let Some(manifest) = &found.manifest {
-        if !manifest.description.is_empty() {
-            said.push(manifest.description.clone());
-        }
-        let mut by = manifest.version.clone();
-        if !manifest.author.is_empty() {
-            if !by.is_empty() {
-                by.push_str(" · ");
-            }
-            by.push_str(&manifest.author);
-        }
-        if !by.is_empty() {
-            said.push(by);
-        }
-    }
+    let id = found.name().to_string();
+    // A module broken beyond loading still says why; the rest of what it
+    // says of itself is already on its row in the list.
     if let skyward_addon::State::Broken(why) = &found.state {
-        said.push(format!("{}: {why}", l.pick(texts::modules::BROKEN)));
+        y = widgets::footnote(&mut c, t, f, y, &format!("{}: {why}", l.pick(texts::modules::BROKEN)));
     }
-    for line in &said {
-        y = widgets::footnote(&mut c, t, f, y, line);
+    // The settings the module declared sit here, on its own page, with no
+    // further page to open; the keyboard is held at the foot of this one.
+    let fields = found.manifest.iter().flat_map(|manifest| manifest.config.iter().cloned()).collect::<Vec<_>>();
+    let values = s.addons_values.get(&id).cloned().unwrap_or_default();
+    let mut caret = None;
+    for (i, field) in fields.iter().enumerate() {
+        y = widgets::section(&mut c, t, f, y, &field.label);
+        let value = values.get(&field.key).map_or(field.default.as_str(), String::as_str);
+        let (below, drawn) = widgets::text_field(&mut c, t, f, y, value);
+        out.push(Hit {
+            rect: Rect::new(m.margin, y, m.w as f32 - m.margin * 2.0, m.dp(56.0)),
+            action: Action::TypeConfig(i),
+        });
+        if s.config_field.as_ref().is_some_and(|(which, key)| which == &id && key == &field.key) {
+            caret = Some(drawn);
+        }
+        y = below + m.card_gap;
     }
-    if let Some(manifest) = &found.manifest {
-        let reached = match manifest.access {
-            skyward_addon::Access::Readonly => l.pick(texts::modules::ACCESS_READONLY),
-            skyward_addon::Access::Data => l.pick(texts::modules::ACCESS_DATA),
-            skyward_addon::Access::Full => l.pick(texts::modules::ACCESS_FULL),
-        };
-        y = widgets::footnote(&mut c, t, f, y, reached);
-    }
-    let is_off = s.addons_off.contains(found.name());
-    y = widgets::footnote(&mut c, t, f, y, l.pick(if is_off { texts::modules::OFF } else { texts::modules::ON }));
     // What it says while it runs, and the picture it leaves the page: the
     // only two things Skyward reads of a module's work.
     if let Some(run) = &s.module_run {
         if run.lines.is_empty() {
             let said = if run.ended.is_some() { l.pick(texts::modules::NOTHING).to_string() } else { l.pick(texts::modules::RUNNING).to_string() };
-            y = widgets::footnote(&mut c, t, f, y + t.m.card_gap, &said);
+            y = widgets::footnote(&mut c, t, f, y + m.card_gap, &said);
         } else {
-            y = widgets::paragraph(&mut c, t, f, y + t.m.card_gap, &run.lines.join("\n"));
+            y = widgets::paragraph(&mut c, t, f, y + m.card_gap, &run.lines.join("\n"));
         }
         if let Some(picture) = &run.picture {
             let drawn = picture.as_ref().map_err(Clone::clone).and_then(|png| Canvas::read_png(png).map_err(|e| format!("{e:#}")));
             match drawn {
                 Ok(picture) => {
-                    let across = (t.m.w as f32 - t.m.margin * 2.0) as u32;
+                    let across = (m.w as f32 - m.margin * 2.0) as u32;
                     let down = ((picture.h as u64 * across as u64) / picture.w.max(1) as u64) as u32;
                     let picture = if picture.w == across { picture } else { picture.scaled(across, down) };
-                    c.lay(&picture, t.m.margin as i32, (y + t.m.card_gap) as i32, 1.0);
-                    y += picture.h as f32 + t.m.card_gap;
+                    c.lay(&picture, m.margin as i32, (y + m.card_gap) as i32, 1.0);
+                    y += picture.h as f32 + m.card_gap;
                 }
-                Err(why) => y = widgets::footnote(&mut c, t, f, y + t.m.card_gap, &texts::modules::drawn_failed(l, &why)),
+                Err(why) => y = widgets::footnote(&mut c, t, f, y + m.card_gap, &texts::modules::drawn_failed(l, &why)),
             }
         }
         if let Some(end) = run.ended {
@@ -3555,31 +3577,12 @@ pub fn module(cx: &Ctx) -> Frame {
                 Ended::Code(code) => texts::modules::ended_with(l, code),
                 Ended::Stopped => l.pick(texts::modules::STOPPED).to_string(),
             };
-            y = widgets::footnote(&mut c, t, f, y + t.m.card_gap, &said);
+            y = widgets::footnote(&mut c, t, f, y + m.card_gap, &said);
         }
     }
-    // The switch is offered to every module, including the ones the image
-    // carries: an owner may turn those off though they cannot delete them.
-    let switch = if is_off { texts::modules::TURN_ON } else { texts::modules::TURN_OFF };
-    let rows = [Row::new(l.pick(switch)).trail(Trail::None)];
-    let list = widgets::list(&mut c, t, f, y + t.m.card_gap, &rows);
-    out.extend(hits(&list.rows, &[Action::ToggleModule]));
-    y = list.bottom;
-    // What the image carries is not the owner's to take away.
-    if !found.builtin {
-        let rows = [Row::new(l.pick(texts::modules::REMOVE)).tint(t.pal.danger).trail(Trail::None)];
-        let list = widgets::list(&mut c, t, f, y + t.m.card_gap, &rows);
-        out.extend(hits(&list.rows, &[Action::AskDelete]));
-        y = list.bottom;
-    }
-    if s.asking_delete {
-        let (label, danger) = confirm_label(Confirm::RemoveModule, cx.state);
-        let track = widgets::confirm(&mut c, t, f, y + t.m.dp(24.0), label, danger, s.confirm);
-        out.push(Hit { rect: track, action: Action::Confirm(Confirm::RemoveModule) });
-        y = track.y + track.h;
-    }
-    let note = widgets::footnote(&mut c, t, f, y + t.m.card_gap, &name);
-    Frame::new(t, fit(c, t, note), out, l.pick(texts::modules::TITLE), top)
+    let note = widgets::footnote(&mut c, t, f, y + m.card_gap, &name);
+    let dock = s.config_field.is_some().then(|| keyboard_dock(t, f, s, l.pick(texts::common::DONE)));
+    Frame { dock, caret, ..Frame::new(t, fit(c, t, note), out, l.pick(texts::modules::TITLE), top) }
 }
 
 pub fn systems(cx: &Ctx) -> Frame {

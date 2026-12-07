@@ -401,6 +401,7 @@ mod tests {
             version: String::new(),
             api_version: skyward_addon::API_VERSION,
             capabilities: vec!["open:picture".into()],
+            config: vec![],
             access: skyward_addon::Access::Readonly,
             entry: "view".into(),
             author: String::new(),
@@ -424,6 +425,68 @@ mod tests {
         app.set_files("/sdcard".into(), Ok(vec![entry("a.png", FileKind::File)]), LISTED);
         tap(&mut app, &f, &i, Action::OpenEntry(0));
         assert_eq!(app.screen(), Screen::FileInfo, "a module off falls back to the default opening");
+    }
+
+    #[test]
+    fn a_module_is_held_on_the_list_for_its_actions_and_typed_on_its_page() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        let manifest = skyward_addon::Manifest {
+            id: "download".into(),
+            name: "Link downloader".into(),
+            description: String::new(),
+            version: String::new(),
+            api_version: skyward_addon::API_VERSION,
+            capabilities: vec!["download".into()],
+            config: vec![skyward_addon::ConfigField {
+                key: "url".into(),
+                label: "Address".into(),
+                default: String::new(),
+            }],
+            access: skyward_addon::Access::Data,
+            entry: "download".into(),
+            author: String::new(),
+            license: String::new(),
+        };
+        app.set_addons(vec![skyward_addon::Found {
+            at: "/system/skyward/module/download".into(),
+            manifest: Some(manifest),
+            state: skyward_addon::State::Ready,
+            builtin: true,
+        }]);
+        app.state.data = crate::app::Data::Open;
+        tap(&mut app, &f, &i, Action::Open(Screen::Modules));
+
+        // Holding the row on the list opens what can be done with the
+        // module, right there on the list rather than on its own page.
+        let (x, y) = spot(&mut app, &f, &i, Action::OpenModule(0));
+        app.touch(Touch::Down(x, y), &f, 1000);
+        assert_eq!(app.deadline(1000), Some(1090), "the row darkens first");
+        assert!(app.tick(1000 + LONG_PRESS_MS - 1).is_empty());
+        assert_eq!(app.tick(1000 + LONG_PRESS_MS), vec![Effect::Haptic], "held long enough, it opens with a tap of the motor");
+        assert!(app.state.module_menu, "the menu is open");
+        assert_eq!(app.screen(), Screen::Modules, "the menu stays on the list");
+        assert!(app.touch(Touch::Up, &f, 1500).is_empty(), "lifting does not open the module as well");
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().any(|h| h.action == Action::ToggleModule), "the menu turns the module on or off");
+        assert!(frame.hits.iter().all(|h| h.action != Action::AskDelete), "a built-in module cannot be deleted");
+
+        // Tapping the module opens its page, where its setting is already
+        // there to type into: no separate settings page.
+        tap(&mut app, &f, &i, Action::CloseModuleMenu);
+        tap(&mut app, &f, &i, Action::OpenModule(0));
+        assert_eq!(app.screen(), Screen::Module);
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().any(|h| h.action == Action::TypeConfig(0)), "the setting is on the module's page");
+        assert!(frame.hits.iter().all(|h| h.action != Action::ModuleMenu(0) && h.action != Action::ToggleModule), "nothing to hold on the module's page");
+
+        tap(&mut app, &f, &i, Action::TypeConfig(0));
+        tap(&mut app, &f, &i, Action::Type(Cap::Char('h')));
+        tap(&mut app, &f, &i, Action::Type(Cap::Char('i')));
+        assert_eq!(app.state.addons_values.get("download").and_then(|v| v.get("url")).map(String::as_str), Some("hi"), "what was typed is kept under the module and setting");
+        tap(&mut app, &f, &i, Action::Type(Cap::Enter));
+        assert!(app.state.config_field.is_none(), "return folds the keyboard away");
+        assert_eq!(app.screen(), Screen::Module, "still on the module's page");
     }
 
     #[test]

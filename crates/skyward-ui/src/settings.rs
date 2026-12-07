@@ -94,6 +94,9 @@ pub struct Settings {
 pub struct Addons {
     /// The ids of modules that are off.
     pub off: Vec<String>,
+    /// What the owner set, by module id and then by the setting's name.
+    #[serde(default)]
+    pub values: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
 }
 
 /// The install page's options.
@@ -298,7 +301,7 @@ impl Settings {
             vibration: state.vibration,
             file_transfer: state.file_transfer,
             wlan: Wlan { on: state.wlan_on },
-            addons: Addons { off: state.addons_off.iter().cloned().collect() },
+            addons: Addons { off: state.addons_off.iter().cloned().collect(), values: state.addons_values.clone() },
             install: Install { check_signature: state.check_signature, keep_recovery: state.keep_recovery },
             backup: Backup {
                 parts: names(&state.backup, &PARTS),
@@ -366,6 +369,7 @@ impl Settings {
         state.file_transfer = self.file_transfer;
         state.wlan_on = self.wlan.on;
         state.addons_off = self.addons.off.iter().cloned().collect();
+        state.addons_values = self.addons.values.clone();
         state.check_signature = self.install.check_signature;
         state.keep_recovery = self.install.keep_recovery;
         state.backup = picked(&self.backup.parts, &PARTS);
@@ -570,6 +574,18 @@ mod tests {
         assert_eq!(state.system_zone, None, "a zone the recovery carries no rules for");
         assert_eq!(state.backup, [true, false, false, false, false], "a part this version has not is left out");
         assert_eq!(state.logs, [false, true]);
+    }
+
+    #[test]
+    fn a_modules_settings_come_back_from_the_file() {
+        let mut state = State::default();
+        state.addons_values.insert("download".into(), [("url".to_string(), "https://example.com/x.zip".to_string())].into_iter().collect());
+        let text = Settings::of(&state).text();
+        let back = Settings::read(&text).unwrap();
+        let mut restored = State::default();
+        back.apply(&mut restored);
+        assert_eq!(restored.addons_values, state.addons_values, "what was typed on the module's page comes back");
+        assert!(!restored.addons_values.contains_key("view"), "a module with no setting stays out of the file");
     }
 
     #[test]

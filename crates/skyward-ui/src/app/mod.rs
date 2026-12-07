@@ -317,6 +317,14 @@ pub enum Action {
     OpenModule(usize),
     /// Turn the module the page shows on or off.
     ToggleModule,
+    /// Open the small menu of things to do with the module at this place
+    /// among those found.
+    ModuleMenu(usize),
+    /// Close the small menu, doing nothing.
+    CloseModuleMenu,
+    /// Type into one setting of the module shown, by its place among the
+    /// settings that module declared.
+    TypeConfig(usize),
     /// Choose a package to put beside the recovery as a module.
     ImportAddon,
     /// Tick or untick a part of the backup being restored.
@@ -673,6 +681,9 @@ pub enum Effect {
     /// Ask GitHub for Skyward's newest release, telling what it answered
     /// with [`App::skyward_checked`].
     CheckSkyward,
+    /// Ask GitHub for the repository's contributors, telling what it
+    /// answered with [`App::contributors_loaded`].
+    LoadContributors,
     /// Download `build` and write it into the recovery partitions, telling
     /// how it goes with [`App::skyward_progress`] and
     /// [`App::skyward_ended`].
@@ -1343,6 +1354,7 @@ impl App {
         let hero = stack.last().expect("stack non-empty").0 == Screen::About;
         App {
             state: State::default(),
+            pending: None,
             stack,
             frame: None,
             spots: None,
@@ -1536,7 +1548,7 @@ impl App {
         let darkens = self.row_press.map(|p| p.rise).filter(|&rise| rise > now);
         let easing = self.bright.moving(now).then_some(now + BACKLIGHT_STEP_MS);
         let held = match self.drag {
-            Drag::Press { action: Some(Action::OpenEntry(_)), at, .. } => Some(at + LONG_PRESS_MS),
+            Drag::Press { action: Some(Action::OpenEntry(_) | Action::OpenModule(_)), at, .. } => Some(at + LONG_PRESS_MS),
             _ => None,
         };
         let repeat = match self.button {
@@ -1590,6 +1602,14 @@ impl App {
         {
             self.drag = Drag::Held;
             fx.extend(self.held_entry(i));
+        }
+        // A module held in the list opens what can be done with it, as a
+        // held entry of a folder does.
+        if let Drag::Press { action: Some(Action::OpenModule(i)), at, .. } = self.drag
+            && now >= at + LONG_PRESS_MS
+        {
+            self.drag = Drag::Held;
+            fx.extend(self.act(Action::ModuleMenu(i), now));
         }
         if let Some((key, Press::Power { spot: Spot { stop: Stop::Hit(Action::OpenEntry(i)), .. }, at, .. })) = self.button
             && now >= at + LONG_PRESS_MS

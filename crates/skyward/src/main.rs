@@ -307,7 +307,16 @@ fn main() -> Result<()> {
         Cmd::Recovery => recovery(),
         Cmd::Reboot { target } => {
             let p = Power::parse(&target).ok_or_else(|| anyhow!("unknown target {target:?}"))?;
-            skyward_sys::power(p)
+            skyward_sys::power(p)?;
+            // The watchdog that carries a restart through a driver holding
+            // it up lives in the service process. This command leaves at
+            // once, so stay until the restart is done or the watch has
+            // had its say; otherwise a held-up restart is left dark.
+            #[cfg(target_os = "android")]
+            if p != Power::Off {
+                std::thread::sleep(std::time::Duration::from_secs(20));
+            }
+            Ok(())
         }
         Cmd::Avb { by_name, slot } => avb(&by_name, slot),
         Cmd::AvbSet { check, state, by_name, slot, force } => avb_set(&by_name, slot, &check, &state, force),
@@ -602,6 +611,12 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
         && let Err(e) = start_logd(logd)
     {
         skyward_sys::kmsg(&format!("logd not started: {e:#}"))?;
+    }
+    // The programs that use the phone's keys are linked against libraries
+    // the recovery's own folder does not hold, so these are in place before
+    // any of them starts.
+    if let Some(libraries) = &cfg.libraries {
+        place_libraries(libraries)?;
     }
     let services: Vec<Started> = cfg.services.iter().filter(|s| s.runs_on(&props)).cloned().map(Started::from).collect();
     // The drivers ask for their firmware by name, and the kernel looks only

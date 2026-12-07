@@ -223,10 +223,6 @@ fn main() -> Result<()> {
             }
             let read = |p: &PathBuf| std::fs::read(p).with_context(|| format!("read {}", p.display()));
             let device = skyward_config::DeviceConfig::load(&config)?;
-            if device.pack.prune_stock_ui {
-                let freed: usize = STOCK_UI.iter().map(|name| rd.remove(name)).sum();
-                println!("left out the screen the stock recovery drew: {freed} bytes");
-            }
             rd.replace(paths::RECOVERY, read(&binary)?)?;
             // Install scripts look for the commands a stock recovery lacks
             // among its programs, and its unzip there too, a link to ziptool
@@ -328,7 +324,9 @@ fn main() -> Result<()> {
             // below it is refused as a rollback even unlocked.
             let rollback_index = avb::stock_rollback_index(&std::fs::read(&stock).with_context(|| format!("read {}", stock.display()))?)
                 .with_context(|| format!("{} has no vbmeta image the rollback index is read of", stock.display()))?;
-            write(&out, &img, &avb::footed(&bytes, "recovery", size, &Sha256::digest(&bytes), rollback_index)?)
+            let image = avb::footed(&bytes, "recovery", size, &Sha256::digest(&bytes), rollback_index)?;
+            println!("the image fills {} of the partition's {size} bytes, {} are left", bytes.len(), size - bytes.len());
+            write(&out, &img, &image)
         }
         Cmd::Ksu { image, ksu, kmi, flavor, out } => patch_ksu(&image, &ksu, kmi.as_deref(), flavor.as_deref(), out.as_deref()),
         Cmd::Stock { config, package, partition, out } => {
@@ -357,14 +355,6 @@ fn main() -> Result<()> {
 
 /// The partition a recovery is made on, as a full update package names it.
 const RECOVERY: &str = "recovery";
-
-/// The screen the stock recovery drew: the pictures under `res` and the
-/// libraries it loaded. A recovery that draws its own may be tempted to
-/// leave them out, but they are not its alone: the phone shows the stock
-/// screen again on the way back from a restart, and `libpng` is in the chain
-/// the vendor's wpa_supplicant links. Pruning these broke WiFi and left the
-/// screen dark after a restart on the dada, so a device has to ask for it.
-const STOCK_UI: [&str; 4] = ["res", "system/lib64/librecovery_ui.so", "system/lib64/librecovery_ui_ext.so", "system/lib64/libpng.so"];
 
 /// Patch the boot image at `image` with KernelSU, for the kernel module
 /// interface `named` or for the one of the kernel the command runs on: the

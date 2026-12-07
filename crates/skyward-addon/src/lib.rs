@@ -59,6 +59,21 @@ pub enum Access {
     Full,
 }
 
+/// One thing a module lets the owner set on its own page, as its
+/// `main.json` says. The page shows `label`, keeps what is typed under
+/// `key`, and gives it to the module when it is run. A module that says
+/// nothing here has no settings page.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ConfigField {
+    /// The name the value is kept and passed under.
+    pub key: String,
+    /// What the page shows above the value.
+    pub label: String,
+    /// What the value is until the owner puts one there.
+    #[serde(default)]
+    pub default: String,
+}
+
 /// What a module says of itself, read from its `main.json`.
 ///
 /// The names are the module's own: `id` is what Skyward calls it when it
@@ -82,6 +97,9 @@ pub struct Manifest {
     /// What the module offers, in the words Skyward knows.
     #[serde(default)]
     pub capabilities: Vec<String>,
+    /// The settings the owner may change for this module.
+    #[serde(default)]
+    pub config: Vec<ConfigField>,
     /// How much of the phone it is given to read and to write.
     #[serde(default)]
     pub access: Access,
@@ -338,6 +356,18 @@ mod tests {
         assert!(!found.runnable(false), "another interface is not run by itself");
         assert!(found.runnable(true), "the owner may still have it run");
         assert!(found.why().unwrap().contains('7'), "the page can say which interface it wants");
+    }
+
+    #[test]
+    fn a_module_says_what_can_be_set_on_its_page() {
+        let json = r#"{"id":"download","name":"Link downloader","api_version":1,"entry":"download","config":[{"key":"url","label":"Address","default":""}]}"#;
+        let manifest: Manifest = serde_json::from_str(json).unwrap();
+        assert_eq!(manifest.config.len(), 1);
+        assert_eq!(manifest.config[0].key, "url");
+        assert_eq!(manifest.config[0].label, "Address");
+        assert_eq!(manifest.config[0].default, "");
+        let without: Manifest = serde_json::from_str(r#"{"id":"x","name":"X","api_version":1,"entry":"x"}"#).unwrap();
+        assert!(without.config.is_empty(), "a module that says nothing has no settings");
     }
 
     #[test]

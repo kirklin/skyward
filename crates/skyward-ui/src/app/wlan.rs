@@ -113,10 +113,21 @@ impl App {
         Some(WlanMark { level: fmt::signal_level(link.signal), receiving: t.rx > 0, sending: t.tx > 0, speed, unit })
     }
 
-    /// Open the password page for `network`, empty.
+    /// Open the password page for `network`. A network kept from before has
+    /// its password filled in, so a touch meant only to look at it does not
+    /// send an empty password and have the network turned away, which would
+    /// forget the kept password.
     pub(super) fn ask_password(&mut self, network: Network) {
+        let kept = self
+            .state
+            .secrets
+            .networks
+            .iter()
+            .find(|held| held.ssid == network.ssid)
+            .map(|held| held.password.clone())
+            .unwrap_or_default();
         self.state.joining = Some(network);
-        self.state.password.clear();
+        self.state.password = kept;
         self.state.show_password = false;
         self.state.layer = Layer::Letters;
         self.open(Screen::WlanPassword);
@@ -440,6 +451,39 @@ mod tests {
         tap(&mut app, &f, &i, Action::Type(Cap::Enter));
         app.set_wlan(joined("Skyward", Joining::Failed));
         assert!(app.state.secrets.networks.is_empty(), "a password that reached no network is not kept to be tried again");
+    }
+
+    #[test]
+    fn opening_a_kept_networks_password_page_fills_in_what_was_kept() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        let net = network("Skyward", -34, Security::Psk);
+        app.keep_network(net.ssid.clone(), net.name.clone(), net.security, "secret12".into());
+        assert_eq!(app.state.secrets.networks.len(), 1);
+
+        // A touch meant only to look at the network opens its password page.
+        app.ask_password(net.clone());
+        assert_eq!(app.screen(), Screen::WlanPassword);
+        assert_eq!(app.state.password, "secret12", "the kept password is filled in, not cleared");
+
+        // Pressing connect sends the kept password, so the network takes it
+        // and the kept one is not turned away and forgotten.
+        let fx = tap(&mut app, &f, &i, Action::Type(Cap::Enter));
+        assert_eq!(
+            fx,
+            vec![Effect::JoinWlan {
+                ssid: net.ssid.clone(),
+                name: net.name.clone(),
+                security: net.security,
+                password: Secret("secret12".into()),
+            }],
+            "connect uses the kept password"
+        );
+        app.set_wlan(joined("Skyward", Joining::Addressing));
+        assert_eq!(
+            app.state.secrets.networks[0].password, "secret12",
+            "the kept password survives instead of being forgotten"
+        );
     }
 
     #[test]

@@ -22,16 +22,20 @@ const EVERY: Duration = Duration::from_millis(500);
 
 fn main() -> Result<()> {
     let mut words = std::env::args().skip(1);
-    let link = match words.next() {
-        Some(word) => word,
-        // The module's own folder is in the image and cannot be written to,
-        // so the link the owner wants fetched is read from the shared
-        // storage, where they can edit it with the file manager.
-        None => ["/sdcard/Skyward/link.txt", "link.txt"]
-            .iter()
-            .find_map(|at| fs::read_to_string(at).ok().map(|text| text.trim().to_string()))
-            .context("no link: put the address in sdcard/Skyward/link.txt")?,
-    };
+    // The address the owner set on the module's page travels as an
+    // environment variable. A word given to run it with still wins, and so
+    // does a link file written by hand where there is no setting.
+    let setting = std::env::var("SKYWARD_URL").ok().filter(|link| !link.trim().is_empty());
+    let link = words
+        .next()
+        .or(setting)
+        .or_else(|| {
+            ["/sdcard/Skyward/link.txt", "link.txt"]
+                .iter()
+                .find_map(|at| fs::read_to_string(at).ok().map(|text| text.trim().to_string()))
+                .filter(|link| !link.is_empty())
+        })
+        .context("no link: set one on the module's page, or put the address in sdcard/Skyward/link.txt")?;
     if link.is_empty() {
         anyhow::bail!("no address: put one in link.txt, or give one to run it with");
     }

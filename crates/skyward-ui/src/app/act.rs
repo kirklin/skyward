@@ -25,6 +25,15 @@ impl App {
         let l = self.state.lang;
         match action {
             Action::Open(s) => {
+                // The user goes where they asked to go: a page waiting on
+                // the data partition asked for the decrypt page, not them.
+                self.state.decrypt_asked = false;
+                // Every way into the install page is one that wants what
+                // the page installs by itself, but the systems page's, which
+                // says so after.
+                if s == Screen::Install {
+                    self.state.install_second = false;
+                }
                 if s == Screen::Search && self.screen() == Screen::Home && !self.split_active() {
                     // The bar moves up from where it stands unfolded: a
                     // page easing there for the keys gets there at once.
@@ -244,6 +253,7 @@ impl App {
                 return vec![Effect::SetMode { path: self.entry_path(), mode: (mode ^ bit) & 0o7777 }];
             }
             Action::AskDelete => {
+                self.state.module_menu = false;
                 self.state.asking_delete = true;
                 self.state.confirm = 0.0;
                 self.refresh();
@@ -328,9 +338,17 @@ impl App {
             Action::OpenModule(i) => {
                 self.state.module_open = Some(i);
                 self.state.asking_delete = false;
+                self.state.module_menu = false;
+                self.state.config_field = None;
                 self.state.confirm = 0.0;
                 self.state.module_run = None;
-                let id = self.state.addons.as_ref().and_then(|found| found.get(i)).map(|found| (found.name().to_string(), found.state == skyward_addon::State::Ready));
+                // A module the owner turned off opens to say what it is,
+                // but is never run: off is off, however it was reached.
+                let id = self.state.addons.as_ref().and_then(|found| found.get(i)).map(|found| {
+                    let id = found.name().to_string();
+                    let ready = found.state == skyward_addon::State::Ready && !self.state.addons_off.contains(&id);
+                    (id, ready)
+                });
                 self.open(Screen::Module);
                 // A module written for another interface, or one that cannot
                 // be run at all, is opened on what it says of itself alone.
@@ -339,7 +357,32 @@ impl App {
                     _ => return Vec::new(),
                 }
             }
+            Action::ModuleMenu(i) => {
+                self.state.module_open = Some(i);
+                self.state.module_menu = true;
+                self.state.asking_delete = false;
+                self.state.config_field = None;
+                self.row_press = None;
+                self.row_art = None;
+                self.refresh();
+                return if self.state.vibrate { vec![Effect::Haptic] } else { Vec::new() };
+            }
+            Action::CloseModuleMenu => {
+                self.state.module_menu = false;
+                self.refresh();
+            }
+            Action::TypeConfig(i) => {
+                self.state.layer = Layer::Letters;
+                let field = self.state.addon_shown().and_then(|found| {
+                    found.manifest.as_ref().and_then(|manifest| manifest.config.get(i).map(|f| (found.name().to_string(), f.key.clone())))
+                });
+                if let Some(field) = field {
+                    self.state.config_field = Some(field);
+                    self.refresh();
+                }
+            }
             Action::ToggleModule => {
+                self.state.module_menu = false;
                 let id = self.state.addon_shown().map(|found| found.name().to_string());
                 if let Some(id) = id {
                     let off = !self.state.addons_off.contains(&id);
@@ -454,6 +497,8 @@ impl App {
                         let path = self.state.files.inside(&entry.name);
                         self.state.module_open = Some(i);
                         self.state.asking_delete = false;
+                        self.state.module_menu = false;
+                        self.state.config_field = None;
                         self.state.confirm = 0.0;
                         self.state.module_run = None;
                         self.open(Screen::Module);
@@ -729,6 +774,14 @@ impl App {
                     Field::Password => &mut self.state.password,
                 }
             }
+            Screen::Module => {
+                // The module's page draws a keyboard before a field is
+                // picked; keys then have nowhere to go.
+                let Some((id, key)) = self.state.config_field.clone() else {
+                    return &mut self.state.module_scratch;
+                };
+                self.state.addons_values.entry(id).or_default().entry(key).or_default()
+            }
             s => panic!("{s:?} has no text field"),
         }
     }
@@ -736,6 +789,10 @@ impl App {
     /// A key of the on-screen keyboard. A capital lasts one letter; return
     /// opens the first result of a search, and runs a terminal's command.
     fn type_key(&mut self, cap: Cap, now: u64) -> Vec<Effect> {
+        // No field chosen on a module's page means the keys go nowhere.
+        if self.screen() == Screen::Module && self.state.config_field.is_none() {
+            return Vec::new();
+        }
         let (l, layer) = (self.state.lang, self.state.layer);
         match cap {
             Cap::Char(ch) => {
@@ -787,6 +844,13 @@ impl App {
                 // A password the network's protection cannot take is turned
                 // down here; one it can goes, and the WLAN page shows how
                 // joining goes.
+                // A setting the owner typed is kept as typed, and the
+                // keyboard folds away from the module's page.
+                Screen::Module => {
+                    self.state.config_field = None;
+                    self.refresh();
+                    return Vec::new();
+                }
                 Screen::WlanPassword => {
                     let network = self.state.joining.clone().expect("the password page is for a network");
                     match refused(l, network.security, &self.state.password) {

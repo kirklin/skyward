@@ -61,6 +61,13 @@ const TRAFFIC: Duration = Duration::from_secs(1);
 /// How long after the network gave no address it is asked again.
 const RETRY: Duration = Duration::from_secs(10);
 
+/// A start can fail while the chip is still calibrating even after the
+/// interface turned up: the supplicant then starts on an unready driver and
+/// ends at once. A start that fails is tried again a few times, so a boot
+/// that happens to race the calibration recovers on its own.
+const START_RETRY: Duration = Duration::from_secs(2);
+const START_TRIES: u8 = 5;
+
 /// How many times in a row asking for an address may come to nothing before
 /// the network is joined anew: an association that came up wrong is the
 /// likelier cause than a network with no server.
@@ -142,7 +149,7 @@ impl Worker {
         let (inbox, asked) = worker::telling().context("make the WLAN thread's inbox")?;
         let back = inbox.clone();
         let worker = worker::Worker::start("wlan", move |tell| {
-            let mut s = Station { cfg, modules, libraries, servers, state: Wlan::default(), kept, tries: Vec::new(), running: None, back, tell };
+            let mut s = Station { cfg, modules, libraries, servers, state: Wlan::default(), kept, tries: Vec::new(), running: None, start_retry: None, start_tries: 0, back, tell };
             s.run(&asked);
         })?;
         Ok(Worker { inbox, worker })
@@ -247,6 +254,10 @@ struct Station {
     /// chosen, which is not once the phone keeps a network it cannot reach.
     tries: Vec<(Vec<u8>, u8)>,
     running: Option<Running>,
+    /// When a start that failed is tried again, and how many times it has
+    /// been tried since it was asked for.
+    start_retry: Option<Instant>,
+    start_tries: u8,
     /// What a thread asking for an address, or looking how far the
     /// network reaches, answers to: the thread's own inbox.
     back: Teller<Inbox>,
@@ -285,16 +296,26 @@ impl Station {
 
     /// The soonest a timer is due.
     fn next(&self) -> Option<Instant> {
-        let r = self.running.as_ref()?;
-        let poll = matches!(self.state.joined, Some(Joined { stage: Stage::Connected(_), .. })).then(|| r.polled_at + POLL);
-        let count = r.lease.as_ref().map(|_| r.counted.map_or_else(Instant::now, |c| c.at + TRAFFIC));
-        let scan = (r.scans < SCANS).then(|| r.scanned_at.map(|at| at + SCAN_AGAIN)).flatten();
-        [r.lease.as_ref().filter(|_| r.asking.is_none()).map(Held::due), r.retry_at, poll, count, scan].into_iter().flatten().min()
+        let start = self.start_retry;
+        let r = self.running.as_ref();
+        let poll = r.filter(|_| matches!(self.state.joined, Some(Joined { stage: Stage::Connected(_), .. }))).map(|r| r.polled_at + POLL);
+        let count = r.and_then(|r| r.lease.as_ref().map(|_| r.counted.map_or_else(Instant::now, |c| c.at + TRAFFIC)));
+        let scan = r.and_then(|r| (r.scans < SCANS).then(|| r.scanned_at.map(|at| at + SCAN_AGAIN)).flatten());
+        let live = [r.and_then(|r| r.lease.as_ref().filter(|_| r.asking.is_none()).map(Held::due)), r.and_then(|r| r.retry_at), poll, count, scan]
+            .into_iter()
+            .flatten()
+            .min();
+        [start, live].into_iter().flatten().min()
     }
 
     fn command(&mut self, c: Command) {
         match c {
-            Command::On => self.on(),
+            Command::On => {
+                // A fresh request starts the count over; a retry scheduled
+                // by an earlier failure calls on() with the count kept.
+                self.start_tries = 0;
+                self.on();
+            }
             Command::Off => self.off(),
             Command::Scan => {
                 if let Some(r) = &mut self.running {
@@ -334,6 +355,7 @@ impl Station {
         if self.running.is_some() {
             return;
         }
+        self.start_retry = None;
         self.state.power = Power::Starting;
         self.tell.tell(Report::Wlan(self.state.clone()));
         match self.start() {
@@ -344,7 +366,12 @@ impl Station {
             }
             Err(e) => {
                 let _ = skyward_sys::kmsg(&format!("the WLAN did not come up: {e:#}"));
-                self.state.power = Power::Failed(format!("{e:#}"));
+                if self.start_tries < START_TRIES {
+                    self.start_tries += 1;
+                    self.start_retry = Some(Instant::now() + START_RETRY);
+                } else {
+                    self.state.power = Power::Failed(format!("{e:#}"));
+                }
             }
         }
     }
@@ -367,7 +394,15 @@ impl Station {
                 return Err(e);
             }
         };
-        let mac = iface::hardware_address(&self.cfg.interface)?;
+        // This can fail after the supplicant was started. End it here,
+        // or a retry leaves an orphan holding the control socket.
+        let mac = match iface::hardware_address(&self.cfg.interface) {
+            Ok(mac) => mac,
+            Err(e) => {
+                end(&mut child, None);
+                return Err(e);
+            }
+        };
         Ok(Running {
             child,
             control,
@@ -388,6 +423,8 @@ impl Station {
     }
 
     fn off(&mut self) {
+        self.start_retry = None;
+        self.start_tries = 0;
         self.unaddress();
         if let Some(mut r) = self.running.take() {
             end(&mut r.child, Some(&r.control));
@@ -706,6 +743,10 @@ impl Station {
 
     fn timers(&mut self) {
         let now = Instant::now();
+        if self.start_retry.is_some_and(|at| now >= at) {
+            self.start_retry = None;
+            return self.on();
+        }
         let idle = self.state.joined.is_none();
         let Some(r) = &mut self.running else { return };
         if idle

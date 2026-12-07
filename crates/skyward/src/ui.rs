@@ -179,6 +179,15 @@ fn normal_max(max: u32) -> Result<u32> {
     Ok((f64::from(max) * f64::from(normal) / f64::from(full)).round() as u32)
 }
 
+/// Stop the WLAN before leaving: a start still under way holds a driver
+/// the restart needs to stop, and a supplicant left up keeps retrying in
+/// the window where the phone is going down.
+fn stop_wlan(w: &Option<wlan::Worker>) {
+    if let Some(w) = w {
+        w.send(wlan::Command::Off);
+    }
+}
+
 /// Leave recovery for the chosen target.
 fn power(target: Target) -> Result<()> {
     skyward_sys::power(match target {
@@ -1452,6 +1461,8 @@ struct Pages<'a> {
     /// Asking GitHub for Skyward's newest release, and updating to it.
     skyward_checker: Option<updates::Worker>,
     skyward_updater: Option<updates::Worker>,
+    /// Asking GitHub who contributed to the repository.
+    contributors_checker: Option<updates::Worker>,
     /// The terminal page's shell, from when the page first asks for one.
     shell: Option<pty::Shell>,
     /// The USB drive plugged in, looked for each second.
@@ -1669,6 +1680,7 @@ impl<'a> Pages<'a> {
             module_runner: None,
             skyward_checker: None,
             skyward_updater: None,
+            contributors_checker: None,
             shell: None,
             plugged: None,
             seen: None,
@@ -1829,6 +1841,7 @@ impl<'a> Pages<'a> {
         let now = monotonic_ms();
         if self.leave_at.is_some_and(|at| now >= at) {
             self.leave_at = None;
+            stop_wlan(&self.wlan);
             power(self.leave)?;
         }
         if !self.touch_known && self.started.elapsed() >= TOUCH_WAIT {
@@ -1877,6 +1890,7 @@ impl<'a> Pages<'a> {
         self.keep_settings(now)?;
         self.updates_told(now)?;
         self.skyward_told(now)?;
+        self.contributors_told();
         self.decrypt_told(now)?;
         self.shell_told()?;
         self.take_in(drive_told, now)?;
@@ -2076,6 +2090,9 @@ impl<'a> Pages<'a> {
         if let Some(u) = &self.skyward_updater {
             fds.push(u.fd());
         }
+        if let Some(c) = &self.contributors_checker {
+            fds.push(c.fd());
+        }
         if let Some(s) = &self.systems_worker {
             fds.push(s.fd());
         }
@@ -2103,6 +2120,7 @@ impl<'a> Pages<'a> {
             || self.module_runner.is_some()
             || self.skyward_checker.is_some()
             || self.skyward_updater.is_some()
+            || self.contributors_checker.is_some()
             || systems_busy;
         let joining = self.app.state.wlan.as_ref().and_then(|w| w.joined.as_ref()).is_some_and(|j| matches!(j.stage, Joining::Joining | Joining::Addressing));
         let running = match &self.shell {
@@ -2209,6 +2227,7 @@ impl Pages<'_> {
                     if again {
                         bcb::write(&self.misc, &bcb::Bcb { command: "boot-rescue".into(), args: Vec::new() })?;
                     }
+                    stop_wlan(&self.wlan);
                     power(target)?;
                 }
             }
@@ -2459,6 +2478,7 @@ impl Pages<'_> {
                     self.app.report(&skyward_ui::fmt::switch_unfinished(lang, &why), now);
                 }
                 systems::Event::Switched(to) => {
+                    stop_wlan(&self.wlan);
                     skyward_sys::kmsg(&format!("the {to:?} system starts next"))?;
                     // A switch the system asked for is done with.
                     if self.switch_asked {
@@ -2572,7 +2592,7 @@ impl Pages<'_> {
                     self.app.download_ended(end, have, now);
                     fetched = true;
                 }
-                updates::Event::Checked(_) | updates::Event::SkywardChecked(_) | updates::Event::Writing { .. } => {
+                updates::Event::Checked(_) | updates::Event::SkywardChecked(_) | updates::Event::ContributorsLoaded(_) | updates::Event::Writing { .. } => {
                     unreachable!("a download asks nothing of its own, and writes nothing")
                 }
             }
@@ -2581,6 +2601,16 @@ impl Pages<'_> {
             self.downloader = None;
         }
         Ok(())
+    }
+
+    /// What asking GitHub for the repository's contributors told.
+    fn contributors_told(&mut self) {
+        let told = self.contributors_checker.as_ref().map(updates::Worker::events).unwrap_or_default();
+        for ev in told {
+            let updates::Event::ContributorsLoaded(answer) = ev else { unreachable!("a contributors ask does nothing else") };
+            self.app.contributors_loaded(answer);
+            self.contributors_checker = None;
+        }
     }
 
     /// What asking GitHub for Skyward's newest release, and updating to it,
@@ -2616,7 +2646,7 @@ impl Pages<'_> {
                     self.app.skyward_ended(end, now);
                     updated = true;
                 }
-                updates::Event::Checked(_) | updates::Event::SkywardChecked(_) => unreachable!("an update asks nothing of its own"),
+                updates::Event::Checked(_) | updates::Event::SkywardChecked(_) | updates::Event::ContributorsLoaded(_) => unreachable!("an update asks nothing of its own"),
             }
         }
         if updated {
@@ -2816,6 +2846,7 @@ impl Pages<'_> {
             // still kept in misc asked.
             Effect::Reboot(target) => {
                 self.done_with_request()?;
+                stop_wlan(&self.wlan);
                 power(target)?
             }
             Effect::Dismiss => self.done_with_request()?,
@@ -2871,6 +2902,10 @@ impl Pages<'_> {
             Effect::SetSlot(slot) => self.app.slot_switched(set_slot(slot), now),
             Effect::ReadAvb => self.app.set_avb(read_avb()),
             Effect::SetAvb { check, on } => {
+                if self.installer.is_some() {
+                    self.app.report(self.app.state.lang.pick(INSTALL_UNFINISHED), now);
+                    return Ok(Vec::new());
+                }
                 let went = set_avb(check, on);
                 self.app.avb_changed(check, on, went, now);
                 self.app.set_avb(read_avb());
@@ -2883,6 +2918,10 @@ impl Pages<'_> {
             }
             Effect::ReadKsu => self.app.set_ksu(read_ksu()),
             Effect::SetKsu { on, of, custom } => {
+                if self.installer.is_some() {
+                    self.app.report(self.app.state.lang.pick(INSTALL_UNFINISHED), now);
+                    return Ok(Vec::new());
+                }
                 let went = set_ksu(on, of.as_deref(), custom.as_deref());
                 self.app.ksu_changed(on, went, now);
                 self.app.set_ksu(read_ksu());
@@ -2923,7 +2962,8 @@ impl Pages<'_> {
             // A module runs on a thread of its own, its lines told to its
             // page as it prints them.
             Effect::RunModule { id, args } => {
-                let session = addon::Session::start(id, args)?;
+                let config = self.app.state.addons_values.get(&id).cloned().unwrap_or_default();
+                let session = addon::Session::start(id, args, config)?;
                 self.app.module_started();
                 self.module_runner = Some(session);
             }
@@ -3021,6 +3061,11 @@ impl Pages<'_> {
                 let probe = cfg.wlan.as_ref().context("the phone's WLAN is not brought up")?.probe.clone();
                 let task = updates::Task::CheckSkyward { probe, codename: cfg.device.codename.clone() };
                 self.skyward_checker = Some(updates::Worker::start(task, self.servers.clone())?);
+            }
+            Effect::LoadContributors => {
+                ensure!(self.contributors_checker.is_none(), "GitHub is being asked of contributors already");
+                let task = updates::Task::LoadContributors;
+                self.contributors_checker = Some(updates::Worker::start(task, self.servers.clone())?);
             }
             // The zip goes into the recovery's own folder, which is
             // in memory, before its image goes into the recovery

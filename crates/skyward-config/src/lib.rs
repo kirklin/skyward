@@ -97,9 +97,6 @@ pub struct DeviceConfig {
     /// The stock build the recovery is made on.
     #[serde(default)]
     pub stock: Option<Stock>,
-    /// What the packer leaves out of the image it builds.
-    #[serde(default)]
-    pub pack: Pack,
     /// Which of the pieces of KernelSU's patch the image carries.
     #[serde(default)]
     pub ksu: Ksu,
@@ -119,21 +116,6 @@ pub struct Ksu {
     /// them where none is named.
     #[serde(default)]
     pub interfaces: Vec<String>,
-}
-
-/// What the packer leaves out of the image it builds, beyond the stock
-/// recovery's own parts it always replaces.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-pub struct Pack {
-    /// Leave out the screen the stock recovery drew: the pictures under
-    /// `res` and the libraries only that screen loaded. A recovery that
-    /// draws its own screen reads none of them, and neither does anything
-    /// else whose program the image still carries. It is off unless a
-    /// phone's configuration turns it on, because a stock recovery whose
-    /// charging screen is drawn from `res` by another program would lose
-    /// it.
-    #[serde(default)]
-    pub prune_stock_ui: bool,
 }
 
 /// The stock build a recovery is made on: the phone maker's full update
@@ -725,6 +707,33 @@ mod tests {
     }
 
     #[test]
+    fn a_library_for_the_keys_is_an_absolute_path_to_a_file() {
+        let with = |library: &str| DeviceConfig::parse(&format!("[device]\ncodename = \"x\"\n[libraries]\npaths = [\"{library}\"]\n"));
+        assert!(with("/vendor/lib64/hw/libqtigatekeeper.so").is_ok());
+        for bad in ["vendor/lib64/hw/libqtigatekeeper.so", "/", "/vendor/../lib64/x.so", ""] {
+            assert!(with(bad).is_err(), "{bad} is refused");
+        }
+    }
+
+    #[test]
+    fn haotian_is_given_the_libraries_its_programs_are_linked_against() {
+        let cfg = DeviceConfig::parse(include_str!("../../../devices/haotian.toml")).unwrap();
+        let libraries = cfg.libraries.expect("this system version has no vndk, so the keys' programs need some");
+        assert_eq!(
+            libraries.paths,
+            [
+                "/mnt/system/system/lib64/libvndksupport.so",
+                "/mnt/system/system/lib64/bootstrap/libdl_android.so",
+                "/vendor/lib64/hw/libqtigatekeeper.so",
+                "/vendor/lib64/hw/libEseUtils.so",
+            ]
+        );
+        for other in [include_str!("../../../devices/nezha.toml"), include_str!("../../../devices/ishtar.toml")] {
+            assert_eq!(DeviceConfig::parse(other).unwrap().libraries, None, "this one needs none extra");
+        }
+    }
+
+    #[test]
     fn ishtar_clicks_with_a_waveform_its_driver_keeps() {
         let cfg = DeviceConfig::parse(include_str!("../../../devices/ishtar.toml")).unwrap();
         let haptics = cfg.haptics.expect("the 13 Ultra has a motor");
@@ -763,33 +772,6 @@ mod tests {
         assert!(with("/mnt/system/system/lib64/libcap.so").is_ok());
         for bad in ["lib64/libcap.so", "/", "/mnt/system/../lib64/libcap.so", ""] {
             assert!(with(bad).is_err(), "{bad} is refused");
-        }
-    }
-
-    #[test]
-    fn a_library_for_the_keys_is_an_absolute_path_to_a_file() {
-        let with = |library: &str| DeviceConfig::parse(&format!("[device]\ncodename = \"x\"\n[libraries]\npaths = [\"{library}\"]\n"));
-        assert!(with("/vendor/lib64/hw/libqtigatekeeper.so").is_ok());
-        for bad in ["vendor/lib64/hw/libqtigatekeeper.so", "/", "/vendor/../lib64/x.so", ""] {
-            assert!(with(bad).is_err(), "{bad} is refused");
-        }
-    }
-
-    #[test]
-    fn haotian_is_given_the_libraries_its_programs_are_linked_against() {
-        let cfg = DeviceConfig::parse(include_str!("../../../devices/haotian.toml")).unwrap();
-        let libraries = cfg.libraries.expect("this system version has no vndk, so the keys' programs need some");
-        assert_eq!(
-            libraries.paths,
-            [
-                "/mnt/system/system/lib64/libvndksupport.so",
-                "/mnt/system/system/lib64/bootstrap/libdl_android.so",
-                "/vendor/lib64/hw/libqtigatekeeper.so",
-                "/vendor/lib64/hw/libEseUtils.so",
-            ]
-        );
-        for other in [include_str!("../../../devices/nezha.toml"), include_str!("../../../devices/ishtar.toml")] {
-            assert_eq!(DeviceConfig::parse(other).unwrap().libraries, None, "this one needs none extra");
         }
     }
 

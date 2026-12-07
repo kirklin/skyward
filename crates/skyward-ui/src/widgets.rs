@@ -3348,7 +3348,7 @@ mod tests {
             "You should have received a copy of the GNU General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.",
             "Skyward 的界面文字使用小米的 MiSans 字体，按《MiSans 字体知识产权许可协议》免费使用。",
             "boot、init_boot、vendor_boot、dtbo、vbmeta 和 recovery",
-            "Copyright 2026 The Sarasa Fixed SC Project Authors (https://github.com/kirklin/kirk-mono)",
+            "Copyright (c) 2015-2025, Renzhi Li (aka. Belleve Invis), https://github.com/be5invis/Sarasa-Gothic",
             "This phone's system doesn't make an emptied data partition anew when it starts, so it can't be wiped.",
             "This zip isn't signed. Turn off “Verify zip signatures”, then try again.",
             "這個刷機包未簽署，請關閉「驗證刷機包簽章」後重試。",

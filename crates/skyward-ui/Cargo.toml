@@ -25,6 +25,10 @@ icu_plurals = "2.4.0"
 jiff = { version = "0.2.38", default-features = false, features = ["std", "tzdb-bundle-always"] }
 # Screenshots are saved as PNG.
 png = "0.17.16"
+# A picture opened in the file manager is read in whatever format it
+# holds: the same reader the picture module uses, kept here so the page
+# shows one without a module in between.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp", "tiff", "ico", "pnm", "qoi", "tga", "ff", "hdr", "dds"] }
 # The settings are kept between starts as a TOML file, which is the
 # recovery's configuration and may be written by hand.
 serde = { workspace = true }

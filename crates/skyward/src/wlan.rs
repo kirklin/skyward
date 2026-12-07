@@ -681,6 +681,10 @@ impl Station {
         ));
         r.no_address = 0;
         *self.servers.lock().expect("the DNS servers are not held by a thread that panicked") = lease.dns.clone();
+        // What runs beside the service — a module on a page of its own —
+        // never sees this lease, and is given the same servers in its
+        // environment when it starts.
+        skyward_net::dns::remember(lease.dns.clone());
         let mut link = Link::new(&lease, r.mac);
         // An address kept keeps how far its network was found to reach; a
         // new one has it looked at.

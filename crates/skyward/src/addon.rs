@@ -22,6 +22,8 @@ use anyhow::{anyhow, bail, Context, Result};
 use skyward_addon::{Access, Found};
 use std::ffi::CString;
 use std::fs;
+#[cfg(target_os = "android")]
+use std::fs::OpenOptions;
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;
@@ -91,6 +93,19 @@ impl Run {
         for field in &manifest.config {
             let value = config.get(&field.key).map_or(field.default.as_str(), String::as_str);
             command.env(format!("SKYWARD_{}", field.key.to_ascii_uppercase()), value);
+        }
+        // A module reaching out to the network has no lease of its own to
+        // read the DNS servers from: the ones the service holds are given
+        // to it the same way as its own settings.
+        #[cfg(target_os = "android")]
+        {
+            let servers: Vec<String> = skyward_net::dns::remembered().iter().map(ToString::to_string).collect();
+            // Said in the log as well: a module that cannot reach a name is
+            // asked here what it was given to look one up with.
+            let _ = skyward_sys::kmsg(&format!("module {} starts with DNS [{}]", found.name(), servers.join(",")));
+            if !servers.is_empty() {
+                command.env(skyward_net::dns::ENV, servers.join(","));
+            }
         }
         // What it prints is read line by line, and what it prints to its
         // error comes to the same place: a module that fails says why there.
@@ -357,25 +372,34 @@ fn give_back(bound: &mut Vec<PathBuf>) {
 /// nothing on a terminal, and the kernel's log goes with the restart.
 pub fn noted(line: &str) {
     let _ = skyward_sys::kmsg(line);
+    // The log lives with the recovery's other logs, not at the storage's
+    // top: making the folder first lets the first line of the first module
+    // be kept there too.
+    if let Err(e) = fs::create_dir_all(Path::new(NOTES).parent().expect("a log has a folder")) {
+        let _ = skyward_sys::kmsg(&format!("cannot make the logs folder: {e}"));
+        return;
+    }
     if let Ok(mut log) = std::fs::OpenOptions::new().create(true).append(true).open(NOTES) {
         let _ = writeln!(log, "{line}");
     }
 }
 
-/// Where those lines are kept, beside the modules they are about.
-const NOTES: &str = "/data/media/0/Skyward/modules.log";
+/// Where those lines are kept, with the recovery's other logs.
+const NOTES: &str = "/data/media/0/Skyward/logs/modules.log";
 
 /// What a module tells the page while it runs, and how it ended.
-#[cfg(target_os = "android")]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub enum Telling {
     /// A line it printed, or one it said of a failure.
     Line(String),
     /// The picture it left for the page, or why it could not be read.
     Drawn(Result<Vec<u8>, String>),
+
     /// It ended: with this code, or with none of its own where it was
     /// stopped by a signal.
     Ended(Option<i32>),
 }
+
 
 /// A module running on a thread of its own, so that the page draws while it
 /// runs and can stop it: what it prints is told as it is printed, and the
@@ -389,6 +413,10 @@ pub struct Session {
     /// module stopped before it was running is killed as soon as it is.
     stopping: Arc<AtomicBool>,
     worker: skyward_sys::worker::Worker<Telling>,
+    /// Where a module reads the events this page sends, when it declared
+    /// itself interactive. A plain module has none and simply ignores the
+    /// events a page would send.
+    events: Option<PathBuf>,
 }
 
 #[cfg(target_os = "android")]
@@ -398,10 +426,31 @@ impl Session {
         let pid = Arc::new(AtomicI32::new(0));
         let stopping = Arc::new(AtomicBool::new(false));
         let (mine, stop) = (Arc::clone(&pid), Arc::clone(&stopping));
+        let found = find(&id).ok();
+        let interactive = found.as_ref().and_then(|f| f.manifest.as_ref()).is_some_and(|m| m.interactive);
+        let events = if interactive {
+            let root = found.as_ref().map(io_root).unwrap_or_else(|| Path::new(skyward_addon::AT).join(&id));
+            let at = root.join(skyward_addon::IN_EVENTS);
+            if let Some(parent) = at.parent() { let _ = fs::create_dir_all(parent); }
+            let _ = fs::write(&at, []);
+            Some(at)
+        } else {
+            None
+        };
         let worker = skyward_sys::worker::Worker::start("module", move |tell| {
             telling(&id, &args, &config, &mine, &stop, &tell);
         })?;
-        Ok(Session { pid, stopping, worker })
+        Ok(Session { pid, stopping, worker, events })
+    }
+
+    /// Send one event line to an interactive module: a touch, a key or a
+    /// stop. Events are appended, so a module reads them in order. A plain
+    /// module has no events file and a send to it does nothing.
+    pub fn send_event(&self, line: &str) {
+        let Some(at) = &self.events else { return };
+        if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(at) {
+            let _ = writeln!(file, "{line}");
+        }
     }
 
     /// Readable while the module has something to say.
@@ -434,6 +483,83 @@ impl Drop for Session {
     fn drop(&mut self) {
         // A module still running goes with the page that ran it.
         self.stop();
+    }
+}
+
+/// The modules that ask to be run as Skyward comes up, and are allowed to:
+/// ready, declared `on_boot`, and not one the owner turned off. Each comes
+/// with the settings its page would give it, so a hook reads the same values
+/// as a run from the page.
+#[cfg(target_os = "android")]
+pub fn boot_modules(off: &std::collections::BTreeSet<String>, values: &std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>) -> Vec<(String, std::collections::BTreeMap<String, String>)> {
+    skyward_addon::all()
+        .into_iter()
+        .filter(|found| found.state == skyward_addon::State::Ready)
+        .filter(|found| found.manifest.as_ref().is_some_and(|m| m.has_hook("on_boot")))
+        .filter(|found| !off.contains(found.name()))
+        .map(|found| {
+            let id = found.name().to_string();
+            let config = values.get(&id).cloned().unwrap_or_default();
+            (id, config)
+        })
+        .collect()
+}
+
+/// A module running as a hook, away from the page: what it prints goes to
+/// the kernel log, and the worker is kept until the module has ended.
+#[cfg(target_os = "android")]
+pub struct Hook {
+    worker: skyward_sys::worker::Worker<Telling>,
+}
+
+/// The same where nothing can be run as a hook: the pages hold one list of
+/// them whichever system they are built for, and here it stays empty.
+#[cfg(not(target_os = "android"))]
+#[allow(dead_code)]
+pub struct Hook;
+
+#[cfg(not(target_os = "android"))]
+#[allow(dead_code)]
+impl Hook {
+    pub fn fd(&self) -> std::os::fd::RawFd {
+        -1
+    }
+
+    pub fn told(&self) -> Vec<Telling> {
+        Vec::new()
+    }
+
+    pub fn ended(&self) -> bool {
+        true
+    }
+}
+
+#[cfg(target_os = "android")]
+impl Hook {
+    /// Run `id` in the background with `config`, sending what it prints to
+    /// the log rather than to a page.
+    pub fn start(id: String, config: std::collections::BTreeMap<String, String>) -> Result<Hook> {
+        let worker = skyward_sys::worker::Worker::<Telling>::start("hook", move |tell| {
+            let pid = std::sync::atomic::AtomicI32::new(0);
+            let stopping = std::sync::atomic::AtomicBool::new(false);
+            telling(&id, &[], &config, &pid, &stopping, &tell);
+        })?;
+        Ok(Hook { worker })
+    }
+
+    /// Readable while the module has something to say.
+    pub fn fd(&self) -> RawFd {
+        self.worker.fd()
+    }
+
+    /// What it said since the last call.
+    pub fn told(&self) -> Vec<Telling> {
+        self.worker.events()
+    }
+
+    /// Whether it has ended and been heard.
+    pub fn ended(&self) -> bool {
+        self.worker.ended()
     }
 }
 
@@ -471,7 +597,29 @@ fn telling(id: &str, args: &[String], config: &std::collections::BTreeMap<String
     }
     if let Some(out) = started.out() {
         for line in out.lines().map_while(Result::ok) {
-            tell.tell(Telling::Line(line));
+            // An interactive module says `@frame` each time it has written
+            // a new frame: the frame is read and shown at once, while the
+            // module keeps running. Any other line is just its words.
+            if line.trim() == FRAME_SIGNAL {
+                match read_frame(&found) {
+                    Ok(Some(frame)) => {
+                        tell.tell(frame);
+                    }
+                    Ok(None) => {}
+                    Err(why) => {
+                        tell.tell(Telling::Line(format!("frame: {why:#}")));
+                    }
+                }
+            } else if line.trim() == CALL_SIGNAL {
+                // A module asked for another one to run for it. Answer in
+                // its own folder, where it reads the result; a refusal is
+                // written there too so the caller never waits for nothing.
+                if let Err(why) = answer_call(&found) {
+                    let _ = fs::write(io_root(&found).join(skyward_addon::OUT_CALL_RESULT), format!("{why:#}"));
+                }
+            } else {
+                tell.tell(Telling::Line(line));
+            }
         }
     }
     let status = started.wait();
@@ -490,6 +638,92 @@ fn telling(id: &str, args: &[String], config: &std::collections::BTreeMap<String
         tell.tell(Telling::Line(format!("{e:#}")));
     }
     tell.tell(Telling::Ended(code));
+}
+
+/// The line an interactive module prints when it has written a fresh frame.
+#[cfg(target_os = "android")]
+const FRAME_SIGNAL: &str = "@frame";
+
+/// The line a module prints once it has written a call for another module.
+#[cfg(target_os = "android")]
+const CALL_SIGNAL: &str = "@call";
+
+/// How long a called module may take to answer before it is given up: long
+/// enough for real work, short enough that a stuck one does not hold the
+/// caller for ever.
+#[cfg(target_os = "android")]
+const CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Answer one call: read who is wanted and with what words, make sure the
+/// caller named it in `calls`, run it to its end, and leave what it printed
+/// where the caller reads answers. A call to a module not named is refused.
+#[cfg(target_os = "android")]
+fn answer_call(caller: &Found) -> Result<()> {
+    let root = io_root(caller);
+    let request = root.join(skyward_addon::IN_CALL);
+    let text = fs::read_to_string(&request).with_context(|| format!("read {}", request.display()))?;
+    let _ = fs::remove_file(&request);
+    let mut lines = text.lines();
+    let id = lines.next().unwrap_or_default();
+    let manifest = caller.manifest.as_ref().context("the caller says nothing about itself")?;
+    anyhow::ensure!(manifest.may_call(id), "{} did not name {} in calls", caller.name(), id);
+    let target = find(id)?;
+    anyhow::ensure!(
+        target.state == skyward_addon::State::Ready,
+        "{} cannot be run",
+        id
+    );
+    let words: Vec<&str> = lines.collect();
+    let config = std::collections::BTreeMap::new();
+    let mut run = Run::start(&target, &words, &config)?;
+    // A module that never ends must not hold the caller for ever: it is
+    // given a while to answer, and then stopped and said so.
+    let mut answer = String::new();
+    let started = std::time::Instant::now();
+    if let Some(out) = run.out() {
+        for line in out.lines().map_while(Result::ok) {
+            answer.push_str(&line);
+            answer.push('\n');
+            if started.elapsed() >= CALL_TIMEOUT {
+                break;
+            }
+        }
+    }
+    let _ = run.wait();
+    let at = root.join(skyward_addon::OUT_CALL_RESULT);
+    if let Some(parent) = at.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(&at, answer).with_context(|| format!("write {}", at.display()))
+}
+
+#[cfg(target_os = "android")]
+/// Where a module's two-way files live: its own folder when the owner
+/// put it there, and the shared storage for one the image carries,
+/// whose folder is read-only. Both sides use the same root.
+fn io_root(found: &Found) -> PathBuf {
+    if found.builtin {
+        Path::new("/sdcard/Skyward").to_path_buf()
+    } else {
+        found.at.clone()
+    }
+}
+
+/// Read one frame a module has written: a PNG it drew for the page.
+///
+/// The module writes the whole PNG to `out/frame` and then prints
+/// `@frame`. Reading it here and telling it as a picture reuses the very
+/// same path a module's closing picture takes, so nothing new has to be
+/// decoded or drawn. An empty or missing file is simply no frame yet.
+#[cfg(target_os = "android")]
+fn read_frame(found: &Found) -> Result<Option<Telling>> {
+    let at = io_root(found).join(skyward_addon::OUT_FRAME);
+    match fs::read(&at) {
+        Ok(bytes) if !bytes.is_empty() => Ok(Some(Telling::Drawn(Ok(bytes)))),
+        Ok(_) => Ok(None),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).with_context(|| format!("read {}", at.display())),
+    }
 }
 
 /// Put the package at `path` beside the recovery as a module, named by what
@@ -521,6 +755,11 @@ pub fn import(path: &Path) -> Result<String> {
             _ => bail!("the package holds no {} at its top", skyward_addon::MANIFEST),
         }
     }
+    // What was unpacked is checked before it is moved beside the
+    // recovery: an archive may carry a link that leads out of the module's
+    // folder, or a path that climbs above it, and neither is put where a
+    // module's whole world is its own folder.
+    safe_tree(&at)?;
     let found = skyward_addon::inspect(&at);
     if let skyward_addon::State::Broken(why) = &found.state {
         bail!("{why}");
@@ -534,6 +773,29 @@ pub fn import(path: &Path) -> Result<String> {
     std::fs::rename(&at, &into).with_context(|| format!("move {} into {}", at.display(), into.display()))?;
     let _ = std::fs::remove_dir_all(staging);
     Ok(id)
+}
+
+/// Whether what was unpacked under `root` holds only what a module may
+/// hold: files and folders, none of them a link, each named plainly. An
+/// archive that reaches outside the folder it is unpacked into is refused
+/// before any of it is moved beside the recovery.
+#[cfg(target_os = "android")]
+fn safe_tree(root: &Path) -> Result<()> {
+    let entries = fs::read_dir(root).with_context(|| format!("read {}", root.display()))?;
+    for entry in entries.filter_map(|entry| entry.ok()) {
+        let at = entry.path();
+        let kind = entry.file_type().with_context(|| format!("know {}", at.display()))?;
+        anyhow::ensure!(!kind.is_symlink(), "{} is a link, which a module may not carry", at.display());
+        anyhow::ensure!(
+            kind.is_dir() || kind.is_file(),
+            "{} is neither a file nor a folder",
+            at.display()
+        );
+        if kind.is_dir() {
+            safe_tree(&at)?;
+        }
+    }
+    Ok(())
 }
 
 /// Take the module called `id` away, whole folder and all.

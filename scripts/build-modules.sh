@@ -1,8 +1,9 @@
 #!/bin/sh
 # The programs the modules the recovery carries run, built for the phone:
-# `download` and `view`, whole files that need nothing of the phone's own
-# libraries once they are in a module's folder, since a module's world holds
-# no linker and no libc.
+# `download`, a whole file that needs nothing of the phone's own libraries
+# once it is in a module's folder, since a module's world holds no linker and
+# no libc. A picture is opened by the file manager itself, so there is no
+# `view` module any more.
 #
 # The NDK here carries only the Windows toolchain, whose clang cannot be run
 # in this system: this host's clang crosses against that NDK's sysroot, as
@@ -41,7 +42,7 @@ CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$LINKER \
 	RUSTFLAGS='-C target-feature=+crt-static' \
 	cargo build -p skyward-tools --release --target "$TARGET" "$@"
 
-for name in download view; do
+for name in download; do
 	at="$OUT/$name"
 	[ -x "$at" ] || { say "$at was not built"; exit 1; }
 	if readelf -d "$at" 2>/dev/null | grep -q '(NEEDED)'; then

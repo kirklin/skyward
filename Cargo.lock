@@ -2620,6 +2620,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "skyward-addon-api"
+version = "0.5.2"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "skyward-backup"
 version = "0.5.2"
 dependencies = [
@@ -2916,7 +2925,6 @@ name = "skyward-tools"
 version = "0.5.2"
 dependencies = [
  "anyhow",
- "image",
  "skyward-net",
 ]
 
@@ -2934,6 +2942,7 @@ dependencies = [
  "icu_casemap",
  "icu_locale_core",
  "icu_plurals",
+ "image",
  "jiff",
  "libc",
  "png 0.17.16",

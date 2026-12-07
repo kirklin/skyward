@@ -1,0 +1,16 @@
+[package]
+name = "skyward-addon-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The interface a Skyward module is written against: values in, pictures and words out."
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = "1.0.154"
+
+[dev-dependencies]
+tempfile = "3.27.0"

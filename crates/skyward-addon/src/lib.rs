@@ -37,6 +37,24 @@ pub const API_VERSION: u32 = 1;
 /// folder: what Skyward reads once the module has ended, if it is there.
 pub const PICTURE: &str = "out/screen.png";
 
+/// Where a module asks Skyward to run another module for it: the first
+/// line is the other's name, the rest are the words to give it.
+pub const IN_CALL: &str = "in/call";
+
+/// Where the answer to a call is left for the calling module to read.
+pub const OUT_CALL_RESULT: &str = "out/call_result";
+
+/// Where an interactive module reads the events Skyward sends it: touch
+/// and key lines, one per line. A module that does not declare itself
+/// interactive never has this opened, so nothing changes for it.
+pub const IN_EVENTS: &str = "in/events";
+
+/// Where an interactive module writes the PNG it wants shown next: Skyward
+/// reads it when the module prints `@frame` and shows it at once, without
+/// waiting for the module to end. A PNG here is the same thing a module
+/// leaves at [`PICTURE`] when it ends, so the page needs no second decoder.
+pub const OUT_FRAME: &str = "out/frame";
+
 /// How much of the phone a module is given to read and to write, as its
 /// `main.json` says.
 ///
@@ -74,6 +92,19 @@ pub struct ConfigField {
     pub default: String,
 }
 
+/// Whose page a module is: Skyward's, which shows the settings it declared
+/// and a button that runs it, or the module's own, which it draws itself.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Page {
+    /// Skyward draws it: the default, and all a module that says nothing
+    /// about a page gets.
+    #[default]
+    Page,
+    /// The module draws it, reading the touchscreen and writing frames.
+    Own,
+}
+
 /// What a module says of itself, read from its `main.json`.
 ///
 /// The names are the module's own: `id` is what Skyward calls it when it
@@ -105,6 +136,33 @@ pub struct Manifest {
     pub access: Access,
     /// What Skyward runs, as a path inside the module's folder.
     pub entry: String,
+    /// Whether this module talks to the page while it runs: reading events
+    /// and writing frames as they happen, rather than one picture at the
+    /// end. Left out means no, which is how every module written before
+    /// this field existed behaves.
+    #[serde(default)]
+    pub interactive: bool,
+    /// Whether Skyward draws this module's page or the module draws its own.
+    /// Left out means Skyward draws it; one that says `interactive` without
+    /// saying this draws its own, as it always did.
+    #[serde(default)]
+    pub ui: Option<Page>,
+    /// Moments when Skyward runs this module without anyone opening its
+    /// page: `on_boot` at startup, and `on_file:<kind>` as an action on a
+    /// file's page. Left out means never, which is every module written
+    /// before this field existed.
+    #[serde(default)]
+    pub hooks: Vec<String>,
+    /// Other modules this one needs before it can run, by their names. One
+    /// that is missing or broken keeps this one from running, and the page
+    /// says which. Left out means none.
+    #[serde(default)]
+    pub depends: Vec<String>,
+    /// Modules this one may ask to run a job for it, by their names. A
+    /// module that calls another without naming it here is refused. Left
+    /// out means none.
+    #[serde(default)]
+    pub calls: Vec<String>,
     /// Who wrote it, as the module says: Skyward repeats the name as given.
     #[serde(default)]
     pub author: String,
@@ -117,6 +175,35 @@ impl Manifest {
     /// Whether the module says it offers `capability`.
     pub fn offers(&self, capability: &str) -> bool {
         self.capabilities.iter().any(|offered| offered == capability)
+    }
+
+    /// Whose page this module is. A module written before the field existed
+    /// that talks to the page as it runs draws its own, as it always did.
+    pub fn page(&self) -> Page {
+        self.ui.unwrap_or(if self.interactive { Page::Own } else { Page::Page })
+    }
+
+    /// Whether the module draws its own page, and so is opened from the
+    /// list of the ones that can be run rather than edited.
+    pub fn draws_itself(&self) -> bool {
+        self.page() == Page::Own
+    }
+
+    /// Whether this module asks to be run at `hook`, such as `on_boot`.
+    pub fn has_hook(&self, hook: &str) -> bool {
+        self.hooks.iter().any(|named| named.as_str() == hook)
+    }
+
+    /// Whether this module asks to be offered as an action on a file of
+    /// `kind`, such as `text`.
+    pub fn on_file(&self, kind: &str) -> bool {
+        let want = format!("on_file:{kind}");
+        self.hooks.iter().any(|named| named.as_str() == want)
+    }
+
+    /// Whether this module may ask `id` to run a job for it.
+    pub fn may_call(&self, id: &str) -> bool {
+        self.calls.iter().any(|allowed| allowed.as_str() == id)
     }
 }
 
@@ -190,7 +277,84 @@ pub fn all() -> Vec<Found> {
     let mut kept = scan(Path::new(AT), false);
     kept.retain(|outside| !found.iter().any(|inside| inside.name() == outside.name()));
     found.extend(kept);
+    check_dependencies(&mut found);
     found
+}
+
+/// Mark a module broken when the modules it depends on are not there or
+/// cannot run. A module that names none is left exactly as it was, so a
+/// manifest written before this field existed behaves as before.
+fn check_dependencies(found: &mut [Found]) {
+    // A module breaks when what it needs is not ready. Readiness can fall
+    // after this pass starts, since one that needs a broken module is broken
+    // in turn, so the pass is repeated until nothing more breaks. Each round
+    // takes a snapshot and only ever lowers readiness, so it settles.
+    loop {
+        let ready: Vec<String> = found
+            .iter()
+            .filter(|module| matches!(module.state, State::Ready))
+            .map(|module| module.name().to_string())
+            .collect();
+        let mut broke = false;
+        for module in found.iter_mut() {
+            if !matches!(module.state, State::Ready) {
+                continue;
+            }
+            let Some(manifest) = &module.manifest else { continue };
+            let missing: Vec<&str> = manifest
+                .depends
+                .iter()
+                .map(String::as_str)
+                .filter(|id| !ready.iter().any(|name| name == id))
+                .collect();
+            if !missing.is_empty() {
+                module.state = State::Broken(format!("needs {}", missing.join(", ")));
+                broke = true;
+            }
+        }
+        if !broke {
+            break;
+        }
+    }
+    // Two modules that need each other are both still ready by the pass
+    // above; neither can run without the other, so both are said to be in a
+    // circle rather than each quietly waiting for the other.
+    break_circles(found);
+}
+
+/// Mark every module caught in a circle of dependencies broken, naming the
+/// circle. A module not caught in one is left ready.
+fn break_circles(found: &mut [Found]) {
+    let names: Vec<String> = found.iter().filter(|m| matches!(m.state, State::Ready)).map(|m| m.name().to_string()).collect();
+    let mut in_circle = vec![false; names.len()];
+    for (start, name) in names.iter().enumerate() {
+        // Walk from `name` through what it needs, ready modules only; coming
+        // back to where the walk began is a circle.
+        let mut seen = 0usize;
+        let mut at = name.clone();
+        while let Some(i) = names.iter().position(|n| n == &at) {
+            let Some(module) = found.iter().find(|m| m.name() == names[i]) else { break };
+            let Some(manifest) = &module.manifest else { break };
+            let Some(next) = manifest.depends.iter().find(|d| names.contains(d)) else { break };
+            if next == name {
+                in_circle[start] = true;
+                break;
+            }
+            at = next.clone();
+            seen += 1;
+            if seen > names.len() {
+                break;
+            }
+        }
+    }
+    for (i, name) in names.iter().enumerate() {
+        if !in_circle[i] {
+            continue;
+        }
+        if let Some(module) = found.iter_mut().find(|m| m.name() == name) {
+            module.state = State::Broken("it and what it needs each need the other".into());
+        }
+    }
 }
 
 /// Every module folder under `root`, in name order, `builtin` being whether
@@ -410,4 +574,107 @@ mod tests {
         assert!(at.join("run.sh").is_file());
         assert!(matches!(one(root.path()).state, State::Broken(_)), "it names what is not in the folder");
     }
+
+    #[test]
+    fn a_module_says_whose_page_it_is_and_a_quiet_one_gets_skywards() {
+        let root = tempfile::tempdir().unwrap();
+        folder(root.path(), "quiet", r#"{"id":"quiet","name":"Quiet","api_version":1,"entry":"run.sh"}"#);
+        folder(root.path(), "talks", r#"{"id":"talks","name":"Talks","api_version":1,"entry":"run.sh","interactive":true}"#);
+        folder(root.path(), "drawn", r#"{"id":"drawn","name":"Drawn","api_version":1,"entry":"run.sh","ui":"own"}"#);
+        let found = scan(root.path(), false);
+        let page = |id: &str| found.iter().find(|f| f.name() == id).and_then(|f| f.manifest.as_ref()).map(Manifest::page);
+        assert_eq!(page("quiet"), Some(Page::Page), "a module that says nothing gets Skyward's page");
+        assert_eq!(page("talks"), Some(Page::Own), "one that talks to the page as it runs draws its own");
+        assert_eq!(page("drawn"), Some(Page::Own), "and one that says so draws its own too");
+    }
+
+    #[test]
+    fn a_module_needing_a_missing_one_is_broken_and_says_which() {
+        let root = tempfile::tempdir().unwrap();
+        folder(
+            root.path(),
+            "notes",
+            r#"{"id":"notes","name":"Notes","api_version":1,"entry":"run.sh","depends":["view"]}"#,
+        );
+        let mut found = scan(root.path(), false);
+        check_dependencies(&mut found);
+        assert!(matches!(&found[0].state, State::Broken(why) if why.contains("view")), "it says the one it needs");
+    }
+
+    #[test]
+    fn a_module_needing_one_that_is_there_is_left_ready() {
+        let root = tempfile::tempdir().unwrap();
+        folder(root.path(), "view", r#"{"id":"view","name":"View","api_version":1,"entry":"run.sh"}"#);
+        folder(
+            root.path(),
+            "notes",
+            r#"{"id":"notes","name":"Notes","api_version":1,"entry":"run.sh","depends":["view"]}"#,
+        );
+        let mut found = scan(root.path(), false);
+        check_dependencies(&mut found);
+        assert!(found.iter().all(|m| matches!(m.state, State::Ready)), "both stay runnable");
+    }
+
+    #[test]
+    fn hooks_and_calls_are_read_without_changing_the_interface() {
+        let root = tempfile::tempdir().unwrap();
+        folder(
+            root.path(),
+            "helper",
+            r#"{"id":"helper","name":"Helper","api_version":1,"entry":"run.sh","hooks":["on_boot","on_file:text"],"calls":["view"]}"#,
+        );
+        let found = scan(root.path(), false).remove(0);
+        let manifest = found.manifest.unwrap();
+        assert!(manifest.has_hook("on_boot"));
+        assert!(manifest.on_file("text"));
+        assert!(!manifest.on_file("code"));
+        assert!(manifest.may_call("view"));
+        assert!(!manifest.may_call("download"));
+        assert_eq!(found.state, State::Ready, "new fields do not change readiness");
+    }
+
+
+    #[test]
+    fn a_module_needing_one_that_needs_a_missing_one_is_broken_too() {
+        let root = tempfile::tempdir().unwrap();
+        folder(root.path(), "deep", r#"{"id":"deep","name":"Deep","api_version":1,"entry":"run.sh"}"#);
+        folder(
+            root.path(),
+            "mid",
+            r#"{"id":"mid","name":"Mid","api_version":1,"entry":"run.sh","depends":["deep"]}"#,
+        );
+        folder(
+            root.path(),
+            "top",
+            r#"{"id":"top","name":"Top","api_version":1,"entry":"run.sh","depends":["mid"]}"#,
+        );
+        // `deep` is taken away after the others were made, so `mid` breaks
+        // and `top`, needing `mid`, breaks after it.
+        std::fs::rename(root.path().join("deep"), root.path().join("deep-gone")).unwrap();
+        let mut found = scan(root.path(), false);
+        check_dependencies(&mut found);
+        assert!(found.iter().filter(|m| matches!(m.state, State::Ready)).count() == 0, "both break in turn");
+    }
+
+    #[test]
+    fn two_modules_needing_each_other_are_said_to_be_in_a_circle() {
+        let root = tempfile::tempdir().unwrap();
+        folder(
+            root.path(),
+            "ping",
+            r#"{"id":"ping","name":"Ping","api_version":1,"entry":"run.sh","depends":["pong"]}"#,
+        );
+        folder(
+            root.path(),
+            "pong",
+            r#"{"id":"pong","name":"Pong","api_version":1,"entry":"run.sh","depends":["ping"]}"#,
+        );
+        let mut found = scan(root.path(), false);
+        check_dependencies(&mut found);
+        assert!(
+            found.iter().all(|m| matches!(&m.state, State::Broken(why) if why.contains("other"))),
+            "each is in a circle, not silently waiting"
+        );
+    }
+
 }

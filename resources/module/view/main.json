@@ -1,1 +1,0 @@
-{"id": "view", "name": "Picture viewer", "description": "Shows a picture on this page.", "version": "1.0", "api_version": 1, "entry": "view", "capabilities": ["view", "open:picture"], "config": [{"key": "path", "label": "Picture to show", "default": ""}], "access": "data", "author": "Skyward", "license": "GPL-3.0-or-later"}

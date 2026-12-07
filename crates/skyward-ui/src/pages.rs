@@ -46,6 +46,8 @@ pub struct Ctx<'a> {
     pub state: &'a State,
     /// The shell the terminal page shows, once one has started.
     pub term: Option<&'a Term>,
+    /// The picture the picture page shows, once one has been read.
+    pub picture: Option<&'a crate::picture::Picture>,
     /// The part of the page to draw; all of it if none is given. The page
     /// is laid out whole either way.
     pub band: Option<Band>,
@@ -86,6 +88,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::FileInfo => file_info(cx),
         Screen::Permissions => permissions(cx),
         Screen::Editor => editor(cx),
+        Screen::Picture => picture(cx),
         Screen::Terminal => terminal(cx),
         Screen::Relabel => relabel(cx),
         Screen::Filesystems => filesystems(cx),
@@ -2865,6 +2868,12 @@ pub fn file_info(cx: &Ctx) -> Frame {
         rows.push(Row::new(l.pick(texts::files::EDIT)));
         acts.push(Action::EditEntry);
     }
+    // A module may offer an action on this kind of file: it is shown by
+    // its own name, and runs with the file's path as its first word.
+    for (at, title) in s.file_hook_modules(files::file_type(&e.name).capability()) {
+        rows.push(Row::new(title));
+        acts.push(Action::FileHook(at));
+    }
     rows.extend([Row::new(l.pick(texts::files::COPY)), Row::new(l.pick(texts::files::MOVE_TO)), Row::new(l.pick(texts::files::RENAME))]);
     acts.extend([Action::PickEntry(FileOp::Copy), Action::PickEntry(FileOp::Move), Action::RenameEntry]);
     // A link's own permissions mean nothing; its target is changed where
@@ -3038,6 +3047,36 @@ pub fn terminal(cx: &Ctx) -> Frame {
 /// A text file being edited: where it is, its lines wrapped on a card, the
 /// keys a phone keyboard lacks for moving the cursor, and the keyboard.
 /// Once it is changed, the round button saves it.
+/// A picture the file manager opened, shown whole where it fits and scaled
+/// down to the page's width where it is wider. The page scrolls, so a tall
+/// picture is read a screen at a time.
+pub fn picture(cx: &Ctx) -> Frame {
+    let (t, f, l) = (cx.t, cx.f, cx.state.lang);
+    let mut c = long_page(cx);
+    let top = t.m.content_top;
+    let m = t.m;
+    let bottom = match cx.picture {
+        Some(picture) => {
+            // A picture wider than the page is scaled down to its width; one
+            // that fits is drawn as it is, so no pixel is touched for nothing.
+            let canvas = &picture.canvas;
+            let across = (m.w as f32 - m.margin * 2.0) as u32;
+            let drawn = if canvas.w == across || canvas.w == 0 {
+                canvas.clone()
+            } else {
+                let down = ((canvas.h as u64 * across as u64) / canvas.w as u64).max(1) as u32;
+                canvas.scaled(across, down)
+            };
+            c.lay(&drawn, m.margin as i32, (top + m.card_gap) as i32, 1.0);
+            let bottom = top + m.card_gap + drawn.h as f32;
+            let extent = format!("{} \u{d7} {}", canvas.w, canvas.h);
+            widgets::footnote(&mut c, t, f, bottom + m.card_gap, &extent)
+        }
+        None => widgets::footnote(&mut c, t, f, top + m.card_gap, l.pick(texts::common::UNREADABLE)),
+    };
+    Frame::new(t, fit(c, t, bottom), Vec::new(), l.pick(texts::page::FILES), top)
+}
+
 pub fn editor(cx: &Ctx) -> Frame {
     let (t, f, s) = (cx.t, cx.f, cx.state);
     let ed = s.editor.as_ref().expect("the editor page shows a file");
@@ -3430,12 +3469,27 @@ pub fn modules(cx: &Ctx) -> Frame {
     if !s.data.storage_open() {
         y = widgets::footnote(&mut c, t, f, y - t.m.dp(10.0), l.pick(texts::modules::LOCKED));
     } else {
+        // The modules that draw their own page are opened from here, away
+        // from the list that sets modules up: what they draw is their own,
+        // and the list below is Skyward's.
+        let launchable = s.launchable();
+        if !launchable.is_empty() {
+            y = widgets::section_first(&mut c, t, f, top, l.pick(texts::modules::OPENABLE));
+            let openable: Vec<Row> = launchable.iter().map(|(_, name)| Row::new(name).trail(Trail::Arrow)).collect();
+            let list = widgets::list(&mut c, t, f, y, &openable);
+            let acts: Vec<Action> = launchable.iter().map(|(i, _)| Action::LaunchModule(*i)).collect();
+            out.extend(hits(&list.rows, &acts));
+            y = list.bottom + t.m.card_gap;
+        }
         match &s.addons {
             None => {}
             Some(found) if found.is_empty() => {
                 y = widgets::footnote(&mut c, t, f, y - t.m.dp(10.0), l.pick(texts::modules::EMPTY));
             }
             Some(found) => {
+                if !launchable.is_empty() {
+                    y = widgets::section(&mut c, t, f, y, l.pick(texts::modules::SET_UP));
+                }
                 let notes: Vec<String> = found
                     .iter()
                     .map(|found| {
@@ -3511,8 +3565,11 @@ pub fn modules(cx: &Ctx) -> Frame {
     Frame::new(t, fit(c, t, bottom), out, l.pick(texts::modules::TITLE), top)
 }
 
-/// One module: the settings it declared, what it says while it runs and
-/// the picture it leaves. What can be done with it is held from the list.
+/// One module. Where Skyward draws its page, this is the whole of it: the
+/// settings it declared, and the button that runs it, so that what was
+/// typed is run without leaving the page. Where the module draws its own,
+/// this page sets it up — its settings, and the button that runs it — and
+/// what it draws is shown after it starts.
 pub fn module(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let m = &t.m;
@@ -3526,28 +3583,49 @@ pub fn module(cx: &Ctx) -> Frame {
     };
     let name = found.title();
     let id = found.name().to_string();
+    let draws = found.manifest.as_ref().is_some_and(|m| m.draws_itself());
     // A module broken beyond loading still says why; the rest of what it
     // says of itself is already on its row in the list.
     if let skyward_addon::State::Broken(why) = &found.state {
         y = widgets::footnote(&mut c, t, f, y, &format!("{}: {why}", l.pick(texts::modules::BROKEN)));
     }
-    // The settings the module declared sit here, on its own page, with no
-    // further page to open; the keyboard is held at the foot of this one.
+    let running = s.shown_running();
+    let ready = found.state == skyward_addon::State::Ready && !s.addons_off.contains(found.name()) && found.manifest.is_some();
+    // The settings sit here, on the module's own page, with no further page
+    // to open; the keyboard is held at the foot of this one. While it runs
+    // on the page Skyward draws they step aside: what is kept is what runs.
+    let shows_fields = !running;
     let fields = found.manifest.iter().flat_map(|manifest| manifest.config.iter().cloned()).collect::<Vec<_>>();
     let values = s.addons_values.get(&id).cloned().unwrap_or_default();
     let mut caret = None;
-    for (i, field) in fields.iter().enumerate() {
-        y = widgets::section(&mut c, t, f, y, &field.label);
-        let value = values.get(&field.key).map_or(field.default.as_str(), String::as_str);
-        let (below, drawn) = widgets::text_field(&mut c, t, f, y, value);
-        out.push(Hit {
-            rect: Rect::new(m.margin, y, m.w as f32 - m.margin * 2.0, m.dp(56.0)),
-            action: Action::TypeConfig(i),
-        });
-        if s.config_field.as_ref().is_some_and(|(which, key)| which == &id && key == &field.key) {
-            caret = Some(drawn);
+    if shows_fields {
+        for (i, field) in fields.iter().enumerate() {
+            y = widgets::section(&mut c, t, f, y, &field.label);
+            let value = values.get(&field.key).map_or(field.default.as_str(), String::as_str);
+            let (below, drawn) = widgets::text_field(&mut c, t, f, y, value);
+            out.push(Hit {
+                rect: Rect::new(m.margin, y, m.w as f32 - m.margin * 2.0, m.dp(56.0)),
+                action: Action::TypeConfig(i),
+            });
+            if s.config_field.as_ref().is_some_and(|(which, key)| which == &id && key == &field.key) {
+                caret = Some(drawn);
+            }
+            y = below + m.card_gap;
         }
-        y = below + m.card_gap;
+    }
+    // Running it, or stopping it, from the page itself: what was typed on
+    // these fields is already kept, so the button runs it there and then.
+    if ready {
+        let (label, action, danger) = if running {
+            (l.pick(texts::modules::STOP), Action::StopModuleShown, true)
+        } else {
+            (l.pick(texts::modules::RUN), Action::RunModuleShown, false)
+        };
+        let row = Row::new(label).trail(Trail::None);
+        let row = if danger { row.tint(t.pal.danger) } else { row };
+        let list = widgets::list(&mut c, t, f, y + m.card_gap, &[row]);
+        out.extend(hits(&list.rows, &[action]));
+        y = list.bottom;
     }
     // What it says while it runs, and the picture it leaves the page: the
     // only two things Skyward reads of a module's work.
@@ -3580,7 +3658,10 @@ pub fn module(cx: &Ctx) -> Frame {
             y = widgets::footnote(&mut c, t, f, y + m.card_gap, &said);
         }
     }
-    let note = widgets::footnote(&mut c, t, f, y + m.card_gap, &name);
+    // A module that draws its own page says so here, where it is set up:
+    // what it draws is opened from the list of the ones that can be.
+    let note = if draws && s.module_edit { l.pick(texts::modules::OWN_PAGE).to_string() } else { name };
+    let note = widgets::footnote(&mut c, t, f, y + m.card_gap, &note);
     let dock = s.config_field.is_some().then(|| keyboard_dock(t, f, s, l.pick(texts::common::DONE)));
     Frame { dock, caret, ..Frame::new(t, fit(c, t, note), out, l.pick(texts::modules::TITLE), top) }
 }

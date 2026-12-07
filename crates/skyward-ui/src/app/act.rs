@@ -342,21 +342,40 @@ impl App {
                 self.state.config_field = None;
                 self.state.confirm = 0.0;
                 self.state.module_run = None;
-                // A module the owner turned off opens to say what it is,
-                // but is never run: off is off, however it was reached.
-                let id = self.state.addons.as_ref().and_then(|found| found.get(i)).map(|found| {
-                    let id = found.name().to_string();
-                    let ready = found.state == skyward_addon::State::Ready && !self.state.addons_off.contains(&id);
-                    (id, ready)
-                });
+                // A module that draws its own page is opened here to be set
+                // up: what it declares, and how to reach what it draws. One
+                // Skyward draws is opened on the page itself, where its
+                // settings and the button that runs it are.
+                self.state.module_edit = self.state.shown_draws_itself();
                 self.open(Screen::Module);
-                // A module written for another interface, or one that cannot
-                // be run at all, is opened on what it says of itself alone.
-                match id {
-                    Some((id, true)) => return vec![Effect::RunModule { id, args: Vec::new() }],
-                    _ => return Vec::new(),
+            }
+            // A module that draws its own page is opened from the list of
+            // the ones that can be, and runs as it opens.
+            Action::LaunchModule(i) => {
+                self.state.module_open = Some(i);
+                self.state.module_edit = false;
+                self.state.asking_delete = false;
+                self.state.module_menu = false;
+                self.state.config_field = None;
+                self.state.confirm = 0.0;
+                self.state.module_run = None;
+                self.open(Screen::Module);
+                match self.state.runnable_shown() {
+                    Some(id) => return vec![Effect::RunModule { id, args: Vec::new() }],
+                    None => return Vec::new(),
                 }
             }
+            // The button on a module's page that runs it: the settings it
+            // declared are already kept, so it starts at once, on the page.
+            Action::RunModuleShown => {
+                self.state.module_edit = false;
+                self.state.config_field = None;
+                match self.state.runnable_shown() {
+                    Some(id) => return vec![Effect::RunModule { id, args: Vec::new() }],
+                    None => return Vec::new(),
+                }
+            }
+            Action::StopModuleShown => return vec![Effect::StopModule],
             Action::ModuleMenu(i) => {
                 self.state.module_open = Some(i);
                 self.state.module_menu = true;
@@ -490,6 +509,16 @@ impl App {
                         self.state.files.leave(scroll);
                         return vec![Effect::ReadDir(self.state.files.inside(&entry.name))];
                     }
+                    // A picture opens on the page Skyward keeps for one, with
+                    // no module in between; a module the owner put there that
+                    // says it opens pictures still has its say first.
+                    FileKind::File | FileKind::Link { folder: false, .. }
+                        if files::file_type(&entry.name) == FileType::Picture
+                            && self.module_for(FileType::Picture).is_none() =>
+                    {
+                        let path = self.state.files.inside(&entry.name);
+                        return vec![Effect::OpenPicture(path)];
+                    }
                     // A module the owner left on may open this kind of file:
                     // it takes the file's path, and runs on its own page.
                     _ if self.module_for(files::file_type(&entry.name)).is_some() => {
@@ -516,6 +545,21 @@ impl App {
                         self.open(Screen::FileInfo);
                     }
                 }
+            }
+            // A module declared an action on this kind of file: hand it the
+            // path and open its page, as opening a file with a module does.
+            Action::FileHook(at) => {
+                let id = self.state.addons.as_ref().and_then(|found| found.get(at)).map(|found| found.name().to_string());
+                let Some(id) = id else { return Vec::new() };
+                let path = self.state.files.inside(&self.state.file.as_ref().map_or_else(String::new, |e| e.name.clone()));
+                self.state.module_open = Some(at);
+                self.state.asking_delete = false;
+                self.state.module_menu = false;
+                self.state.config_field = None;
+                self.state.confirm = 0.0;
+                self.state.module_run = None;
+                self.open(Screen::Module);
+                return vec![Effect::RunModule { id, args: vec![path] }];
             }
             // A shell already running goes to the folder; otherwise one starts
             // there.

@@ -154,6 +154,10 @@ pub struct State {
     pub addons_values: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
     /// The module the module page shows, by its place among those found.
     pub module_open: Option<usize>,
+    /// Whether the page shows the module's own settings rather than what it
+    /// draws: a module with a page of its own is opened for setting up from
+    /// the list, and run from the list of what can be opened.
+    pub module_edit: bool,
     /// Whether the menu under the module's actions row is open.
     pub module_menu: bool,
     /// The setting of the module whose value the keyboard is typing.
@@ -327,6 +331,7 @@ impl Default for State {
             addons_off: std::collections::BTreeSet::new(),
             addons_values: std::collections::BTreeMap::new(),
             module_open: None,
+            module_edit: false,
             module_menu: false,
             config_field: None,
             module_scratch: String::new(),

@@ -61,6 +61,62 @@ impl State {
         let at = self.module_open?;
         self.addons.as_ref()?.get(at)
     }
+
+    /// Whether the module the page shows draws its own page, and so is set
+    /// up here rather than run here.
+    pub fn shown_draws_itself(&self) -> bool {
+        self.addon_shown().and_then(|found| found.manifest.as_ref()).is_some_and(|m| m.draws_itself())
+    }
+
+    /// The id of the module the page shows, where it can be run now: ready,
+    /// left on by the owner, and opened.
+    pub fn runnable_shown(&self) -> Option<String> {
+        let found = self.addon_shown()?;
+        let id = found.name();
+        let ready = found.state == skyward_addon::State::Ready && !self.addons_off.contains(id) && found.manifest.is_some();
+        ready.then(|| id.to_string())
+    }
+
+    /// Whether what the page shows is running now.
+    pub fn shown_running(&self) -> bool {
+        self.module_run.as_ref().is_some_and(|run| run.ended.is_none())
+    }
+
+    /// The modules that draw their own page, ready and left on by the owner:
+    /// their places among those found, and the names to show. These are the
+    /// ones the modules page offers to open, apart from the ones to set up.
+    pub fn launchable(&self) -> Vec<(usize, &str)> {
+        let Some(found) = &self.addons else { return Vec::new() };
+        found
+            .iter()
+            .enumerate()
+            .filter(|(_, module)| {
+                module.state == skyward_addon::State::Ready
+                    && !self.addons_off.contains(module.name())
+                    && module.manifest.as_ref().is_some_and(|m| m.draws_itself())
+            })
+            .map(|(i, module)| (i, module.manifest.as_ref().map_or_else(|| module.name(), |m| m.name.as_str())))
+            .collect()
+    }
+
+    /// The enabled modules that offer an action on a file of this kind,
+    /// as their places among those found and the names to show. A module
+    /// the owner turned off offers nothing, and one that cannot run is
+    /// left out.
+    pub fn file_hook_modules(&self, kind: &str) -> Vec<(usize, &str)> {
+        let Some(found) = &self.addons else { return Vec::new() };
+        found
+            .iter()
+            .enumerate()
+            .filter(|(_, module)| {
+                let id = module.name();
+                module.state == skyward_addon::State::Ready
+                    && !self.addons_off.contains(id)
+                    && module.manifest.as_ref().is_some_and(|m| m.on_file(kind))
+            })
+            .map(|(i, module)| (i, module.manifest.as_ref().map_or_else(|| module.name(), |m| m.name.as_str())))
+            .collect()
+    }
 }
 
 impl App {
@@ -128,6 +184,16 @@ impl App {
     pub fn module_ended(&mut self, code: Option<i32>) {
         let Some(run) = &mut self.state.module_run else { return };
         run.ended = Some(code.map_or(Ended::Stopped, Ended::Code));
+        self.refresh();
+    }
+
+    /// The module the page shows was asked to stop, and is stopping: the
+    /// page says so at once rather than waiting for the signal to land.
+    pub fn module_stopping(&mut self) {
+        let Some(run) = &mut self.state.module_run else { return };
+        if run.ended.is_none() {
+            run.ended = Some(Ended::Stopped);
+        }
         self.refresh();
     }
 }

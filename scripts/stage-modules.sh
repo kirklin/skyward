@@ -9,8 +9,13 @@ cd "$(dirname "$0")/.."
 
 sh scripts/build-modules.sh
 
-mkdir -p target/modules/download target/modules/view
-for id in download view; do
+# A module taken out of the recovery must not stay behind in yesterday's
+# staging folder: what is there is what the image carries. Each folder the
+# recovery keeps in `resources/module` is one it carries.
+rm -rf target/modules
+for at in resources/module/*/; do
+	id=$(basename "$at")
+	mkdir -p "target/modules/$id"
 	cp "resources/module/$id/main.json" "target/modules/$id/"
 	cp "target/aarch64-linux-android/release/$id" "target/modules/$id/$id"
 	echo "staged target/modules/$id"

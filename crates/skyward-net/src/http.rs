@@ -28,7 +28,7 @@ impl Resolver for Lookup {
         let host = uri.host().ok_or_else(|| ureq::Error::BadUri(format!("{uri} names no host")))?;
         let port = uri.port_u16().unwrap_or(if uri.scheme_str() == Some("http") { 80 } else { 443 });
         let servers = self.0.lock().expect("the DNS servers are not held by a thread that panicked").clone();
-        let found = dns::lookup(host, &servers).map_err(|e| ureq::Error::Io(std::io::Error::other(format!("{e:#}"))))?;
+        let found = dns::lookup_with(host, &servers).map_err(|e| ureq::Error::Io(std::io::Error::other(format!("{e:#}"))))?;
         let mut out = self.empty();
         // As many as it holds; the rest are not tried.
         for address in found {

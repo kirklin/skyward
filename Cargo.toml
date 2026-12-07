@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/skyward",
     "crates/skyward-addon",
+    "crates/skyward-addon-api",
     "crates/skyward-config",
     "crates/skyward-binder",
     "crates/skyward-backup",

@@ -382,16 +382,19 @@ mod tests {
     use skyward_install::Failure;
 
     #[test]
-    fn a_picture_opens_with_a_module_that_offers_it_and_falls_back_when_it_is_off() {
+    fn a_picture_opens_on_the_page_kept_for_one_unless_a_module_takes_it() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Advanced, W, H, PPD);
         tap(&mut app, &f, &i, Action::Open(Screen::Files));
         app.set_files("/sdcard".into(), Ok(vec![entry("a.png", FileKind::File)]), LISTED);
 
-        // No module: a picture the manager has no reader for goes to its
-        // info page, which is the default opening.
-        tap(&mut app, &f, &i, Action::OpenEntry(0));
-        assert_eq!(app.screen(), Screen::FileInfo, "with no module a picture opens as a plain file");
+        // No module: a picture opens on the page the manager keeps for one,
+        // which reads it with no module in between.
+        let fx = tap(&mut app, &f, &i, Action::OpenEntry(0));
+        assert_eq!(fx, vec![Effect::OpenPicture("/sdcard/a.png".into())], "read by the manager itself");
+        // The page opens when the runtime has read the picture; here only
+        // the ask is checked.
+        assert_eq!(app.screen(), Screen::Files);
 
         // A module that says it opens pictures, and is on.
         let manifest = skyward_addon::Manifest {
@@ -404,10 +407,15 @@ mod tests {
             config: vec![],
             access: skyward_addon::Access::Readonly,
             entry: "view".into(),
+            interactive: false,
+            ui: None,
+            hooks: Vec::new(),
+            depends: Vec::new(),
+            calls: Vec::new(),
             author: String::new(),
             license: String::new(),
         };
-        app.key(crate::app::Key::Back, 0); // 从 FileInfo 回到 Files
+        app.key(crate::app::Key::Back, 0); // back to the folder
         app.set_addons(vec![skyward_addon::Found {
             at: "/system/skyward/module/view".into(),
             manifest: Some(manifest),
@@ -419,12 +427,13 @@ mod tests {
         assert_eq!(fx, vec![Effect::RunModule { id: "view".into(), args: vec!["/sdcard/a.png".into()] }]);
         assert_eq!(app.screen(), Screen::Module);
 
-        // Turned off, the module is as if it were not there.
-        app.key(crate::app::Key::Back, 0); // 从 Module 回到 Files
+        // Turned off, the module is as if it were not there, and the
+        // manager reads the picture itself.
+        app.key(crate::app::Key::Back, 0); // from the module back to the folder
         app.state.addons_off.insert("view".into());
         app.set_files("/sdcard".into(), Ok(vec![entry("a.png", FileKind::File)]), LISTED);
-        tap(&mut app, &f, &i, Action::OpenEntry(0));
-        assert_eq!(app.screen(), Screen::FileInfo, "a module off falls back to the default opening");
+        let fx = tap(&mut app, &f, &i, Action::OpenEntry(0));
+        assert_eq!(fx, vec![Effect::OpenPicture("/sdcard/a.png".into())], "a module off leaves the manager's own reader");
     }
 
     #[test]
@@ -445,6 +454,11 @@ mod tests {
             }],
             access: skyward_addon::Access::Data,
             entry: "download".into(),
+            interactive: false,
+            ui: None,
+            hooks: Vec::new(),
+            depends: Vec::new(),
+            calls: Vec::new(),
             author: String::new(),
             license: String::new(),
         };
@@ -487,6 +501,71 @@ mod tests {
         tap(&mut app, &f, &i, Action::Type(Cap::Enter));
         assert!(app.state.config_field.is_none(), "return folds the keyboard away");
         assert_eq!(app.screen(), Screen::Module, "still on the module's page");
+
+        // The button that runs it is on the page what was typed on: no
+        // going back to the list to open the module again.
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().any(|h| h.action == Action::RunModuleShown), "the page runs the module itself");
+        assert_eq!(tap(&mut app, &f, &i, Action::RunModuleShown), vec![Effect::RunModule { id: "download".into(), args: Vec::new() }], "what was typed is what runs");
+        app.state.module_run = Some(ModuleRun::default());
+        app.module_line("saved to /sdcard/Skyward/downloads/a.zip".into());
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().any(|h| h.action == Action::StopModuleShown), "while it runs, it can be stopped from here");
+        assert_eq!(tap(&mut app, &f, &i, Action::StopModuleShown), vec![Effect::StopModule]);
+    }
+
+    #[test]
+    fn a_module_that_draws_its_own_page_is_opened_from_the_list_and_set_up_from_its_row() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        let manifest = skyward_addon::Manifest {
+            id: "paint".into(),
+            name: "Touch paint".into(),
+            description: String::new(),
+            version: String::new(),
+            api_version: skyward_addon::API_VERSION,
+            capabilities: vec![],
+            config: vec![skyward_addon::ConfigField {
+                key: "colour".into(),
+                label: "Colour".into(),
+                default: "white".into(),
+            }],
+            access: skyward_addon::Access::Readonly,
+            entry: "paint".into(),
+            interactive: true,
+            ui: Some(skyward_addon::Page::Own),
+            hooks: Vec::new(),
+            depends: Vec::new(),
+            calls: Vec::new(),
+            author: String::new(),
+            license: String::new(),
+        };
+        app.set_addons(vec![skyward_addon::Found {
+            at: "/system/skyward/module/paint".into(),
+            manifest: Some(manifest),
+            state: skyward_addon::State::Ready,
+            builtin: true,
+        }]);
+        app.state.data = crate::app::Data::Open;
+        tap(&mut app, &f, &i, Action::Open(Screen::Modules));
+
+        // The page of the ones that can be opened comes first: what the
+        // module draws is opened from there, and runs as it opens.
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().any(|h| h.action == Action::LaunchModule(0)), "the module is offered to open");
+        assert_eq!(tap(&mut app, &f, &i, Action::LaunchModule(0)), vec![Effect::RunModule { id: "paint".into(), args: Vec::new() }]);
+        assert_eq!(app.screen(), Screen::Module);
+        assert!(!app.state.module_edit);
+
+        // Its row in the list sets it up instead: the settings it declared,
+        // and the button that runs it, with no page of its own drawn yet.
+        app.key(Key::Back, 0);
+        tap(&mut app, &f, &i, Action::OpenModule(0));
+        assert_eq!(app.screen(), Screen::Module);
+        assert!(app.state.module_edit, "the row opens the module to be set up");
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().any(|h| h.action == Action::TypeConfig(0)), "its setting is there to type into");
+        assert!(frame.hits.iter().any(|h| h.action == Action::RunModuleShown), "and the button that runs it");
     }
 
     #[test]
@@ -773,9 +852,8 @@ mod tests {
         app.compose(&mut c, &f, &i, "12:00", 2000);
         assert!(app.drawn.len() < 40, "only the rows near the screen are kept drawn: {}", app.drawn.len());
         assert!(app.drawn.iter().any(|(k, _)| *k == 4999), "the last row shows");
-        tap_at(&mut app, &f, &i, Action::OpenEntry(4999), 3000);
-        assert_eq!(app.screen(), Screen::FileInfo);
-        assert_eq!(app.state.file.as_ref().map(|e| e.name.as_str()), Some("IMG_04999.jpg"));
+        let fx = tap_at(&mut app, &f, &i, Action::OpenEntry(4999), 3000);
+        assert_eq!(fx, vec![Effect::OpenPicture("/sdcard/DCIM/Camera/IMG_04999.jpg".into())], "a picture is read by the manager");
     }
 
     #[test]

@@ -1458,6 +1458,12 @@ struct Pages<'a> {
     downloader: Option<updates::Worker>,
     /// The module the module page runs, on a thread of its own.
     module_runner: Option<addon::Session>,
+    /// Modules run as Skyward comes up, and whether they were started once.
+    boot_hooks: Vec<addon::Hook>,
+    /// The modules already started once as a hook: the pages are read again
+    /// as the phone comes up, and a module that asks to run at startup runs
+    /// once, however often the list of modules is read.
+    boot_hooks_started: std::collections::BTreeSet<String>,
     /// Asking GitHub for Skyward's newest release, and updating to it.
     skyward_checker: Option<updates::Worker>,
     skyward_updater: Option<updates::Worker>,
@@ -1678,6 +1684,8 @@ impl<'a> Pages<'a> {
             checker: None,
             downloader: None,
             module_runner: None,
+            boot_hooks: Vec::new(),
+            boot_hooks_started: std::collections::BTreeSet::new(),
             skyward_checker: None,
             skyward_updater: None,
             contributors_checker: None,
@@ -1887,6 +1895,7 @@ impl<'a> Pages<'a> {
         self.systems_told(now)?;
         self.wlan_told()?;
         self.module_told();
+        self.hooks_told();
         self.keep_settings(now)?;
         self.updates_told(now)?;
         self.skyward_told(now)?;
@@ -2096,6 +2105,9 @@ impl<'a> Pages<'a> {
         if let Some(s) = &self.systems_worker {
             fds.push(s.fd());
         }
+        for hook in &self.boot_hooks {
+            fds.push(hook.fd());
+        }
         fds.push(self.readings.fd());
         wait(&fds, timeout)
     }
@@ -2121,6 +2133,7 @@ impl<'a> Pages<'a> {
             || self.skyward_checker.is_some()
             || self.skyward_updater.is_some()
             || self.contributors_checker.is_some()
+            || !self.boot_hooks.is_empty()
             || systems_busy;
         let joining = self.app.state.wlan.as_ref().and_then(|w| w.joined.as_ref()).is_some_and(|j| matches!(j.stage, Joining::Joining | Joining::Addressing));
         let running = match &self.shell {
@@ -2444,11 +2457,37 @@ impl Pages<'_> {
     /// What the work on the two systems told.
     /// What the module the page shows has said since the last turn, and its
     /// end. Leaving its page stops it, with everything it started.
-    fn module_told(&mut self) {
+    /// Give an interactive module the touch or key the owner just made,
+    /// while the page that ran it is shown. A plain module has no such
+    /// session, so nothing is sent and its page behaves as before.
+    fn forward_to_module(&mut self, event: &Event) {
+        use skyward_ui::app::{Key, Touch};
         if self.app.screen() != skyward_ui::app::Screen::Module {
-            let _ = self.module_runner.take();
             return;
         }
+        let line = match event {
+            Event::Touch(Touch::Down(x, y), _) => format!("touch {} {} 1", x.round() as u32, y.round() as u32),
+            Event::Touch(Touch::Move(x, y), _) => format!("touch {} {} 1", x.round() as u32, y.round() as u32),
+            Event::Touch(Touch::Up, _) => "touch 0 0 0".to_string(),
+            Event::Key(key, down) => {
+                let name = match key {
+                    Key::Power => "power",
+                    Key::VolumeUp => "volumeup",
+                    Key::VolumeDown => "volumedown",
+                    Key::Back => "back",
+                };
+                format!("key {name} {}", u8::from(*down))
+            }
+        };
+        if let Some(session) = &self.module_runner {
+            session.send_event(&line);
+        }
+    }
+
+    fn module_told(&mut self) {
+        // A module left running keeps running while the page is elsewhere:
+        // a download is not stopped by looking at another page, and what it
+        // says is there when its page is opened again.
         let Some(session) = self.module_runner.as_ref() else { return };
         for said in session.told() {
             match said {
@@ -2462,6 +2501,22 @@ impl Pages<'_> {
             // say, and letting it go waits for it.
             self.module_runner = None;
         }
+    }
+
+    /// What a module run as a hook said. It has no page: its words go to
+    /// the kernel log, and a hook that ended is let go.
+    fn hooks_told(&mut self) {
+        if self.boot_hooks.is_empty() {
+            return;
+        }
+        for hook in &self.boot_hooks {
+            for said in hook.told() {
+                if let addon::Telling::Line(line) = said {
+                    let _ = skyward_sys::kmsg(&format!("hook: {line}"));
+                }
+            }
+        }
+        self.boot_hooks.retain(|hook| !hook.ended());
     }
 
     fn systems_told(&mut self, now: u64) -> Result<()> {
@@ -2822,9 +2877,18 @@ impl Pages<'_> {
                     skyward_sys::kmsg(&format!("asked on the recovery socket: {asked:?}"))?;
                     answer(asked, self.fastboot)
                 }
-                Incoming::Input(Event::Touch(t, at)) => self.app.touch(t, &self.fonts, at),
-                Incoming::Input(Event::Key(k, true)) => self.app.key(k, now),
-                Incoming::Input(Event::Key(k, false)) => self.app.key_up(k, now),
+                Incoming::Input(Event::Touch(t, at)) => {
+                    self.forward_to_module(&Event::Touch(t, at));
+                    self.app.touch(t, &self.fonts, at)
+                }
+                Incoming::Input(Event::Key(k, true)) => {
+                    self.forward_to_module(&Event::Key(k, true));
+                    self.app.key(k, now)
+                }
+                Incoming::Input(Event::Key(k, false)) => {
+                    self.forward_to_module(&Event::Key(k, false));
+                    self.app.key_up(k, now)
+                }
             };
             // What the pages ask for in answer to the work done goes on
             // after it.
@@ -2929,10 +2993,28 @@ impl Pages<'_> {
             Effect::ReadSystems => self.systems()?.send(systems::Task::Read),
             // The modules are read where they sit: a folder of their own
             // under the shared storage, which is there once the data
-            // partition is open.
+            // partition is open. The ones that ask to run at startup are
+            // started once, on threads of their own, as soon as the modules
+            // can be seen.
             Effect::ReadAddons => {
                 let found = skyward_addon::all();
                 self.app.set_addons(found);
+                // The list is read again as the phone comes up, and a module
+                // kept on the shared storage is only found once that is
+                // open: one that asks to run at startup runs the first time
+                // it is seen, and never again.
+                #[cfg(target_os = "android")]
+                for (id, config) in addon::boot_modules(&self.app.state.addons_off, &self.app.state.addons_values) {
+                    if !self.boot_hooks_started.insert(id.clone()) {
+                        continue;
+                    }
+                    match addon::Hook::start(id.clone(), config) {
+                        Ok(hook) => self.boot_hooks.push(hook),
+                        Err(e) => {
+                            let _ = skyward_sys::kmsg(&format!("module {id} could not start as a hook: {e:#}"));
+                        }
+                    }
+                }
             }
             // A package put beside the recovery: taken apart in a folder of
             // its own, looked at, and moved into place under the name it
@@ -2967,7 +3049,13 @@ impl Pages<'_> {
                 self.app.module_started();
                 self.module_runner = Some(session);
             }
-            Effect::StopModule => self.module_runner = None,
+            Effect::StopModule => {
+                if let Some(session) = &self.module_runner {
+                    session.stop();
+                    self.app.module_stopping();
+                }
+                self.module_runner = None;
+            }
             // The pages keep the switch in their state already; the settings
             // keeper writes what the state says a moment after the tap.
             Effect::SetAddonOff(id, off) => {
@@ -3098,6 +3186,13 @@ impl Pages<'_> {
             Effect::OpenText(path) => {
                 let read = skyward_files::read_up_to(Path::new(&path), skyward_ui::editor::MAX_BYTES).map_err(|e| format!("{e:#}"));
                 self.app.text_opened(&self.fonts, path, read, now);
+            }
+            // A picture is read into a canvas of its own, the file manager
+            // showing it without a module.
+            Effect::OpenPicture(path) => {
+                let read = skyward_ui::picture::open(&path).map_err(|e| format!("{e:#}"));
+                let _ = path;
+                self.app.picture_opened(read, now);
             }
             // The folder is listed again, for the file's new size
             // and time.

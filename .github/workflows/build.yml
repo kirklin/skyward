@@ -72,8 +72,8 @@ jobs:
         env:
           RUSTFLAGS: -C target-feature=+crt-static
         run: cargo ndk -t arm64-v8a --platform 30 build --locked --release -p skyward-system-init --target-dir target/system-init
-      # The recovery carries a downloader and a picture viewer; built
-      # whole for the phone, as module folders hold no linker or libc.
+      # The recovery carries a downloader; built whole for the phone, as a
+      # module's folder holds no linker or libc.
       - name: Build the recovery's own modules for the phone
         env:
           RUSTFLAGS: -C target-feature=+crt-static
@@ -85,8 +85,9 @@ jobs:
           mkdir tools
           cp target/aarch64-linux-android/release/skyward target/release/skyward-pack tools/
           cp target/system-init/aarch64-linux-android/release/system-init tools/
-          mkdir -p tools/modules/download tools/modules/view
-          for id in download view; do
+          for at in resources/module/*/; do
+            id=$(basename "$at")
+            mkdir -p "tools/modules/$id"
             cp "resources/module/$id/main.json" "tools/modules/$id/"
             cp "target/aarch64-linux-android/release/$id" "tools/modules/$id/$id"
           done

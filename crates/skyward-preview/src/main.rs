@@ -1678,7 +1678,7 @@ fn whole_page(app: &mut App, f: &Fonts, info: &DeviceInfo) -> Canvas {
         fold.draw(&mut c, &t, &widgets::search_words(&t, f, fold.bar, fold.hint), 0.0);
     }
     if let Some(rows) = &frame.rows {
-        let cx = Ctx { t: &t, f, info, state: &state, term: None, band: None };
+        let cx = Ctx { t: &t, f, info, state: &state, term: None, picture: None, band: None };
         for k in 0..rows.count() {
             let mut row = Canvas::new(c.w, (rows.edges[k + 1] - rows.edges[k]) as u32);
             pages::row(screen, &cx, k, &mut row);
@@ -1899,7 +1899,7 @@ fn render_tablet(out: &Path, cfg: &DeviceConfig, fonts: &Fonts, lang: Lang, pane
     let open_sidebar = |app: &mut App, target: Screen, dark: bool, now: &mut u64| -> Result<Canvas> {
         let mut canvas = Canvas::new(tw, th);
         let side_t = if dark { Theme::dark(sidebar_w, th, ppd) } else { Theme::light(sidebar_w, th, ppd) };
-        let cx = Ctx { t: &side_t, f: fonts, info: &info, state: &app.state, term: None, band: None };
+        let cx = Ctx { t: &side_t, f: fonts, info: &info, state: &app.state, term: None, picture: app.picture.as_ref(), band: None };
         let side_frame = pages::render(Screen::Home, &cx);
         let hit = side_frame
             .hits

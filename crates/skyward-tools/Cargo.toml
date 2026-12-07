@@ -3,20 +3,15 @@ name = "skyward-tools"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "The programs the modules the recovery carries run: a downloader and a look at a picture."
+description = "The programs the modules the recovery carries run: the downloader."
 
 [[bin]]
 name = "download"
 path = "src/bin/download.rs"
 
-[[bin]]
-name = "view"
-path = "src/bin/view.rs"
-
 [dependencies]
 anyhow = { workspace = true }
 skyward-net = { path = "../skyward-net" }
-image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp", "tiff", "ico", "pnm", "qoi", "tga", "ff", "hdr", "dds"] }
 
 [lints]
 workspace = true

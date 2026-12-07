@@ -131,6 +131,9 @@ pub enum Screen {
     Permissions,
     /// A text file, changed on the screen's keyboard and then saved.
     Editor,
+    /// A picture, shown as it is: the file manager's own way of opening
+    /// one, with no module in between.
+    Picture,
     Terminal,
     /// Giving the data partition's files the SELinux labels the installed
     /// system's rules give them: what it does and a swipe to start, then
@@ -313,8 +316,17 @@ pub enum Action {
     /// Open a backup found, by its place in the list, to restore it.
     OpenBackup(usize),
     /// Open the module at this place among those found, to see what it
-    /// offers and what can be done with it.
+    /// offers and what can be done with it. A module Skyward draws the page
+    /// of opens on that page, settings and all; one that draws its own is
+    /// opened to be set up, and run from the list of the ones that can be.
     OpenModule(usize),
+    /// Open and run the module at this place among those found, from the
+    /// list of the ones that draw their own page.
+    LaunchModule(usize),
+    /// Run the module the page shows, with the settings kept for it.
+    RunModuleShown,
+    /// Stop the module the page shows while it runs.
+    StopModuleShown,
     /// Turn the module the page shows on or off.
     ToggleModule,
     /// Open the small menu of things to do with the module at this place
@@ -383,6 +395,9 @@ pub enum Action {
     SaveText,
     /// Open the page of the permissions of the entry the file page shows.
     OpenPermissions,
+    /// Let the module at this place among those found handle the file the
+    /// page shows: one that declared `on_file` for this kind of file.
+    FileHook(usize),
     /// Turn this permission bit of the entry the file page shows on or off.
     ModeBit(u32),
     /// Ask to delete the entry the file page shows, or the backup the
@@ -615,6 +630,9 @@ pub enum Effect {
     /// [`editor::MAX_BYTES`] and one byte more, telling what it holds with
     /// [`App::text_opened`].
     OpenText(String),
+    /// Read the picture at this path and show it on its own page, telling
+    /// how it went with [`App::picture_opened`].
+    OpenPicture(String),
     /// Write `text` as the contents of the file at `path`, which keeps what
     /// it has beside them; how it went comes back with
     /// [`App::text_saved`].
@@ -1196,6 +1214,9 @@ fn keyboard_strip(t: &Theme, frame: &Frame) -> (Canvas, i32) {
 
 pub struct App {
     pub state: State,
+    /// The picture the picture page shows: kept apart from the state the
+    /// pages compare, since a canvas of pixels is drawn, not compared.
+    pub picture: Option<crate::picture::Picture>,
     /// The password sent for a network, and to which, until the WLAN says how
     /// joining went. It is kept of the settings only where the network took
     /// it.
@@ -1353,6 +1374,7 @@ impl App {
         };
         let hero = stack.last().expect("stack non-empty").0 == Screen::About;
         App {
+            picture: None,
             state: State::default(),
             pending: None,
             stack,

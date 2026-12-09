@@ -358,6 +358,14 @@ pub struct Manifest {
     /// The module's own version, shown as written.
     #[serde(default)]
     pub version: String,
+    /// A folder inside the module holding a whole filesystem for its
+    /// programs to run in, with their own loader, libraries and shell.
+    /// Skyward enters it on the module's behalf, so a module may carry a
+    /// complete userland without being given `CAP_SYS_CHROOT` or
+    /// `CAP_SYS_ADMIN`. Left out means the module folder itself is the
+    /// whole world, as it always was.
+    #[serde(default)]
+    pub rootfs: Option<String>,
     /// The interface the module is written against.
     pub api_version: u32,
     /// What the module offers, in the words Skyward knows.
@@ -438,6 +446,19 @@ pub struct Manifest {
 }
 
 impl Manifest {
+    /// The folder a module's programs run in, when it carries a whole
+    /// filesystem of its own. None when the name was not given; a name that
+    /// could climb out of the module's folder is refused rather than
+    /// entered, so a manifest cannot point the host at the phone's root.
+    pub fn rootfs_dir(&self) -> Option<&str> {
+        self.rootfs.as_deref().filter(|name| {
+            !name.is_empty()
+                && Path::new(name)
+                    .components()
+                    .all(|part| matches!(part, Component::Normal(_)))
+        })
+    }
+
     /// Whether the module says it offers `capability`.
     pub fn offers(&self, capability: &str) -> bool {
         self.capabilities.iter().any(|offered| offered == capability)
@@ -1166,6 +1187,23 @@ pub mod frame {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn a_rootfs_name_stays_inside_the_module() {
+        let base = r#"{"id":"x","name":"X","api_version":2,"entry":"run.sh""#;
+        let read = |extra: &str| -> Manifest {
+            let text = match extra.is_empty() {
+                true => format!("{base}}}"),
+                false => format!("{base},{extra}}}"),
+            };
+            serde_json::from_str(&text).expect("a manifest that says what it is")
+        };
+        assert_eq!(read(r#""rootfs":"chromium-arm64""#).rootfs_dir(), Some("chromium-arm64"));
+        assert_eq!(read("").rootfs_dir(), None, "a module without one runs in its own folder");
+        for bad in [r#""rootfs":"../root""#, r#""rootfs":"/system""#, r#""rootfs":"a/../b""#, r#""rootfs":"""#] {
+            assert_eq!(read(bad).rootfs_dir(), None, "a name that could lead out is not entered");
+        }
+    }
 
     fn folder(root: &Path, id: &str, manifest: &str) -> PathBuf {
         let at = root.join(id);

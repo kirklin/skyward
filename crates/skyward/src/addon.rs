@@ -227,12 +227,37 @@ pub struct Run {
     channel: Channel,
 }
 
+/// The folder a module's programs see as the root of their world. A module
+/// may carry a whole filesystem inside its own folder; Skyward enters it on
+/// its behalf, because a module is deliberately not given `CAP_SYS_CHROOT`.
+/// A name that could lead out of the module's folder is refused here rather
+/// than handed to `chroot`.
+#[cfg(target_os = "android")]
+fn world_of(found: &Found) -> Result<PathBuf> {
+    let Some(manifest) = found.manifest.as_ref() else { return Ok(found.at.clone()) };
+    match (&manifest.rootfs, manifest.rootfs_dir()) {
+        (Some(_), None) => bail!("{} names a rootfs that could lead out of its folder", found.name()),
+        (_, Some(name)) => {
+            let at = found.at.join(name);
+            anyhow::ensure!(at.is_dir(), "{} has no rootfs folder called {name}", found.name());
+            Ok(at)
+        }
+        _ => Ok(found.at.clone()),
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn world_of(found: &Found) -> Result<PathBuf> {
+    Ok(found.at.clone())
+}
+
 impl Run {
     /// Start what `found` says to start, with `args`, in a chroot of its own
     /// folder, given as much of the phone as its `main.json` allows.
     pub fn start(found: &Found, args: &[&str], config: &std::collections::BTreeMap<String, String>, shape: Option<skyward_addon::wire::Shape>) -> Result<Run> {
         let manifest = found.manifest.as_ref().ok_or_else(|| anyhow!("{} does not say what to start", found.at.display()))?;
-        let entry = found.at.join(&manifest.entry);
+        let world = world_of(found)?;
+        let entry = world.join(&manifest.entry);
         // What it is given to talk over and to draw in, made before it is
         // started: the numbers reach it in its environment, and the exec
         // leaves both open.
@@ -242,11 +267,11 @@ impl Run {
         // phone's own path to it is not there.
         let inside = format!("/{}", manifest.entry);
         let mut bound = Vec::new();
-        if let Err(e) = prepare(&found.at, manifest.access, &manifest.block, &mut bound) {
+        if let Err(e) = prepare(&world, found.name(), manifest.access, &manifest.block, &mut bound) {
             give_back(&mut bound);
             return Err(e);
         }
-        let root = CString::new(found.at.as_os_str().as_bytes()).context("the folder's path holds a zero")?;
+        let root = CString::new(world.as_os_str().as_bytes()).context("the folder's path holds a zero")?;
         let mut command = Command::new(&inside);
         command.args(args);
         // The values the owner set on the module's own page travel as
@@ -266,7 +291,9 @@ impl Run {
         // The folder that is its own, said where it looks for it: there
         // whatever it was given of the rest of the phone, and outliving the
         // run so that what it keeps between runs is not kept in the open.
-        command.env(skyward_addon::PRIVATE_ENV, private_of(found).to_string_lossy().to_string());
+        // Where it sees its own folder from inside the world it was put in:
+        // the host path is not a path once it has been chrooted.
+        command.env(skyward_addon::PRIVATE_ENV, "/private");
         // Where it talks to Skyward, and where it draws: two numbers, both
         // open when it starts. A module that only prints is given the
         // socket and never uses it.
@@ -446,7 +473,7 @@ fn entered(root: &CString, limits: skyward_addon::Limits) -> io::Result<()> {
 /// memory of its own for temporary files, the four devices, the kernel's own
 /// folders, and the shared storage, read-only unless the module says it
 /// writes.
-fn prepare(root: &Path, access: Access, block: &[String], bound: &mut Vec<PathBuf>) -> Result<()> {
+fn prepare(root: &Path, id: &str, access: Access, block: &[String], bound: &mut Vec<PathBuf>) -> Result<()> {
     let tmp = root.join("tmp");
     fs::create_dir_all(&tmp).with_context(|| format!("make {}", tmp.display()))?;
     mount_tmpfs(&tmp, false)?;
@@ -474,7 +501,7 @@ fn prepare(root: &Path, access: Access, block: &[String], bound: &mut Vec<PathBu
     // A folder of its own, where what one module keeps another cannot read:
     // made for it here, and bound where it alone looks. A module given
     // nothing of the storage still has somewhere of its own to write.
-    let own = Path::new(skyward_addon::PRIVATE).join(root.file_name().unwrap_or_else(|| std::ffi::OsStr::new("module")));
+    let own = Path::new(skyward_addon::PRIVATE).join(id);
     fs::create_dir_all(&own).with_context(|| format!("make {}", own.display()))?;
     give(root, &own, "private", true, bound)?;
     // The phone's own resolver keeps the names it looks up in a file, and a
@@ -549,6 +576,9 @@ fn give_file(root: &Path, from: &Path, name: &str, bound: &mut Vec<PathBuf>) -> 
 
 /// The folder `found` alone may write, below [`skyward_addon::PRIVATE`]:
 /// named for the module, and made where the sandbox binds it.
+#[cfg(target_os = "android")]
+/// Where a module's own folder lives on the host, for what the host reads
+/// back from it. Inside the module's world the same folder is `/private`.
 pub fn private_of(found: &Found) -> PathBuf {
     let name = found.at.file_name().map_or_else(|| "module".to_string(), |name| name.to_string_lossy().to_string());
     Path::new(skyward_addon::PRIVATE).join(name)
@@ -895,7 +925,7 @@ fn telling(
     // A picture left by an earlier run is not this one's: a module the
     // image carries cannot write into its own folder, so it leaves one in
     // the folder it alone may write instead.
-    let picture = found.at.join(skyward_addon::PICTURE);
+    let picture = world_of(&found).unwrap_or_else(|_| found.at.clone()).join(skyward_addon::PICTURE);
     let kept = private_of(&found).join("screen.png");
     let _ = fs::remove_file(&picture);
     let _ = fs::remove_file(&kept);
@@ -1257,7 +1287,7 @@ fn serve(id: &str, ask: &str, caller: &Found, config: &std::collections::BTreeMa
                 ("logs", "/sdcard/Skyward/logs".to_string()),
                 ("modules", skyward_addon::AT.to_string()),
                 ("own", caller.at.to_string_lossy().to_string()),
-                ("private", private_of(caller).to_string_lossy().to_string()),
+                ("private", "/private".to_string()),
             ];
             let want = ask.trim();
             let mut answer = String::new();

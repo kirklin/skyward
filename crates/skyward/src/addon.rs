@@ -933,7 +933,7 @@ fn telling(
                         match page.fits() {
                             true => tell.tell(Telling::Page(page)),
                             false => tell.tell(Telling::Line("page: longer than a page may be".to_string())),
-                        }
+                        };
                     }
                     Message::Frame { seq, rect } => {
                         if let Some(frame) = drawn(&started, &mut canvas, seq, rect) {
@@ -941,7 +941,7 @@ fn telling(
                         }
                     }
                     Message::Request { id, service, ask } => {
-                        let answer = answer_request(&found, &service, &ask);
+                        let answer = answer_request(&found, &service, &ask, config);
                         let _ = send_message(talk, &reply(id, answer));
                     }
                     Message::Call { id, module, args } => {
@@ -1041,6 +1041,16 @@ const STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
 #[cfg(target_os = "android")]
 const SERVICE_VERSION: u32 = 1;
 
+/// The services this build answers, and the version of each: what
+/// `host.services` says when a module asks what is here.
+#[cfg(target_os = "android")]
+const SERVICES: [(&str, u32); 4] = [
+    ("host.paths", 1),
+    ("host.services", 1),
+    ("host.setting", 1),
+    ("host.time", 1),
+];
+
 /// How many modules deep a call may go. A module that calls one that calls
 /// it back would otherwise run until the phone runs out of memory, so the
 /// chain is cut and the caller is told.
@@ -1101,7 +1111,7 @@ fn answer_call(caller: &Found, module: &str, args: &[String], depth: u32) -> Res
                     // service of Skyward's own: both are answered while it
                     // waits, rather than after it has given up waiting.
                     Message::Request { id, service, ask } => {
-                        let said = answer_request(&target, &service, &ask);
+                        let said = answer_request(&target, &service, &ask, &config);
                         let _ = send_message(talk, &reply(id, said));
                     }
                     Message::Call { id, module, args } => {
@@ -1139,18 +1149,18 @@ fn answer_call(caller: &Found, module: &str, args: &[String], depth: u32) -> Res
 /// so is one this build does not have: a module learns at once that what it
 /// asked for is not here, rather than waiting for an answer that never comes.
 #[cfg(target_os = "android")]
-fn answer_request(caller: &Found, service: &str, ask: &str) -> Result<String> {
+fn answer_request(caller: &Found, service: &str, ask: &str, config: &std::collections::BTreeMap<String, String>) -> Result<String> {
     let manifest = caller.manifest.as_ref().context("the caller says nothing about itself")?;
     anyhow::ensure!(manifest.may_request(service, SERVICE_VERSION), "{} did not name {service} in services", caller.name());
-    serve(service, ask, caller)
+    serve(service, ask, caller, config)
 }
 
 /// Answer one thing a module said for the modules listening to a topic:
-/// read which topic and what is said, make sure it named that topic in
-/// `topics`, and leave the words in the folder of each module listening to
-/// it, at `in/bus/<topic>`. A module that says something on a topic it
-/// never named is refused, so nothing reaches a module that did not ask for
-/// it.
+/// check that it named the topic in `topics`, then push what it said to
+/// the sockets of the modules listening now. A topic is what is said while
+/// a module listens, not a folder that fills up for one that is not there.
+/// A module that says something on a topic it never named is refused, so
+/// nothing reaches a module that did not ask for it.
 #[cfg(target_os = "android")]
 fn answer_publish(speaker: &Found, topic: &str, line: &str) -> Result<()> {
     anyhow::ensure!(!topic.is_empty(), "said nothing of a topic");
@@ -1180,7 +1190,7 @@ fn answer_publish(speaker: &Found, topic: &str, line: &str) -> Result<()> {
 /// answered emptily, so that a module written for a newer build says so
 /// instead of carrying on with nothing.
 #[cfg(target_os = "android")]
-fn serve(id: &str, ask: &str, caller: &Found) -> Result<String> {
+fn serve(id: &str, ask: &str, caller: &Found, config: &std::collections::BTreeMap<String, String>) -> Result<String> {
     match id {
         // The time the phone keeps, in seconds since the epoch: a recovery
         // has no clock of its own to read, and a module has less.
@@ -1208,6 +1218,37 @@ fn serve(id: &str, ask: &str, caller: &Found) -> Result<String> {
             }
             anyhow::ensure!(!answer.is_empty(), "no path called {want}");
             Ok(answer)
+        }
+        // What is here, and at what version: a module written for another
+        // build asks rather than guessing at names and waiting for answers
+        // that never come.
+        "host.services" => {
+            let mut answer = String::new();
+            for (name, version) in SERVICES {
+                answer.push_str(&format!("{name} {version}\n"));
+            }
+            Ok(answer)
+        }
+        // The setting the owner typed on this module's page, after the same
+        // normalising the module itself was started with: a program written
+        // in another language asks for it by name rather than finding it in
+        // the environment by a prefix it has to know.
+        "host.setting" => {
+            let want = ask.trim();
+            anyhow::ensure!(!want.is_empty(), "name the setting you want");
+            let manifest = caller.manifest.as_ref().context("the caller says nothing about itself")?;
+            anyhow::ensure!(
+                manifest.config.iter().any(|field| field.key.eq_ignore_ascii_case(want)),
+                "{} has no setting called {want}",
+                caller.name()
+            );
+            let settled = manifest.settled(config);
+            let value = settled
+                .iter()
+                .find_map(|(key, value)| key.eq_ignore_ascii_case(want).then_some(value))
+                .map(String::as_str)
+                .unwrap_or_default();
+            Ok(format!("{value}\n"))
         }
         other => bail!("this build has no service called {other}"),
     }

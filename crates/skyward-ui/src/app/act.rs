@@ -424,8 +424,11 @@ impl App {
                     Some((found.name().to_string(), setting.key.clone(), value))
                 });
                 if let Some((id, key, value)) = picked {
-                    self.state.addons_values.entry(id).or_default().insert(key, value);
+                    self.state.addons_values.entry(id).or_default().insert(key.clone(), value.clone());
                     self.refresh();
+                    // A module already running hears what the owner picked:
+                    // it can change what it is doing without being stopped.
+                    return vec![Effect::ModuleEvent(format!("set {key} {value}"))];
                 }
             }
             Action::ToggleModule => {
@@ -917,9 +920,18 @@ impl App {
                 // A setting the owner typed is kept as typed, and the
                 // keyboard folds away from the module's page.
                 Screen::Module => {
-                    self.state.config_field = None;
+                    let typed = self.state.config_field.take();
                     self.refresh();
-                    return Vec::new();
+                    return match typed {
+                        Some((id, key)) => self
+                            .state
+                            .addons_values
+                            .get(&id)
+                            .and_then(|values| values.get(&key))
+                            .map(|value| vec![Effect::ModuleEvent(format!("set {key} {value}"))])
+                            .unwrap_or_default(),
+                        None => Vec::new(),
+                    };
                 }
                 Screen::WlanPassword => {
                     let network = self.state.joining.clone().expect("the password page is for a network");

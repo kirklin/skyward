@@ -3814,7 +3814,7 @@ pub fn module(cx: &Ctx) -> Frame {
             // The pixels come as the module drew them: no decoding, and the
             // page lays them where a picture would go.
             let mut picture = Canvas::new(frame.width, frame.height);
-            picture.data = frame.rgba.clone();
+            picture.data = frame.rgba.as_slice().to_vec();
             let across = (m.w as f32 - m.margin * 2.0) as u32;
             let down = ((picture.h as u64 * across as u64) / picture.w.max(1) as u64) as u32;
             let picture = if picture.w == across { picture } else { picture.scaled(across, down) };

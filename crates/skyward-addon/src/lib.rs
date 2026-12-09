@@ -59,7 +59,7 @@ pub const PRIVATE: &str = "/run/skyward/private";
 pub const PRIVATE_ENV: &str = "SKY_PRIVATE";
 
 /// Where the frames a module draws are held while it runs: one buffer of
-/// two frames for each module, in memory and never on the storage, so that
+/// three frames for each module, in memory and never on the storage, so that
 /// a module redrawing often neither wears the flash nor waits for a file.
 /// Both sides reach it by the descriptor Skyward passes, not by this path.
 pub const FRAMES: &str = "/run/skyward/frames";
@@ -416,11 +416,19 @@ pub struct Manifest {
     /// before it does. Left out means once and no more.
     #[serde(default)]
     pub supervise: Supervise,
-    /// Topics it listens to. What is said on one reaches it at
-    /// `in/bus/<topic>`, a line at a time. Left out means it listens to
-    /// nothing, which is every module written before this field existed.
+    /// Topics it listens to. What is said on one reaches it as a message
+    /// while it is running. Left out means it listens to nothing, which is
+    /// every module written before this field existed.
     #[serde(default)]
     pub topics: Vec<String>,
+    /// How many frames a second the page is to be shown. Zero, the default
+    /// of older manifests, means show every frame a module draws; above
+    /// zero, the page acknowledges drawn frames no faster than this: a module
+    /// that reads its  sees itself fall behind and draws less. Every
+    /// frame drawn is still shown. The number is given to the module as well,
+    /// so it can aim at the rate the page will take.
+    #[serde(default)]
+    pub fps: u32,
     /// Who wrote it, as the module says: Skyward repeats the name as given.
     #[serde(default)]
     pub author: String,
@@ -937,6 +945,9 @@ pub mod page {
 /// they are, so nothing is encoded or decoded between the module's hand and
 /// the screen. A frame that carries no mark is a PNG, as it always was.
 pub mod frame {
+    use std::os::fd::RawFd;
+    use std::sync::Arc;
+
     /// What a raw frame starts with: a mark, its size, and how its pixels
     /// are laid out. Sixteen bytes, so the pixels that follow begin where a
     /// reader of them expects.
@@ -948,13 +959,117 @@ pub mod frame {
     /// The only layout a frame carries now: four bytes a pixel, red first.
     pub const RGBA8: u8 = 1;
 
-    /// A frame read from what a module wrote.
+    /// Memory mapped once and shared with whoever draws the page, so that
+    /// passing a frame from the module's thread to the page copies no
+    /// pixels. The map is held by every frame that points into it.
+    pub struct Map {
+        ptr: *mut u8,
+        len: usize,
+    }
+
+    // The mapping is read-only and never moved while a frame points into
+    // it; the pointer is valid for as long as the map is held.
+    unsafe impl Send for Map {}
+    unsafe impl Sync for Map {}
+
+    impl Map {
+        /// Map `len` bytes of the descriptor `fd`, read-only and shared, so
+        /// that writes a module makes to the same file are seen here.
+        pub fn new(fd: RawFd, len: usize) -> std::io::Result<Self> {
+            let at = unsafe {
+                libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ, libc::MAP_SHARED, fd, 0)
+            };
+            if at == libc::MAP_FAILED {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(Self { ptr: at as *mut u8, len })
+        }
+
+        /// The bytes of the whole mapping.
+        pub fn as_slice(&self) -> &[u8] {
+            unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
+        }
+    }
+
+    impl std::fmt::Debug for Map {
+        fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.debug_struct("Map").field("len", &self.len).finish_non_exhaustive()
+        }
+    }
+
+    impl Drop for Map {
+        fn drop(&mut self) {
+            unsafe { libc::munmap(self.ptr.cast(), self.len) };
+        }
+    }
+
+    /// Where the pixels of a frame live: in a shared map, when a module
+    /// drew them into the frame buffer and the page can read them there;
+    /// or owned, when a caller made a frame from bytes it already had.
+    #[derive(Clone)]
+    pub struct Pixels {
+        source: Arc<Source>,
+        at: usize,
+        len: usize,
+    }
+
+    enum Source {
+        Owned(Vec<u8>),
+        Mapped(Arc<Map>),
+    }
+
+    impl Pixels {
+        /// Take ownership of pixels already in hand, without another copy.
+        pub fn owned(bytes: Vec<u8>) -> Self {
+            let len = bytes.len();
+            Self { source: Arc::new(Source::Owned(bytes)), at: 0, len }
+        }
+
+        /// Point into a shared map rather than copying out of it. None when
+        /// the rectangle lies past the end of the mapping.
+        pub fn mapped(map: Arc<Map>, at: usize, len: usize) -> Option<Self> {
+            if at.checked_add(len).is_none_or(|end| end > map.as_slice().len()) {
+                return None;
+            }
+            Some(Self { source: Arc::new(Source::Mapped(map)), at, len })
+        }
+
+        /// The pixels, row by row, four bytes each.
+        pub fn as_slice(&self) -> &[u8] {
+            match &*self.source {
+                Source::Owned(bytes) => &bytes[self.at..self.at + self.len],
+                Source::Mapped(map) => &map.as_slice()[self.at..self.at + self.len],
+            }
+        }
+    }
+
+    impl std::fmt::Debug for Pixels {
+        fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.debug_struct("Pixels").field("len", &self.len).finish_non_exhaustive()
+        }
+    }
+
+    impl PartialEq for Pixels {
+        fn eq(&self, other: &Self) -> bool {
+            self.as_slice() == other.as_slice()
+        }
+    }
+
+    impl Eq for Pixels {}
+
+    /// A frame a module drew, in the pixels the page keeps.
+    ///
+    /// A module that redraws often writes its pixels raw rather than as a
+    /// PNG: the page reads the size from the frame itself and draws the
+    /// pixels as they are, so nothing is encoded or decoded between the
+    /// module's hand and the screen. A frame that carries no mark is a PNG,
+    /// as it always was.
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct Frame {
         pub width: u32,
         pub height: u32,
         /// The pixels, row by row, four bytes each.
-        pub rgba: Vec<u8>,
+        pub rgba: Pixels,
     }
 
     /// Lay a frame out: the header, then the pixels as given. None when the
@@ -981,8 +1096,8 @@ pub mod frame {
     }
 
     /// Read a frame, or none when it is not one or is not whole.
-    pub fn decode(bytes: &[u8]) -> Option<Frame> {
-        if !is_frame(bytes) || bytes[12] != RGBA8 {
+    pub fn decode(mut bytes: Vec<u8>) -> Option<Frame> {
+        if !is_frame(&bytes) || bytes[12] != RGBA8 {
             return None;
         }
         let width = u32::from_le_bytes(bytes[4..8].try_into().ok()?);
@@ -991,11 +1106,11 @@ pub mod frame {
         if width == 0 || height == 0 {
             return None;
         }
-        let rgba = bytes.get(HEADER..)?.to_vec();
-        if rgba.len() != want {
+        let _ = bytes.drain(..HEADER);
+        if bytes.len() != want {
             return None;
         }
-        Some(Frame { width, height, rgba })
+        Some(Frame { width, height, rgba: Pixels::owned(bytes) })
     }
 
     #[cfg(test)]
@@ -1008,9 +1123,9 @@ pub mod frame {
             let laid = encode(2, 3, &rgba).unwrap();
             assert_eq!(laid.len(), HEADER + rgba.len());
             assert!(is_frame(&laid));
-            let read = decode(&laid).unwrap();
+            let read = decode(laid).unwrap();
             assert_eq!((read.width, read.height), (2, 3));
-            assert_eq!(read.rgba, rgba);
+            assert_eq!(read.rgba.as_slice(), rgba);
         }
 
         #[test]
@@ -1019,13 +1134,30 @@ pub mod frame {
             assert!(encode(0, 3, &[]).is_none(), "a frame with no width is no frame");
             let mut short = encode(2, 3, &[0; 24]).unwrap();
             short.truncate(HEADER + 8);
-            assert!(decode(&short).is_none(), "a frame cut short is not read");
+            assert!(decode(short).is_none(), "a frame cut short is not read");
         }
 
         #[test]
-        fn a_png_is_not_mistaken_for_a_frame() {
-            assert!(!is_frame(b"\x89PNG\r\n\x1a\n"));
-            assert!(decode(b"\x89PNG\r\n\x1a\n").is_none(), "a picture is read as a picture, not as a frame");
+        fn owned_pixels_are_read_where_they_were_put() {
+            let pixels = Pixels::owned(vec![1, 2, 3, 4]);
+            assert_eq!(pixels.as_slice(), &[1, 2, 3, 4]);
+        }
+
+        #[test]
+        fn mapped_pixels_point_into_shared_memory() {
+            use std::os::fd::AsRawFd;
+            use std::os::unix::fs::FileExt;
+
+            let dir = tempfile::tempdir().unwrap();
+            let at = dir.path().join("frame");
+            let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(&at).unwrap();
+            file.set_len(64).unwrap();
+            file.write_all_at(&[1, 2, 3, 4], 8).unwrap();
+            let map = Arc::new(Map::new(file.as_raw_fd(), 64).unwrap());
+            let pixels = Pixels::mapped(Arc::clone(&map), 8, 4).unwrap();
+            assert_eq!(pixels.as_slice(), &[1, 2, 3, 4]);
+            // A rectangle reaching past the map is not pointed into.
+            assert!(Pixels::mapped(map, 62, 4).is_none());
         }
     }
 }

@@ -3,7 +3,7 @@
 //! A module is started with three things: its settings, as environment
 //! variables named for the keys its `main.json` declared; a socket, whose
 //! number is in [`wire::SOCKET_ENV`]; and a buffer, whose number is in
-//! [`wire::FRAME_ENV`], that holds the two frames it draws.
+//! [`wire::FRAME_ENV`], that holds the three frames it draws.
 //!
 //! Nothing is polled and nothing is a file. Words, pages, asks, answers and
 //! events are messages over the socket, and the socket says where one ends,
@@ -34,7 +34,7 @@ const SETTING_PREFIX: &str = "SKYWARD_";
 /// The `SKYWARD_*` names that are not settings: where the socket is, how
 /// large the panel is, and where the names of the network are looked up.
 /// They reach a module the same way its settings do, and are not its own.
-const NOT_SETTINGS: [&str; 5] = ["socket", "frame", "width", "height", "dns"];
+const NOT_SETTINGS: [&str; 6] = ["fps", "socket", "frame", "width", "height", "dns"];
 
 
 /// How long an ask waits for its answer before giving up. A call starts
@@ -109,6 +109,14 @@ impl Context {
     /// The size of the panel a module draws for, when it was told one.
     pub fn shape(&self) -> Option<Shape> {
         self.link.shape
+    }
+
+    /// How many frames a second the page will show, when the module
+    /// declared a rate. A module drawing faster than this only makes work
+    /// the page throws away; [`Context::behind`] says when it has drawn
+    /// more than the page has taken.
+    pub fn fps(&self) -> Option<u32> {
+        env::var(wire::FPS_ENV).ok().and_then(|text| text.parse().ok())
     }
 
     /// Say a line for whoever is looking at the module's page.

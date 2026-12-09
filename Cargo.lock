@@ -2614,6 +2614,7 @@ dependencies = [
 name = "skyward-addon"
 version = "0.5.2"
 dependencies = [
+ "libc",
  "serde",
  "serde_json",
  "tempfile",

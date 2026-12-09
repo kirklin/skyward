@@ -107,6 +107,9 @@ pub struct Channel {
     theirs: RawFd,
     /// The buffer both sides draw frames in, kept open while it runs.
     frame: Option<std::fs::File>,
+    /// The shared view of that buffer: the page reads a whole frame here
+    /// rather than copying its pixels out of the file.
+    map: Option<Arc<skyward_addon::frame::Map>>,
     /// How large the frames are.
     shape: Option<skyward_addon::wire::Shape>,
 }
@@ -127,11 +130,17 @@ impl Channel {
             Some(shape) => Some(frame_buffer(id, shape)?),
             None => None,
         };
+        // One shared view of the buffer, held by every frame the page is
+        // shown, so that passing a whole frame copies no pixels at all.
+        let map = match (&frame, shape) {
+            (Some(file), Some(shape)) => Some(Arc::new(skyward_addon::frame::Map::new(file.as_raw_fd(), shape.total())?)),
+            _ => None,
+        };
         unsafe { libc::fcntl(theirs, libc::F_SETFD, 0) };
         if let Some(file) = &frame {
             unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETFD, 0) };
         }
-        Ok(Channel { socket, theirs, frame, shape })
+        Ok(Channel { socket, theirs, frame, map, shape })
     }
 
     /// The buffer a module draws in, and how large its frames are.
@@ -160,7 +169,7 @@ impl Drop for Channel {
     }
 }
 
-/// Make the buffer a module's frames are drawn in: two frames of the
+/// Make the buffer a module's frames are drawn in: three frames of the
 /// panel's size, in memory, and cleared so that a module drawing only part
 /// of a frame draws it over nothing rather than over what was there.
 #[cfg(target_os = "android")]
@@ -177,7 +186,7 @@ fn frame_buffer(id: &str, shape: skyward_addon::wire::Shape) -> Result<std::fs::
         .truncate(true)
         .open(&at)
         .with_context(|| format!("make {}", at.display()))?;
-    file.set_len(shape.total() as u64).with_context(|| format!("make {} as large as two frames", at.display()))?;
+    file.set_len(shape.total() as u64).with_context(|| format!("make {} as large as three frames", at.display()))?;
     let mut head = vec![0u8; skyward_addon::wire::FRAME_HEAD];
     skyward_addon::wire::write_head(&mut head, shape);
     file.write_all_at(&head, 0).with_context(|| format!("write {}", at.display()))?;
@@ -268,6 +277,9 @@ impl Run {
             if let Some(file) = &channel.frame {
                 command.env(skyward_addon::wire::FRAME_ENV, file.as_raw_fd().to_string());
             }
+        }
+        if manifest.fps > 0 {
+            command.env(skyward_addon::wire::FPS_ENV, manifest.fps.to_string());
         }
         // A module reaching out to the network has no lease of its own to
         // read the DNS servers from: the ones the service holds are given
@@ -905,6 +917,17 @@ fn telling(
     let topics = found.manifest.as_ref().map(|manifest| manifest.topics.clone()).unwrap_or_default();
     talkers().push((found.name().to_string(), talk, topics));
     let mut canvas: Vec<u8> = Vec::new();
+    // A page needs no more frames than it can show in a second. Frames
+    // arriving faster are still taken out of the buffer, so the module's
+    // count of what was read stays right, but the page is not redrawn for
+    // each of them.
+    let fps = found.manifest.as_ref().map_or(0, |manifest| manifest.fps).min(240);
+    let gap = if fps > 0 {
+        std::time::Duration::from_secs_f64(1.0 / fps as f64)
+    } else {
+        std::time::Duration::ZERO
+    };
+    let mut last_frame = std::time::Instant::now();
     let mut out = started.out();
     let mut buf = vec![0u8; skyward_addon::wire::MOST_MESSAGE];
     loop {
@@ -937,7 +960,16 @@ fn telling(
                     }
                     Message::Frame { seq, rect } => {
                         if let Some(frame) = drawn(&started, &mut canvas, seq, rect) {
+                            // The page shows every frame it is given: one it
+                            // skipped would go on pointing into a buffer the
+                            // module is free to draw over next. What it can
+                            // slow down is the count of frames taken, which
+                            // the module reads to see how far ahead it is.
                             tell.tell(Telling::Frame(frame));
+                            if last_frame.elapsed() >= gap {
+                                last_frame = std::time::Instant::now();
+                                consumed_to(&started, seq);
+                            }
                         }
                     }
                     Message::Request { id, service, ask } => {
@@ -987,6 +1019,21 @@ fn telling(
     tell.tell(Telling::Ended(code));
 }
 
+/// Say how many frames the page has taken, at the rate the module asked
+/// for. A module that draws faster sees its own `behind` grow and draws
+/// less: the page stays in charge of the pace without holding a frame that
+/// has already been passed over.
+#[cfg(target_os = "android")]
+fn consumed_to(run: &Run, seq: u64) {
+    use std::os::unix::fs::FileExt;
+    let Some(file) = run.channel.frame.as_ref() else { return };
+    let mut head = [0u8; 32];
+    if file.read_exact_at(&mut head, 0).is_ok() {
+        skyward_addon::wire::set_consumed(&mut head, seq);
+        let _ = file.write_all_at(&head, 0);
+    }
+}
+
 /// The modules running, and the socket each is reached on.
 #[cfg(target_os = "android")]
 fn talkers() -> std::sync::MutexGuard<'static, Vec<(String, RawFd, Vec<String>)>> {
@@ -1003,29 +1050,32 @@ fn drawn(run: &Run, canvas: &mut Vec<u8>, seq: u64, rect: skyward_addon::wire::R
     let (file, shape) = run.channel.frames()?;
     let stride = shape.stride();
     let whole = stride * shape.height as usize;
+    let base = skyward_addon::wire::FRAME_HEAD + skyward_addon::wire::slot_of(seq) * shape.slot();
+    if rect.is_whole(shape.width, shape.height) {
+        // The whole of what the module drew is already in shared memory:
+        // the page points into it, and no pixel is copied here or in the
+        // thread that hands it over.
+        let map = run.channel.map.as_ref()?;
+        let pixels = skyward_addon::frame::Pixels::mapped(Arc::clone(map), base, whole)?;
+        return Some(skyward_addon::frame::Frame { width: shape.width, height: shape.height, rgba: pixels });
+    }
+    // A rectangle leaves the rest of the frame as it was, so the whole
+    // frame is put together here before the page is shown it.
     if canvas.len() != whole {
         canvas.resize(whole, 0);
     }
-    let base = skyward_addon::wire::FRAME_HEAD + skyward_addon::wire::slot_of(seq) * shape.slot();
-    if rect.is_whole(shape.width, shape.height) {
-        file.read_exact_at(canvas, base as u64).ok()?;
-    } else {
-        let mut row = vec![0u8; rect.w as usize * 4];
-        for down in 0..rect.h as usize {
-            let from = base + (rect.y as usize + down) * stride + rect.x as usize * 4;
-            file.read_exact_at(&mut row, from as u64).ok()?;
-            let to = (rect.y as usize + down) * stride + rect.x as usize * 4;
-            canvas[to..to + row.len()].copy_from_slice(&row);
-        }
+    let mut row = vec![0u8; rect.w as usize * 4];
+    for down in 0..rect.h as usize {
+        let from = base + (rect.y as usize + down) * stride + rect.x as usize * 4;
+        file.read_exact_at(&mut row, from as u64).ok()?;
+        let to = (rect.y as usize + down) * stride + rect.x as usize * 4;
+        canvas[to..to + row.len()].copy_from_slice(&row);
     }
-    // What has been taken is said back into the buffer, so a module far
-    // ahead of the page knows to wait rather than draw what nobody sees.
-    let mut head = [0u8; 32];
-    if file.read_exact_at(&mut head, 0).is_ok() {
-        skyward_addon::wire::set_consumed(&mut head, seq);
-        let _ = file.write_all_at(&head, 0);
-    }
-    Some(skyward_addon::frame::Frame { width: shape.width, height: shape.height, rgba: canvas.clone() })
+    Some(skyward_addon::frame::Frame {
+        width: shape.width,
+        height: shape.height,
+        rgba: skyward_addon::frame::Pixels::owned(canvas.clone()),
+    })
 }
 
 /// How long a module has to stop of its own accord after being asked,

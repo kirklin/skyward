@@ -26,6 +26,11 @@ pub const WIDTH_ENV: &str = "SKYWARD_WIDTH";
 /// The variable saying how tall, in pixels, the panel is.
 pub const HEIGHT_ENV: &str = "SKYWARD_HEIGHT";
 
+/// The variable saying how many frames a second the page will show, when
+/// the module declared a rate. Zero or absent means every drawn frame is
+/// shown.
+pub const FPS_ENV: &str = "SKYWARD_FPS";
+
 /// The most a single message may hold. A page of the largest size a page may
 /// be is well inside it; anything larger is a module's mistake rather than
 /// something to carry.
@@ -35,7 +40,7 @@ pub const MOST_MESSAGE: usize = 1 << 20;
 /// one is not drawn into.
 pub const FRAME_MAGIC: [u8; 8] = *b"SKYFRAME";
 
-/// Where the frames begin: the header, then two frames of the same size.
+/// Where the frames begin: the header, then three frames of the same size.
 pub const FRAME_HEAD: usize = 64;
 
 /// How many frames the buffer holds. Two, so that a module draws the next

@@ -2625,6 +2625,7 @@ version = "0.5.2"
 dependencies = [
  "serde",
  "serde_json",
+ "skyward-addon",
  "tempfile",
 ]
 

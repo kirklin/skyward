@@ -341,7 +341,6 @@ impl App {
                 self.state.module_menu = false;
                 self.state.config_field = None;
                 self.state.confirm = 0.0;
-                self.state.module_run = None;
                 // A module that draws its own page is opened here to be set
                 // up: what it declares, and how to reach what it draws. One
                 // Skyward draws is opened on the page itself, where its
@@ -358,10 +357,22 @@ impl App {
                 self.state.module_menu = false;
                 self.state.config_field = None;
                 self.state.confirm = 0.0;
-                self.state.module_run = None;
                 self.open(Screen::Module);
                 match self.state.runnable_shown() {
                     Some(id) => return vec![Effect::RunModule { id, args: Vec::new() }],
+                    None => return Vec::new(),
+                }
+            }
+            // A control on a page a module declared: what it answers by is
+            // read from the page itself, in the order the page draws them.
+            Action::ModuleAct(i) => {
+                let word = self
+                    .state
+                    .shown_run()
+                    .and_then(|run| run.page.as_ref())
+                    .and_then(|page| page.actions().get(i).map(|word| (*word).to_string()));
+                match word {
+                    Some(word) => return vec![Effect::ModuleEvent(format!("act {word}"))],
                     None => return Vec::new(),
                 }
             }
@@ -397,6 +408,23 @@ impl App {
                 });
                 if let Some(field) = field {
                     self.state.config_field = Some(field);
+                    self.refresh();
+                }
+            }
+            // A setting that is not typed: a switch, or one of the words
+            // a field offers. What is picked is kept the same way a typed
+            // one is, so it reaches the module as its own environment.
+            Action::SetConfig(field, choice) => {
+                let picked = self.state.addon_shown().and_then(|found| {
+                    let setting = found.manifest.as_ref()?.config.get(field)?;
+                    let value = match setting.kind {
+                        skyward_addon::ConfigKind::Bool => (if choice == 0 { "false" } else { "true" }).to_string(),
+                        _ => setting.choices.get(choice)?.clone(),
+                    };
+                    Some((found.name().to_string(), setting.key.clone(), value))
+                });
+                if let Some((id, key, value)) = picked {
+                    self.state.addons_values.entry(id).or_default().insert(key, value);
                     self.refresh();
                 }
             }
@@ -529,7 +557,6 @@ impl App {
                         self.state.module_menu = false;
                         self.state.config_field = None;
                         self.state.confirm = 0.0;
-                        self.state.module_run = None;
                         self.open(Screen::Module);
                         return vec![Effect::RunModule { id, args: vec![path] }];
                     }
@@ -557,7 +584,6 @@ impl App {
                 self.state.module_menu = false;
                 self.state.config_field = None;
                 self.state.confirm = 0.0;
-                self.state.module_run = None;
                 self.open(Screen::Module);
                 return vec![Effect::RunModule { id, args: vec![path] }];
             }
@@ -957,6 +983,20 @@ impl App {
     pub(super) fn confirmed(&mut self, which: Confirm, now: u64) -> Vec<Effect> {
         let (l, mut fx) = (self.state.lang, Vec::new());
         match which {
+            // A track a module declared: sliding it home is the word that
+            // track answers by, read from the page in the order it draws
+            // them, and sent back the way a touch on the page is.
+            Confirm::Module(at) => {
+                let word = self
+                    .state
+                    .shown_run()
+                    .and_then(|run| run.page.as_ref())
+                    .and_then(|page| page.confirms().get(at).map(|word| (*word).to_string()));
+                match word {
+                    Some(word) => fx.push(Effect::ModuleEvent(format!("act {word}"))),
+                    None => self.say(l.pick(texts::toast::SLIDE_RIGHT), now),
+                }
+            }
             Confirm::Reboot => fx.push(Effect::Reboot(TARGETS[self.state.reboot])),
             Confirm::Wipe => {
                 let chosen: Vec<Wipe> = WIPES.iter().zip(self.state.wipe).filter(|(_, on)| *on).map(|(&w, _)| w).collect();

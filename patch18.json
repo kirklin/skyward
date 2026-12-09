@@ -1,0 +1,19 @@
+{
+  "project_root": "/root/skyward",
+  "comment": "batch 18: a declared page is drawn from one bundle of parts",
+  "files": [
+    {
+      "path": "crates/skyward-ui/src/pages.rs",
+      "edits": [
+        {
+          "old": "fn declared(\n    c: &mut Canvas,\n    t: &Theme,\n    f: &Fonts,\n    s: &State,\n    mut y: f32,\n    fields: &[skyward_addon::ConfigField],\n    page: &skyward_addon::page::Page,\n    out: &mut Vec<Hit>,\n) -> f32 {\n    use skyward_addon::page::{Node, Trail};\n\n    let m = &t.m;\n    let mut at = 0usize;\n    let mut swiped = 0usize;\n    for node in &page.nodes {",
+          "new": "/// What a page a module declared is drawn from: the parts every page is\n/// drawn with, and the page itself.\nstruct Declared<'a> {\n    t: &'a Theme,\n    f: &'a Fonts,\n    s: &'a State,\n    /// The settings the module declared, which its fields are typed into.\n    fields: &'a [skyward_addon::ConfigField],\n    page: &'a skyward_addon::page::Page,\n}\n\nfn declared(c: &mut Canvas, d: &Declared, mut y: f32, out: &mut Vec<Hit>) -> f32 {\n    use skyward_addon::page::{Node, Trail};\n\n    let (t, f, s, fields, page) = (d.t, d.f, d.s, d.fields, d.page);\n    let m = &t.m;\n    let mut at = 0usize;\n    let mut swiped = 0usize;\n    for node in &page.nodes {"
+        },
+        {
+          "old": "    if let Some(page) = s.shown_run().and_then(|run| run.page.as_ref()) {\n        y = declared(&mut c, t, f, s, y + m.card_gap, &fields, page, &mut out);\n    }",
+          "new": "    if let Some(page) = s.shown_run().and_then(|run| run.page.as_ref()) {\n        let d = Declared { t, f, s, fields: &fields, page };\n        y = declared(&mut c, &d, y + m.card_gap, &mut out);\n    }"
+        }
+      ]
+    }
+  ]
+}

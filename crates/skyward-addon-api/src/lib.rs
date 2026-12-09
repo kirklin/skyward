@@ -78,12 +78,75 @@
 //! ## What is available now, and what is coming
 //!
 //! Today a module is started from its page, receives its settings and
-//! arguments, prints lines, and may leave one picture. Work is under way
-//! on optional declarations for lifecycle hooks, dependencies on other
-//! modules, calling another module, and a two-way channel for events and
-//! frames. Each will be an optional field in `main.json` and an addition
-//! to this crate — never a new `api_version` — so a module written now
-//! keeps working as the platform grows.
+//! arguments, prints lines, and may leave one picture. It may also declare
+//! itself interactive, reading the events of its own page and writing frames
+//! as it draws them; name the services of Skyward's own it asks for; name
+//! the modules it depends on or may call; and ask to be run at a moment such
+//! as `on_boot`. Each is an optional field in `main.json` and an addition to
+//! this crate — never a new `api_version` — so a module written now keeps
+//! working as the platform grows.
+//!
+//! ## Asking Skyward for a service
+//!
+//! Some things a module cannot work out inside its own folder: what time it
+//! is, and where on the phone the folders it may keep things in are. Those
+//! are Skyward's to answer, and a module asks by naming them in `services`:
+//!
+//! ```json
+//! { "services": [{ "id": "host.paths" }, { "id": "host.time", "version": 1 }] }
+//! ```
+//!
+//! A module that asks for a service it did not name is refused, so a module
+//! written before services existed reaches none of them.
+//!
+//! ```no_run
+//! use skyward_addon_api::Context;
+//!
+//! fn main() -> Result<(), String> {
+//!     let ctx = Context::from_env();
+//!     let paths = ctx.request("host.paths", "downloads")?;
+//!     let now = ctx.request("host.time", "")?;
+//!     ctx.say(&format!("kept in {paths}, at {now}"));
+//!     Ok(())
+//! }
+//! ```
+//!
+//! ## Saying what the page holds
+//!
+//! A module that names `skyward` for its page says what the page is made of,
+//! and Skyward lays it out in the same rows, headings and bars as the pages
+//! around it — the theme, the fonts, the spacing and the language are the
+//! phone's, and the module says only what the page holds.
+//!
+//! ```json
+//! { "ui": "skyward" }
+//! ```
+//!
+//! ```no_run
+//! use skyward_addon_api::Context;
+//!
+//! fn main() -> Result<(), String> {
+//!     let ctx = Context::from_env();
+//!     let page = skyward_addon::page::Page::parse(
+//!         r#"{"nodes":[{"kind":"note","text":"nothing to do yet"}]}"#,
+//!     )
+//!     .map_err(|e| e.to_string())?;
+//!     ctx.draw_page(&page)?;
+//!     Ok(())
+//! }
+//! ```
+//!
+//! What the page's controls answer by comes back through
+//! [`Context::events`] as [`Event::Act`], in the order the page draws them.
+//! Writing the page again as a job goes on keeps a bar or a row up to date.
+//! A module that wants a page of its own pixels still can, with `own`.
+//!
+//! ## Drawing while running
+//!
+//! A module that draws often writes its pixels raw rather than as a PNG:
+//! [`Context::draw_frame_rgba`] hands over four bytes a pixel, and the page
+//! draws them as they came, so nothing is encoded here or decoded there. A
+//! module that draws once, when it ends, keeps using [`Context::draw`].
 
 use serde::Deserialize;
 use std::cell::RefCell;
@@ -121,6 +184,30 @@ const CALL_RESULT: &str = "out/call_result";
 const SHARED_CALL_RESULT: &str = "/sdcard/Skyward/out/call_result";
 const CALL_SIGNAL: &str = "@call";
 
+/// Where a request for a service of Skyward's goes, and where its answer is
+/// read: the module's own folder, or the shared storage for one the image
+/// carries.
+const REQUEST: &str = "in/req";
+const SHARED_REQUEST: &str = "/sdcard/Skyward/in/req";
+const ANSWER: &str = "out/res";
+const SHARED_ANSWER: &str = "/sdcard/Skyward/out/res";
+const REQUEST_SIGNAL: &str = "@req";
+
+/// Where a module leaves the page it declares, and the line it prints once
+/// that page is whole: Skyward reads it and lays it out in its own rows.
+const SHARED_PAGE: &str = "/sdcard/Skyward/out/page.json";
+const PAGE_SIGNAL: &str = "@page";
+
+/// Where Skyward asks a module to stop of its own accord, before it is
+/// stopped where it stands.
+const SHARED_STOP: &str = "/sdcard/Skyward/in/stop";
+
+/// Where what is said for a topic is left, and the line that says it is
+/// there.
+const PUB: &str = "out/pub";
+const SHARED_PUB: &str = "/sdcard/Skyward/out/pub";
+const PUB_SIGNAL: &str = "@pub";
+
 /// Whether this module can write its own folder: the test used by `draw`
 /// and `draw_frame` too, so a call lands in the same place its pictures do.
 fn call_root(path: &str) -> bool {
@@ -138,6 +225,30 @@ fn encode_call(id: &str, args: &[&str]) -> String {
         text.push('\n');
     }
     text
+}
+
+/// Lay out a request: the service's name on the first line, then what it is
+/// asked for.
+fn encode_publish(topic: &str, line: &str) -> String {
+    format!("{topic}\n{line}\n")
+}
+
+fn encode_request(service: &str, ask: &str) -> String {
+    format!("{service}\n{ask}\n")
+}
+
+/// Wait for the answer at `at`, taking it away once read. A short sleep
+/// between looks keeps the waiting module from taking the processor while
+/// it waits; `late` is what is said when none comes.
+fn await_answer(at: &Path, late: &str) -> Result<String, String> {
+    for _ in 0..600 {
+        if let Ok(text) = fs::read_to_string(at) {
+            let _ = fs::remove_file(at);
+            return Ok(text);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    Err(late.to_string())
 }
 
 /// The values a module was given when it started.
@@ -249,6 +360,53 @@ impl Context {
         Ok(at)
     }
 
+    /// Show one frame of raw pixels now, without encoding it as a PNG.
+    ///
+    /// The page reads the size from the frame itself and draws the pixels as
+    /// they are, so nothing is encoded on this side or decoded on the
+    /// other. This is the cheaper way to redraw while running, and the one a
+    /// module that draws often should use.
+    pub fn draw_frame_rgba(&self, width: u32, height: u32, rgba: &[u8]) -> io::Result<PathBuf> {
+        let laid = skyward_addon::frame::encode(width, height, rgba)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "the pixels are not width by height of four bytes"))?;
+        self.draw_frame(&laid)
+    }
+
+    /// Say what the module's page holds, for Skyward to lay out in its own
+    /// rows, headings and bars.
+    ///
+    /// This is the way a module gets a page that looks like the rest of the
+    /// recovery without drawing a pixel of it: the theme, the fonts, the
+    /// spacing and the language are Skyward's, and the module says only what
+    /// the page is made of. Writing the page again, as a job goes on, is how
+    /// a bar or a row is kept up to date.
+    pub fn draw_page(&self, page: &skyward_addon::page::Page) -> Result<PathBuf, String> {
+        if !page.fits() {
+            return Err("the page is longer than a page may be".into());
+        }
+        let at = if call_root(skyward_addon::OUT_PAGE) {
+            PathBuf::from(skyward_addon::OUT_PAGE)
+        } else {
+            PathBuf::from(SHARED_PAGE)
+        };
+        if let Some(parent) = at.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("make {}: {e}", parent.display()))?;
+        }
+        fs::write(&at, page.to_json()).map_err(|e| format!("write the page: {e}"))?;
+        say(PAGE_SIGNAL);
+        Ok(at)
+    }
+
+    /// Whether Skyward has asked this module to stop.
+    ///
+    /// A module that stops of its own accord leaves what it was doing in a
+    /// state it chose — a file closed, a partition unmounted — rather than
+    /// being stopped where it stood. One that never looks is stopped anyway
+    /// once its time is up.
+    pub fn stopping(&self) -> bool {
+        Path::new(skyward_addon::IN_STOP).is_file() || Path::new(SHARED_STOP).is_file()
+    }
+
     /// Ask Skyward to run `id` with these words and wait for what it says.
     ///
     /// The module must declare `id` in `calls` in its `main.json`; a module
@@ -275,16 +433,61 @@ impl Context {
         fs::write(&call_at, encode_call(id, args)).map_err(|e| format!("write the call: {e}"))?;
         say(CALL_SIGNAL);
         // The recovery runs the other module and writes its answer here.
-        // A short sleep between looks keeps the waiting module from taking
-        // the processor while it waits.
-        for _ in 0..600 {
-            if let Ok(text) = fs::read_to_string(&answer_at) {
-                let _ = fs::remove_file(&answer_at);
-                return Ok(text);
-            }
-            std::thread::sleep(std::time::Duration::from_millis(50));
+        await_answer(&answer_at, "the call took too long to answer")
+    }
+
+    /// Ask Skyward for one of its services and wait for the answer.
+    ///
+    /// The module must name the service in `services` in its `main.json`;
+    /// asking for one it did not name is refused, and the refusal comes
+    /// back as the error. `ask` is what the service is asked for, in the
+    /// words that service reads, and the answer is its own words back.
+    ///
+    /// A service is Skyward's to provide, not another module's: what a
+    /// module may ask of another module is [`Context::call`].
+    pub fn request(&self, service: &str, ask: &str) -> Result<String, String> {
+        let (at, answer_at) = if call_root(REQUEST) {
+            (PathBuf::from(REQUEST), PathBuf::from(ANSWER))
+        } else {
+            (PathBuf::from(SHARED_REQUEST), PathBuf::from(SHARED_ANSWER))
+        };
+        if let Some(parent) = at.parent() {
+            let _ = fs::create_dir_all(parent);
         }
-        Err("the call took too long to answer".into())
+        let _ = fs::remove_file(&answer_at);
+        fs::write(&at, encode_request(service, ask)).map_err(|e| format!("write the request: {e}"))?;
+        say(REQUEST_SIGNAL);
+        await_answer(&answer_at, "the request took too long to answer")
+    }
+
+    /// Say something for the modules listening to `topic`.
+    ///
+    /// The module must name `topic` in `topics` in its `main.json`; one
+    /// that says something on a topic it did not name is refused by
+    /// Skyward, and the words go nowhere. What is said reaches every module
+    /// listening to that topic, in its own folder, a line at a time —
+    /// including the speaker itself, so a module may listen to what it says.
+    ///
+    /// Nothing is waited for: saying something is not asking, and a module
+    /// that has nothing to say does not hold the ones that listen.
+    pub fn publish(&self, topic: &str, line: &str) -> Result<(), String> {
+        let at = if call_root(PUB) { PathBuf::from(PUB) } else { PathBuf::from(SHARED_PUB) };
+        if let Some(parent) = at.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        fs::write(&at, encode_publish(topic, line)).map_err(|e| format!("write what is said: {e}"))?;
+        say(PUB_SIGNAL);
+        Ok(())
+    }
+
+    /// The folder this module alone may write, which outlives the run.
+    ///
+    /// It is there whatever the module was given of the rest of the phone,
+    /// and no other module can read it: where what is kept between runs
+    /// belongs, rather than the shared storage every module sees. A module
+    /// run without Skyward has none, and gets its own folder instead.
+    pub fn private(&self) -> PathBuf {
+        std::env::var_os(skyward_addon::PRIVATE_ENV).map_or_else(|| PathBuf::from("."), PathBuf::from)
     }
 
     /// The events Skyward has sent this interactive module, oldest first.
@@ -413,6 +616,11 @@ pub enum Event {
     Key { name: String, down: bool },
     /// The page was left and the module should stop.
     Stop,
+    /// A row or a button the module declared was touched: the word it named
+    /// that action by.
+    Act(String),
+    /// A field the module declared was left with these words in it.
+    Set { key: String, value: String },
 }
 
 impl Event {
@@ -422,6 +630,8 @@ impl Event {
             Self::Touch { x, y, down } => format!("touch {x} {y} {}", u8::from(*down)),
             Self::Key { name, down } => format!("key {name} {}", u8::from(*down)),
             Self::Stop => "stop".to_string(),
+            Self::Act(action) => format!("act {action}"),
+            Self::Set { key, value } => format!("set {key} {value}"),
         }
     }
 
@@ -443,6 +653,13 @@ impl Event {
                 Some(Self::Key { name, down })
             }
             "stop" => Some(Self::Stop),
+            "act" => Some(Self::Act(words.next()?.to_string())),
+            "set" => {
+                // A value may hold spaces: it is the rest of the line.
+                let key = words.next()?.to_string();
+                let value = words.collect::<Vec<_>>().join(" ");
+                Some(Self::Set { key, value })
+            }
             _ => None,
         }
     }
@@ -557,6 +774,8 @@ mod tests {
             Event::Touch { x: 0, y: 9, down: false },
             Event::Key { name: "back".into(), down: true },
             Event::Stop,
+            Event::Act("start".into()),
+            Event::Set { key: "url".into(), value: "https://example.test/a b".into() },
         ] {
             let line = event.to_line();
             assert_eq!(Event::from_line(&line), Some(event), "{line} reads back as itself");
@@ -617,6 +836,26 @@ mod tests {
     fn a_call_puts_the_name_first_then_each_word() {
         assert_eq!(encode_call("view", &["/sdcard/a.png", "fit"]), "view\n/sdcard/a.png\nfit\n");
         assert_eq!(encode_call("clock", &[]), "clock\n");
+    }
+
+    #[test]
+    fn a_request_names_the_service_first_then_what_it_is_asked() {
+        assert_eq!(encode_request("host.paths", "downloads"), "host.paths\ndownloads\n");
+        assert_eq!(encode_request("host.time", ""), "host.time\n\n");
+    }
+
+    #[test]
+    fn pixels_that_do_not_fit_the_size_said_are_refused_before_anything_is_written() {
+        let ctx = Context::new(BTreeMap::new(), Vec::new());
+        assert!(ctx.draw_frame_rgba(2, 3, &[0; 5]).is_err(), "five bytes are not two by three of four");
+    }
+
+    #[test]
+    fn a_page_longer_than_a_page_is_refused_before_it_is_written() {
+        let ctx = Context::new(BTreeMap::new(), Vec::new());
+        let nodes = vec![skyward_addon::page::Node::Note { text: String::new() }; skyward_addon::page::MOST_NODES + 1];
+        let page = skyward_addon::page::Page { nodes };
+        assert!(ctx.draw_page(&page).is_err(), "a page past the limit is refused whole");
     }
 
 }

@@ -8,6 +8,8 @@
 //! the page shows and what the sandbox is told to start.
 
 use serde::Deserialize;
+use std::collections::BTreeMap;
+use std::fmt;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -55,6 +57,200 @@ pub const IN_EVENTS: &str = "in/events";
 /// leaves at [`PICTURE`] when it ends, so the page needs no second decoder.
 pub const OUT_FRAME: &str = "out/frame";
 
+/// Where a module asks Skyward for a service of its own: the first line is
+/// the service's name, and the rest is what it is asked for.
+pub const IN_REQ: &str = "in/req";
+
+/// Where Skyward leaves its answer to a request, for the module to read.
+pub const OUT_RES: &str = "out/res";
+
+/// Where a module leaves the page it declares, for Skyward to lay out in its
+/// own rows rather than draw a form of.
+pub const OUT_PAGE: &str = "out/page.json";
+
+/// Where Skyward asks a module to stop of its own accord, before it is
+/// stopped where it stands.
+pub const IN_STOP: &str = "in/stop";
+
+/// Where Skyward keeps what one module alone may read and write: a folder
+/// per module under this, and no module given another's. It is there
+/// whatever a module was given of the rest of the phone, and it is where a
+/// module keeps what is its own rather than what the owner may look at.
+pub const PRIVATE: &str = "/run/skyward/private";
+
+/// The environment variable holding the folder a module alone may write:
+/// [`PRIVATE`] with the module's own name under it.
+pub const PRIVATE_ENV: &str = "SKY_PRIVATE";
+
+/// Where a module says something for the modules listening to a topic: the
+/// first line is the topic, and the rest is what is said.
+pub const OUT_PUB: &str = "out/pub";
+
+/// Where what is said on a topic is left for the modules listening to it,
+/// one line at a time, at `in/bus/<topic>` in each of their folders.
+pub const IN_BUS: &str = "in/bus";
+
+/// One service of Skyward's own that a module asks for, as its `main.json`
+/// says: the service's name, and the version of it the module was written
+/// against.
+///
+/// A service is Skyward's to provide and not another module's: naming one
+/// here is asking, and the answer says whether this build has it. A module
+/// that asks for a service it never named is refused, so a module written
+/// before services existed reaches none of them.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Service {
+    /// The service's name, such as `host.paths`.
+    pub id: String,
+    /// The version of it the module was written against.
+    #[serde(default = "first_version")]
+    pub version: u32,
+}
+
+/// The version a service is taken to be when a manifest names none.
+fn first_version() -> u32 {
+    1
+}
+
+/// A version as a manifest writes it: `1`, `1.2` or `1.2.3`. Anything after
+/// the numbers is read as a word and not as a part of the version, so that
+/// `1.2.0-beta` is the version `1.2.0`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Version {
+    parts: [u32; 3],
+}
+
+impl Version {
+    /// What `text` says, where it says a version at all.
+    pub fn parse(text: &str) -> Option<Self> {
+        let written = text.trim();
+        let written = written.strip_prefix('v').unwrap_or(written);
+        let end = written.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(written.len());
+        let numbers = &written[..end];
+        if numbers.is_empty() {
+            return None;
+        }
+        let mut parts = [0u32; 3];
+        for (at, piece) in numbers.split('.').enumerate() {
+            if at == parts.len() || piece.is_empty() {
+                return None;
+            }
+            parts[at] = piece.parse().ok()?;
+        }
+        Some(Self { parts })
+    }
+}
+
+impl fmt::Display for Version {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let last = self.parts.iter().rposition(|part| *part != 0).unwrap_or(0);
+        for (i, part) in self.parts[..=last].iter().enumerate() {
+            if i > 0 {
+                out.write_str(".")?;
+            }
+            write!(out, "{part}")?;
+        }
+        Ok(())
+    }
+}
+
+/// A module this one needs before it can run, and the least version of it
+/// that will do: written `other` for any version at all, `other@1.2` for
+/// that version or a later one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Requirement {
+    /// The name of the module needed.
+    pub id: String,
+    /// The least version of it that will do, where the manifest names one.
+    pub at_least: Option<Version>,
+}
+
+impl Requirement {
+    /// What one entry of a `depends` list asks for.
+    pub fn parse(entry: &str) -> Self {
+        let entry = entry.trim();
+        let Some((id, asked)) = entry.split_once('@') else {
+            return Self { id: entry.to_string(), at_least: None };
+        };
+        let asked = asked.trim().trim_start_matches(['>', '=', '^', '~', ' ']);
+        Self { id: id.trim().to_string(), at_least: Version::parse(asked) }
+    }
+
+    /// Whether a module saying `version` of itself is one that will do. A
+    /// module that says no version of its own is not taken to be any: what
+    /// is asked for is asked of what the manifest says.
+    pub fn met_by(&self, version: &str) -> bool {
+        match self.at_least {
+            None => true,
+            Some(least) => Version::parse(version).is_some_and(|said| said >= least),
+        }
+    }
+
+    /// What it asks for, in the words the page says a module is broken in:
+    /// `said` being the version the module there is, where there is one.
+    pub fn why(&self, said: Option<&str>) -> String {
+        match (self.at_least, said) {
+            (None, _) => format!("needs {}", self.id),
+            (Some(least), None) => format!("needs {} {least} or later", self.id),
+            (Some(least), Some(said)) => format!("needs {} {least} or later, and has {said}", self.id),
+        }
+    }
+}
+
+/// What a module may take of the phone's memory, processor and storage.
+///
+/// Zero means no limit, which is what every module written before this
+/// field existed gets: a limit is something a module asks for, and a build
+/// is free to give it less than it asks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Limits {
+    /// The most memory it may hold at once, in mebibytes.
+    pub memory_mb: u64,
+    /// The most processor time it may take, in seconds.
+    pub cpu_seconds: u64,
+    /// The largest file it may write, in mebibytes.
+    pub file_mb: u64,
+    /// The most files it may hold open at once.
+    pub open_files: u64,
+}
+
+/// Whether Skyward runs a module again after it ends, and how long it waits
+/// before it does.
+///
+/// A module that says nothing here is run once and no more, which is what
+/// every module written before this field existed does. One that says
+/// otherwise is kept going: the phone's own watch over it, so that what it
+/// keeps running is running again after it falls.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Supervise {
+    /// When it is run again.
+    pub restart: Restart,
+    /// How long to wait after it ends before running it again, in
+    /// milliseconds. Zero means a second, which is what a module that says
+    /// nothing waits: long enough that one that falls at once does not take
+    /// the phone with it.
+    pub backoff_ms: u64,
+    /// The most times it is run again before the phone is restarted. Zero
+    /// means no end to it, which is for a module that keeps something
+    /// running rather than does something once.
+    pub most: u32,
+}
+
+/// When a supervised module is run again.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Restart {
+    /// Never again: the same as saying nothing.
+    #[default]
+    Never,
+    /// Again when it ends badly, and not when it ends of its own accord.
+    Failure,
+    /// Again whenever it ends, well or badly.
+    Always,
+}
+
 /// How much of the phone a module is given to read and to write, as its
 /// `main.json` says.
 ///
@@ -73,7 +269,9 @@ pub enum Access {
     /// out of reach.
     Data,
     /// Every partition of the phone, to read and to write: for a module that
-    /// changes the system rather than looks at it.
+    /// changes the system rather than looks at it. This is the whole of the
+    /// phone, the system's own programs included, so a module given it can
+    /// do anything the recovery itself can.
     Full,
 }
 
@@ -81,7 +279,24 @@ pub enum Access {
 /// `main.json` says. The page shows `label`, keeps what is typed under
 /// `key`, and gives it to the module when it is run. A module that says
 /// nothing here has no settings page.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+/// What a setting holds, so that the page shows the thing itself rather
+/// than a line to type it into: a switch for a yes or no, the words it
+/// offers for a choice, and a keyboard that takes only numbers.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ConfigKind {
+    /// Anything the owner types: what a field that says nothing takes.
+    #[default]
+    Text,
+    /// `true` or `false`, and nothing else.
+    Bool,
+    /// A number, as it is written: what a module parses itself.
+    Number,
+    /// One of the words the field offers, and no other.
+    Choice,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct ConfigField {
     /// The name the value is kept and passed under.
     pub key: String,
@@ -90,6 +305,48 @@ pub struct ConfigField {
     /// What the value is until the owner puts one there.
     #[serde(default)]
     pub default: String,
+    /// What may be put there. Left out means anything, which is what every
+    /// field written before this one existed takes.
+    #[serde(default)]
+    pub kind: ConfigKind,
+    /// The words a choice may be, in the order the page offers them. Read
+    /// only where `kind` is `choice`.
+    #[serde(default)]
+    pub choices: Vec<String>,
+    /// Whether what is put there is kept out of sight on the page: a key, a
+    /// password, an address with a token in it.
+    #[serde(default)]
+    pub secret: bool,
+}
+
+impl ConfigField {
+    /// Whether `value` is something this field takes. One that does not is
+    /// not the owner's mistake to be told about: the field's own default
+    /// stands in its place, so a manifest naming a word it does not offer
+    /// still leaves the page with something to run.
+    pub fn accepts(&self, value: &str) -> bool {
+        match self.kind {
+            ConfigKind::Text => true,
+            ConfigKind::Bool => matches!(value, "true" | "false"),
+            ConfigKind::Number => value.parse::<f64>().is_ok_and(|number| number.is_finite()),
+            ConfigKind::Choice => self.choices.iter().any(|choice| choice == value),
+        }
+    }
+
+    /// What this field is kept at, given what was kept for it: that where
+    /// the field takes it, and its own default where it does not.
+    pub fn settled(&self, kept: Option<&String>) -> String {
+        match kept {
+            Some(value) if self.accepts(value) => value.clone(),
+            _ => self.default.clone(),
+        }
+    }
+
+    /// The words this field offers, where it offers any: nothing for the
+    /// kinds that take typing.
+    pub fn offers(&self) -> &[String] {
+        if self.kind == ConfigKind::Choice { &self.choices } else { &[] }
+    }
 }
 
 /// Whose page a module is: Skyward's, which shows the settings it declared
@@ -101,6 +358,10 @@ pub enum Page {
     /// about a page gets.
     #[default]
     Page,
+    /// Skyward draws it from the nodes the module declares, so that a
+    /// module's own page is laid out in Skyward's own rows and headings and
+    /// looks like the pages around it.
+    Skyward,
     /// The module draws it, reading the touchscreen and writing frames.
     Own,
 }
@@ -163,6 +424,29 @@ pub struct Manifest {
     /// out means none.
     #[serde(default)]
     pub calls: Vec<String>,
+    /// Services of Skyward's own this module asks for. A module that asks
+    /// for one it did not name here is refused. Left out means none.
+    #[serde(default)]
+    pub services: Vec<Service>,
+    /// How much of the phone's memory, processor and storage it may take.
+    /// Left out means no limit of its own.
+    #[serde(default)]
+    pub limits: Limits,
+    /// Partitions of the phone it may read and write, by the names under
+    /// `/dev/block/by-name`. Left out means none: a module is given no block
+    /// device at all unless it says which ones it works on, so the recovery's
+    /// own partitions are not in reach of a module that never asked.
+    #[serde(default)]
+    pub block: Vec<String>,
+    /// Whether Skyward runs it again after it ends, and how long it waits
+    /// before it does. Left out means once and no more.
+    #[serde(default)]
+    pub supervise: Supervise,
+    /// Topics it listens to. What is said on one reaches it at
+    /// `in/bus/<topic>`, a line at a time. Left out means it listens to
+    /// nothing, which is every module written before this field existed.
+    #[serde(default)]
+    pub topics: Vec<String>,
     /// Who wrote it, as the module says: Skyward repeats the name as given.
     #[serde(default)]
     pub author: String,
@@ -177,6 +461,26 @@ impl Manifest {
         self.capabilities.iter().any(|offered| offered == capability)
     }
 
+    /// What this module needs before it can run, each entry of `depends` as
+    /// it was written.
+    pub fn requires(&self) -> Vec<Requirement> {
+        self.depends.iter().map(|entry| Requirement::parse(entry)).collect()
+    }
+
+    /// The settings as they are kept: every field the module declared, at
+    /// what was put there where the field takes it and at the field's own
+    /// default where it does not. A value of a kind the field does not take
+    /// never reaches the module.
+    pub fn settled(&self, kept: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+        self.config.iter().map(|field| (field.key.clone(), field.settled(kept.get(&field.key)))).collect()
+    }
+
+    /// How long to wait before running it again, in milliseconds: what it
+    /// asked for, or a second where it asked for none.
+    pub fn wait(&self) -> u64 {
+        if self.supervise.backoff_ms == 0 { 1_000 } else { self.supervise.backoff_ms }
+    }
+
     /// Whose page this module is. A module written before the field existed
     /// that talks to the page as it runs draws its own, as it always did.
     pub fn page(&self) -> Page {
@@ -187,6 +491,12 @@ impl Manifest {
     /// list of the ones that can be run rather than edited.
     pub fn draws_itself(&self) -> bool {
         self.page() == Page::Own
+    }
+
+    /// Whether the module says what its own page holds, for Skyward to lay
+    /// out in its own rows rather than draw a form of.
+    pub fn declares_page(&self) -> bool {
+        self.page() == Page::Skyward
     }
 
     /// Whether this module asks to be run at `hook`, such as `on_boot`.
@@ -204,6 +514,13 @@ impl Manifest {
     /// Whether this module may ask `id` to run a job for it.
     pub fn may_call(&self, id: &str) -> bool {
         self.calls.iter().any(|allowed| allowed.as_str() == id)
+    }
+
+    /// Whether this module asked for the service `id` at `version` or
+    /// older. A module written against a newer one than the build has is
+    /// refused, and so is one that never named the service at all.
+    pub fn may_request(&self, id: &str, version: u32) -> bool {
+        self.services.iter().any(|asked| asked.id == id && asked.version >= version)
     }
 }
 
@@ -290,10 +607,13 @@ fn check_dependencies(found: &mut [Found]) {
     // in turn, so the pass is repeated until nothing more breaks. Each round
     // takes a snapshot and only ever lowers readiness, so it settles.
     loop {
-        let ready: Vec<String> = found
+        let ready: Vec<(String, String)> = found
             .iter()
             .filter(|module| matches!(module.state, State::Ready))
-            .map(|module| module.name().to_string())
+            .map(|module| {
+                let version = module.manifest.as_ref().map_or_else(String::new, |m| m.version.clone());
+                (module.name().to_string(), version)
+            })
             .collect();
         let mut broke = false;
         for module in found.iter_mut() {
@@ -301,14 +621,17 @@ fn check_dependencies(found: &mut [Found]) {
                 continue;
             }
             let Some(manifest) = &module.manifest else { continue };
-            let missing: Vec<&str> = manifest
-                .depends
-                .iter()
-                .map(String::as_str)
-                .filter(|id| !ready.iter().any(|name| name == id))
+            let unmet: Vec<String> = manifest
+                .requires()
+                .into_iter()
+                .filter_map(|needs| match ready.iter().find(|(name, _)| name == &needs.id) {
+                    None => Some(needs.why(None)),
+                    Some((_, said)) if !needs.met_by(said) => Some(needs.why(Some(said))),
+                    Some(_) => None,
+                })
                 .collect();
-            if !missing.is_empty() {
-                module.state = State::Broken(format!("needs {}", missing.join(", ")));
+            if !unmet.is_empty() {
+                module.state = State::Broken(unmet.join(", "));
                 broke = true;
             }
         }
@@ -335,12 +658,12 @@ fn break_circles(found: &mut [Found]) {
         while let Some(i) = names.iter().position(|n| n == &at) {
             let Some(module) = found.iter().find(|m| m.name() == names[i]) else { break };
             let Some(manifest) = &module.manifest else { break };
-            let Some(next) = manifest.depends.iter().find(|d| names.contains(d)) else { break };
-            if next == name {
+            let Some(next) = manifest.requires().into_iter().map(|needs| needs.id).find(|id| names.contains(id)) else { break };
+            if &next == name {
                 in_circle[start] = true;
                 break;
             }
-            at = next.clone();
+            at = next;
             seen += 1;
             if seen > names.len() {
                 break;
@@ -443,6 +766,294 @@ fn inside(entry: &str) -> bool {
         && Path::new(entry)
             .components()
             .all(|part| matches!(part, Component::Normal(_)))
+}
+
+/// A page a module declares, for Skyward to lay out in its own rows.
+///
+/// A module that names `skyward` for its page says what the page holds and
+/// Skyward draws it: the same headings, rows, switches and bars as the pages
+/// around it, in the theme and the language the phone is set to. A module
+/// that wants a page of its own pixels still can, with `own`.
+///
+/// The nodes are deliberately few: each is one of the things Skyward's own
+/// pages are made of, so that a module's page cannot look like something the
+/// rest of the recovery is not.
+pub mod page {
+    use serde::{Deserialize, Serialize};
+
+    /// The most nodes one page may hold. A module is not let to hold the
+    /// page's memory in its own hands, and a page longer than this is a page
+    /// that wants to be several.
+    pub const MOST_NODES: usize = 256;
+
+    /// The most rows one group of rows, or one set of pairs, may hold.
+    pub const MOST_ITEMS: usize = 256;
+
+    /// What a page holds, in the order it is drawn.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    #[serde(tag = "kind", rename_all = "snake_case")]
+    pub enum Node {
+        /// A heading over what follows.
+        Section { label: String },
+        /// A group of rows, each a line with a title and what it trails.
+        Rows { items: Vec<Item> },
+        /// How far a job has got: a bar, a title and what it is doing.
+        Progress {
+            title: String,
+            #[serde(default)]
+            detail: String,
+            /// From none to done; left out means the bar only says it is
+            /// working, without a share of it.
+            #[serde(default)]
+            done: Option<f32>,
+        },
+        /// One line of quiet words under what it follows.
+        Note { text: String },
+        /// A paragraph of the module's own words, wrapped to the page.
+        Paragraph { text: String },
+        /// Pairs of a name and its value, side by side.
+        Info { items: Vec<(String, String)> },
+        /// A button that says what it does.
+        Button { label: String, action: String },
+        /// A track dragged to its far end to confirm, for what cannot be
+        /// undone.
+        Confirm {
+            label: String,
+            #[serde(default)]
+            danger: bool,
+            action: String,
+        },
+        /// A value the page itself edits and hands back to the module, apart
+        /// from the settings kept for a run.
+        Field {
+            key: String,
+            label: String,
+            #[serde(default)]
+            value: String,
+        },
+    }
+
+    /// One row of a group: what it says, and what touching it does.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    pub struct Item {
+        pub title: String,
+        #[serde(default)]
+        pub sub: Option<String>,
+        /// A short word after the title, in an outline.
+        #[serde(default)]
+        pub tag: Option<String>,
+        /// What the row trails: `arrow`, `value:<words>`, `text:<words>`,
+        /// `switch:on` or `switch:off`, `check:on` or `check:off`,
+        /// `badge:<words>`, or `none`.
+        #[serde(default)]
+        pub trail: String,
+        /// What touching it asks the module for. A row without one is read
+        /// and not touched.
+        #[serde(default)]
+        pub action: Option<String>,
+    }
+
+    impl Item {
+        /// What this row trails, read from the words it was given.
+        pub fn trailed(&self) -> Trail {
+            Trail::parse(&self.trail)
+        }
+    }
+
+    /// What a row trails at its right end.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub enum Trail {
+        None,
+        Arrow,
+        Value(String),
+        Text(String),
+        Switch(bool),
+        Check(bool),
+        Badge(String),
+    }
+
+    impl Trail {
+        /// Read a trail from the words a manifest wrote: the kind of it, and
+        /// after a colon what it says. Words Skyward does not know are no
+        /// trail at all, rather than a wrong one.
+        pub fn parse(text: &str) -> Self {
+            let (word, rest) = text.split_once(':').unwrap_or((text, ""));
+            match word.trim() {
+                "arrow" => Self::Arrow,
+                "value" => Self::Value(rest.to_string()),
+                "text" => Self::Text(rest.to_string()),
+                "switch" => Self::Switch(on(rest)),
+                "check" => Self::Check(on(rest)),
+                "badge" => Self::Badge(rest.to_string()),
+                _ => Self::None,
+            }
+        }
+    }
+
+    /// Whether a word says a switch or a tick is on.
+    fn on(word: &str) -> bool {
+        matches!(word.trim(), "on" | "true" | "1" | "yes")
+    }
+
+    /// A page as a module declares it.
+    #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+    pub struct Page {
+        #[serde(default)]
+        pub nodes: Vec<Node>,
+    }
+
+    impl Page {
+        /// Read a page from the JSON a module wrote.
+        pub fn parse(text: &str) -> serde_json::Result<Self> {
+            serde_json::from_str(text)
+        }
+
+        /// Write a page as the JSON Skyward reads.
+        pub fn to_json(&self) -> String {
+            serde_json::to_string(self).unwrap_or_default()
+        }
+
+        /// Whether it is short enough to draw. A page past these limits is
+        /// refused rather than drawn in part, so that a module learns its
+        /// page is too long instead of seeing half of it.
+        pub fn fits(&self) -> bool {
+            self.nodes.len() <= MOST_NODES
+                && self.nodes.iter().all(|node| match node {
+                    Node::Rows { items } => items.len() <= MOST_ITEMS,
+                    Node::Info { items } => items.len() <= MOST_ITEMS,
+                    _ => true,
+                })
+        }
+
+        /// The words this page's controls answer by, in the order they are
+        /// drawn. A touch comes back as a place in this list, so the page
+        /// and the module agree on what was touched without a word being
+        /// kept anywhere else.
+        pub fn actions(&self) -> Vec<&str> {
+            let mut words = Vec::new();
+            for node in &self.nodes {
+                match node {
+                    Node::Rows { items } => words.extend(items.iter().filter_map(|item| item.action.as_deref())),
+                    Node::Button { action, .. } => words.push(action.as_str()),
+                    Node::Confirm { action, .. } => words.push(action.as_str()),
+                    _ => {}
+                }
+            }
+            words
+        }
+
+        /// The words this page's swipe-to-confirm tracks answer by, in the
+        /// order they are drawn: sliding one to its end is that word.
+        pub fn confirms(&self) -> Vec<&str> {
+            self.nodes
+                .iter()
+                .filter_map(|node| match node {
+                    Node::Confirm { action, .. } => Some(action.as_str()),
+                    _ => None,
+                })
+                .collect()
+        }
+    }
+}
+
+/// A frame a module drew, in the pixels the page keeps.
+///
+/// A module that redraws often writes its pixels raw rather than as a PNG:
+/// the page reads the size from the frame itself and draws the pixels as
+/// they are, so nothing is encoded or decoded between the module's hand and
+/// the screen. A frame that carries no mark is a PNG, as it always was.
+pub mod frame {
+    /// What a raw frame starts with: a mark, its size, and how its pixels
+    /// are laid out. Sixteen bytes, so the pixels that follow begin where a
+    /// reader of them expects.
+    pub const HEADER: usize = 16;
+
+    /// The mark that says a frame holds its pixels raw rather than as a PNG.
+    pub const MAGIC: [u8; 4] = *b"SKYF";
+
+    /// The only layout a frame carries now: four bytes a pixel, red first.
+    pub const RGBA8: u8 = 1;
+
+    /// A frame read from what a module wrote.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct Frame {
+        pub width: u32,
+        pub height: u32,
+        /// The pixels, row by row, four bytes each.
+        pub rgba: Vec<u8>,
+    }
+
+    /// Lay a frame out: the header, then the pixels as given. None when the
+    /// pixels are not exactly `width` by `height` of four bytes.
+    pub fn encode(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
+        let want = (width as usize).checked_mul(height as usize)?.checked_mul(4)?;
+        if width == 0 || height == 0 || rgba.len() != want {
+            return None;
+        }
+        let mut out = Vec::with_capacity(HEADER + want);
+        out.extend_from_slice(&MAGIC);
+        out.extend_from_slice(&width.to_le_bytes());
+        out.extend_from_slice(&height.to_le_bytes());
+        out.push(RGBA8);
+        out.extend_from_slice(&[0; 3]);
+        out.extend_from_slice(rgba);
+        Some(out)
+    }
+
+    /// Whether what a module wrote is a frame of raw pixels rather than a
+    /// PNG. A reader that finds no mark reads what it always did.
+    pub fn is_frame(bytes: &[u8]) -> bool {
+        bytes.len() >= HEADER && bytes[..4] == MAGIC
+    }
+
+    /// Read a frame, or none when it is not one or is not whole.
+    pub fn decode(bytes: &[u8]) -> Option<Frame> {
+        if !is_frame(bytes) || bytes[12] != RGBA8 {
+            return None;
+        }
+        let width = u32::from_le_bytes(bytes[4..8].try_into().ok()?);
+        let height = u32::from_le_bytes(bytes[8..12].try_into().ok()?);
+        let want = (width as usize).checked_mul(height as usize)?.checked_mul(4)?;
+        if width == 0 || height == 0 {
+            return None;
+        }
+        let rgba = bytes.get(HEADER..)?.to_vec();
+        if rgba.len() != want {
+            return None;
+        }
+        Some(Frame { width, height, rgba })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_frame_keeps_its_size_and_its_pixels() {
+            let rgba: Vec<u8> = (0..2 * 3 * 4).map(|i| i as u8).collect();
+            let laid = encode(2, 3, &rgba).unwrap();
+            assert_eq!(laid.len(), HEADER + rgba.len());
+            assert!(is_frame(&laid));
+            let read = decode(&laid).unwrap();
+            assert_eq!((read.width, read.height), (2, 3));
+            assert_eq!(read.rgba, rgba);
+        }
+
+        #[test]
+        fn pixels_that_are_not_the_size_said_are_not_a_frame() {
+            assert!(encode(2, 3, &[0; 5]).is_none(), "five bytes are not two by three of four");
+            assert!(encode(0, 3, &[]).is_none(), "a frame with no width is no frame");
+            let mut short = encode(2, 3, &[0; 24]).unwrap();
+            short.truncate(HEADER + 8);
+            assert!(decode(&short).is_none(), "a frame cut short is not read");
+        }
+
+        #[test]
+        fn a_png_is_not_mistaken_for_a_frame() {
+            assert!(!is_frame(b"\x89PNG\r\n\x1a\n"));
+            assert!(decode(b"\x89PNG\r\n\x1a\n").is_none(), "a picture is read as a picture, not as a frame");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -675,6 +1286,207 @@ mod tests {
             found.iter().all(|m| matches!(&m.state, State::Broken(why) if why.contains("other"))),
             "each is in a circle, not silently waiting"
         );
+    }
+
+    #[test]
+    fn services_are_asked_for_by_name_and_version() {
+        let text = r#"{"id":"clock","name":"Clock","api_version":1,"entry":"run.sh","services":[{"id":"host.paths"},{"id":"host.time","version":2}]}"#;
+        let manifest: Manifest = serde_json::from_str(text).unwrap();
+        assert!(manifest.may_request("host.paths", 1), "a service named without a version is its first");
+        assert!(manifest.may_request("host.time", 2), "and one named at a version is that version");
+        assert!(!manifest.may_request("host.time", 3), "a newer one than it was written against is not it");
+        assert!(!manifest.may_request("host.frame", 1), "a service it did not name is not its to ask for");
+    }
+
+    #[test]
+    fn a_module_that_names_no_service_asks_for_none() {
+        let manifest: Manifest = serde_json::from_str(r#"{"id":"x","name":"X","api_version":1,"entry":"x"}"#).unwrap();
+        assert!(manifest.services.is_empty());
+        assert!(!manifest.may_request("host.paths", 1), "an old manifest reaches no service");
+    }
+
+    #[test]
+    fn a_declared_page_reads_its_nodes_back() {
+        let text = r#"{"nodes":[
+            {"kind":"section","label":"Download"},
+            {"kind":"rows","items":[{"title":"Open","trail":"arrow","action":"open"},{"title":"Share","trail":"switch:on"}]},
+            {"kind":"progress","title":"Fetching","detail":"3 of 9","done":0.33},
+            {"kind":"info","items":[["Size","9 MiB"]]},
+            {"kind":"button","label":"Start","action":"start"},
+            {"kind":"field","key":"url","label":"Address"}
+        ]}"#;
+        let page = page::Page::parse(text).unwrap();
+        assert_eq!(page.nodes.len(), 6);
+        assert!(page.fits());
+        assert_eq!(
+            page.nodes[1],
+            page::Node::Rows {
+                items: vec![
+                    page::Item { title: "Open".into(), sub: None, tag: None, trail: "arrow".into(), action: Some("open".into()) },
+                    page::Item { title: "Share".into(), sub: None, tag: None, trail: "switch:on".into(), action: None },
+                ]
+            }
+        );
+        assert_eq!(page::Page::parse(&page.to_json()).unwrap(), page, "a page written back reads the same");
+    }
+
+    #[test]
+    fn a_page_names_the_tracks_it_slides_apart_from_the_rows_it_touches() {
+        let text = r#"{"nodes":[
+            {"kind":"rows","items":[{"title":"Open","action":"open"}]},
+            {"kind":"confirm","label":"Wipe","action":"wipe"},
+            {"kind":"button","label":"Start","action":"start"}
+        ]}"#;
+        let page = page::Page::parse(text).unwrap();
+        assert_eq!(page.confirms(), vec!["wipe"], "a track is slid, not touched");
+        assert_eq!(page.actions(), vec!["open", "wipe", "start"], "and it still answers as one of the page's controls");
+    }
+
+    #[test]
+    fn a_page_names_the_words_its_controls_answer_by_in_order() {
+        let text = r#"{"nodes":[
+            {"kind":"rows","items":[{"title":"Open","action":"open"},{"title":"Read only"}]},
+            {"kind":"button","label":"Start","action":"start"},
+            {"kind":"note","text":"nothing to touch here"},
+            {"kind":"confirm","label":"Wipe","action":"wipe"}
+        ]}"#;
+        let page = page::Page::parse(text).unwrap();
+        assert_eq!(page.actions(), vec!["open", "start", "wipe"], "a row without one answers nothing");
+    }
+
+    #[test]
+    fn a_trail_says_what_a_row_ends_in() {
+        assert_eq!(page::Trail::parse("arrow"), page::Trail::Arrow);
+        assert_eq!(page::Trail::parse("value:9 MiB"), page::Trail::Value("9 MiB".into()));
+        assert_eq!(page::Trail::parse("switch:on"), page::Trail::Switch(true));
+        assert_eq!(page::Trail::parse("switch:off"), page::Trail::Switch(false));
+        assert_eq!(page::Trail::parse("check:yes"), page::Trail::Check(true));
+        assert_eq!(page::Trail::parse("badge:beta"), page::Trail::Badge("beta".into()));
+        assert_eq!(page::Trail::parse("nonsense"), page::Trail::None, "words Skyward does not know are no trail");
+    }
+
+    #[test]
+    fn a_page_too_long_is_refused_whole() {
+        let many = page::Node::Rows { items: Vec::new() };
+        let page = page::Page { nodes: vec![many; page::MOST_NODES + 1] };
+        assert!(!page.fits(), "a page past the limit is not drawn in part");
+    }
+
+    #[test]
+    fn a_module_says_whether_skyward_lays_out_its_page() {
+        let root = tempfile::tempdir().unwrap();
+        folder(root.path(), "form", r#"{"id":"form","name":"Form","api_version":1,"entry":"run.sh","ui":"page"}"#);
+        folder(root.path(), "declared", r#"{"id":"declared","name":"Declared","api_version":1,"entry":"run.sh","ui":"skyward"}"#);
+        folder(root.path(), "drawn", r#"{"id":"drawn","name":"Drawn","api_version":1,"entry":"run.sh","ui":"own"}"#);
+        let found = scan(root.path(), false);
+        let page = |id: &str| found.iter().find(|f| f.name() == id).and_then(|f| f.manifest.as_ref());
+        assert_eq!(page("form").map(Manifest::page), Some(Page::Page));
+        assert_eq!(page("declared").map(Manifest::page), Some(Page::Skyward));
+        assert_eq!(page("drawn").map(Manifest::page), Some(Page::Own));
+        assert!(page("declared").is_some_and(Manifest::declares_page));
+        assert!(page("declared").is_some_and(|m| !m.draws_itself()), "a declared page is not one the module draws");
+    }
+
+    #[test]
+    fn block_devices_are_named_one_by_one_and_none_by_default() {
+        let quiet: Manifest = serde_json::from_str(r#"{"id":"x","name":"X","api_version":1,"entry":"x"}"#).unwrap();
+        assert!(quiet.block.is_empty(), "a module that says nothing reaches no block device");
+        let named: Manifest = serde_json::from_str(r#"{"id":"x","name":"X","api_version":1,"entry":"x","block":["by-name/system"]}"#).unwrap();
+        assert_eq!(named.block, vec!["by-name/system"]);
+    }
+
+    #[test]
+    fn a_version_is_read_as_numbers_and_compared_by_them() {
+        let said = |text: &str| Version::parse(text).map(|version| version.to_string());
+        assert_eq!(said("1"), Some("1".to_string()));
+        assert_eq!(said("1.2"), Some("1.2".to_string()));
+        assert_eq!(said("1.2.0-beta"), Some("1.2".to_string()), "a word after the numbers is not part of them");
+        assert_eq!(said("v2.0.1"), Some("2.0.1".to_string()));
+        assert_eq!(said(""), None);
+        assert_eq!(said("one"), None);
+        assert_eq!(said("1.2.3.4"), None, "a version has three parts at most");
+        assert!(Version::parse("1.10").unwrap() > Version::parse("1.9").unwrap(), "parts are numbers, not words");
+    }
+
+    #[test]
+    fn what_a_module_needs_is_read_with_or_without_a_version() {
+        let any = Requirement::parse("other");
+        assert_eq!(any.id, "other");
+        assert!(any.met_by(""), "nothing asked of the version means any of them");
+        let least = Requirement::parse("other@>=1.2");
+        assert_eq!(least.id, "other");
+        assert!(least.met_by("1.2"));
+        assert!(least.met_by("1.3.1"));
+        assert!(!least.met_by("1.1"));
+        assert!(!least.met_by(""), "a module saying no version of itself is not taken to be any");
+    }
+
+    #[test]
+    fn a_setting_is_kept_at_what_its_kind_takes_and_its_default_otherwise() {
+        let switch = ConfigField {
+            key: "on".into(),
+            label: "On".into(),
+            default: "false".into(),
+            kind: ConfigKind::Bool,
+            ..Default::default()
+        };
+        assert!(switch.accepts("true"));
+        assert!(!switch.accepts("yes"));
+        assert_eq!(switch.settled(Some(&"true".to_string())), "true");
+        assert_eq!(switch.settled(Some(&"yes".to_string())), "false", "what a switch does not take falls back to its default");
+        assert_eq!(switch.settled(None), "false");
+        let choice = ConfigField {
+            key: "size".into(),
+            label: "Size".into(),
+            default: "small".into(),
+            kind: ConfigKind::Choice,
+            choices: vec!["small".into(), "large".into()],
+            ..Default::default()
+        };
+        assert_eq!(choice.offers().len(), 2);
+        assert!(!choice.accepts("medium"));
+        let number = ConfigField { key: "n".into(), label: "N".into(), default: "1".into(), kind: ConfigKind::Number, ..Default::default() };
+        assert!(number.accepts("2.5"));
+        assert!(!number.accepts("two"));
+        assert!(!number.accepts("inf"), "what is not a finite number is not a number here");
+        assert!(ConfigField::default().offers().is_empty(), "only a choice offers words");
+    }
+
+    #[test]
+    fn a_manifest_settles_every_setting_it_declares() {
+        let manifest: Manifest = serde_json::from_str(
+            r#"{"id":"x","name":"X","api_version":1,"entry":"x","config":[
+                {"key":"url","label":"Address"},
+                {"key":"on","label":"On","default":"true","kind":"bool"},
+                {"key":"size","label":"Size","kind":"choice","choices":["s","l"],"secret":true}
+            ]}"#,
+        )
+        .unwrap();
+        let mut kept = BTreeMap::new();
+        kept.insert("url".to_string(), "/a".to_string());
+        kept.insert("on".to_string(), "maybe".to_string());
+        let settled = manifest.settled(&kept);
+        assert_eq!(settled.get("url").map(String::as_str), Some("/a"));
+        assert_eq!(settled.get("on").map(String::as_str), Some("true"));
+        assert_eq!(settled.get("size").map(String::as_str), Some(""), "a choice nothing was put into stays empty");
+        assert!(manifest.config[2].secret);
+    }
+
+    #[test]
+    fn a_module_that_asks_to_be_kept_running_says_how_and_how_long() {
+        let manifest: Manifest = serde_json::from_str(
+            r#"{"id":"x","name":"X","api_version":1,"entry":"x","supervise":{"restart":"failure","backoff_ms":250,"most":3},"topics":["net.up"]}"#,
+        )
+        .unwrap();
+        assert_eq!(manifest.supervise.restart, Restart::Failure);
+        assert_eq!(manifest.wait(), 250);
+        assert_eq!(manifest.supervise.most, 3);
+        assert_eq!(manifest.topics, vec!["net.up"]);
+        let quiet: Manifest = serde_json::from_str(r#"{"id":"y","name":"Y","api_version":1,"entry":"y"}"#).unwrap();
+        assert_eq!(quiet.supervise.restart, Restart::Never);
+        assert_eq!(quiet.wait(), 1_000, "a module saying nothing waits a second");
+        assert!(quiet.topics.is_empty());
+        assert!(quiet.requires().is_empty());
     }
 
 }

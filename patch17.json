@@ -1,0 +1,19 @@
+{
+  "project_root": "/root/skyward",
+  "comment": "batch 17: a declared field types into its own key, a declared track names itself",
+  "files": [
+    {
+      "path": "crates/skyward-ui/src/pages.rs",
+      "edits": [
+        {
+          "old": "                let typing = setting.is_some_and(|i| s.config_field == Some(i));",
+          "new": "                let typing = s.config_field.as_ref().is_some_and(|(typed, _)| typed == key);"
+        },
+        {
+          "old": "        Confirm::DeleteEntry | Confirm::DeleteBackup | Confirm::RemoveModule => (confirm::DELETE, true),",
+          "new": "        Confirm::DeleteEntry | Confirm::DeleteBackup | Confirm::RemoveModule => (confirm::DELETE, true),\n        // A track a module declared names itself, from the page it came on;\n        // this table is asked only of the tracks Skyward draws.\n        Confirm::Module(_) => ([\"\"; 15], true),"
+        }
+      ]
+    }
+  ]
+}

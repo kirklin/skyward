@@ -1305,6 +1305,24 @@ fn have(app: &App, release: &Release) -> Have {
 
 /// Wait until a device, the installer or the recovery socket has something,
 /// or `timeout_ms` passes.
+/// A module run away from the page: at startup, or again because it said it
+/// is to be kept running. What it prints goes to the kernel log, since it
+/// has no page to say it on.
+struct Boot {
+    /// The module's name, which is what the log calls it.
+    id: String,
+    /// The settings it was started with, so that it is started the same way
+    /// again rather than with the defaults its manifest declares.
+    config: std::collections::BTreeMap<String, String>,
+    /// How many times it has been started again.
+    again: u32,
+    /// The module while it runs, and none while it waits to be run again.
+    hook: Option<addon::Hook>,
+    /// When it is run again, where it waits: a module that falls at once is
+    /// not started at once again.
+    at: Option<Instant>,
+}
+
 fn wait(fds: &[i32], timeout_ms: i32) -> Result<()> {
     let mut polls: Vec<libc::pollfd> = fds.iter().map(|&fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 }).collect();
     let n = unsafe { libc::poll(polls.as_mut_ptr(), polls.len() as libc::nfds_t, timeout_ms) };
@@ -1457,9 +1475,12 @@ struct Pages<'a> {
     checker: Option<updates::Worker>,
     downloader: Option<updates::Worker>,
     /// The module the module page runs, on a thread of its own.
-    module_runner: Option<addon::Session>,
-    /// Modules run as Skyward comes up, and whether they were started once.
-    boot_hooks: Vec<addon::Hook>,
+    /// Every module running now, by its name: each has a thread of its own,
+    /// and its own page to say what it does on.
+    module_runners: std::collections::BTreeMap<String, addon::Session>,
+    /// Modules run as Skyward comes up, and whether they were started once:
+    /// each while it runs, and while it waits to be run again.
+    boot_hooks: Vec<Boot>,
     /// The modules already started once as a hook: the pages are read again
     /// as the phone comes up, and a module that asks to run at startup runs
     /// once, however often the list of modules is read.
@@ -1683,7 +1704,7 @@ impl<'a> Pages<'a> {
             scanned_at: Instant::now(),
             checker: None,
             downloader: None,
-            module_runner: None,
+            module_runners: std::collections::BTreeMap::new(),
             boot_hooks: Vec::new(),
             boot_hooks_started: std::collections::BTreeSet::new(),
             skyward_checker: None,
@@ -2090,7 +2111,7 @@ impl<'a> Pages<'a> {
         if let Some(d) = &self.downloader {
             fds.push(d.fd());
         }
-        if let Some(m) = &self.module_runner {
+        for m in self.module_runners.values() {
             fds.push(m.fd());
         }
         if let Some(c) = &self.skyward_checker {
@@ -2105,7 +2126,7 @@ impl<'a> Pages<'a> {
         if let Some(s) = &self.systems_worker {
             fds.push(s.fd());
         }
-        for hook in &self.boot_hooks {
+        for hook in self.boot_hooks.iter().filter_map(|run| run.hook.as_ref()) {
             fds.push(hook.fd());
         }
         fds.push(self.readings.fd());
@@ -2129,7 +2150,7 @@ impl<'a> Pages<'a> {
             || self.part_worker.is_some()
             || self.checker.is_some()
             || self.downloader.is_some()
-            || self.module_runner.is_some()
+            || !self.module_runners.is_empty()
             || self.skyward_checker.is_some()
             || self.skyward_updater.is_some()
             || self.contributors_checker.is_some()
@@ -2479,28 +2500,34 @@ impl Pages<'_> {
                 format!("key {name} {}", u8::from(*down))
             }
         };
-        if let Some(session) = &self.module_runner {
+        let shown = self.app.state.shown_id();
+        if let Some(session) = shown.and_then(|id| self.module_runners.get(&id)) {
             session.send_event(&line);
         }
     }
 
     fn module_told(&mut self) {
-        // A module left running keeps running while the page is elsewhere:
-        // a download is not stopped by looking at another page, and what it
-        // says is there when its page is opened again.
-        let Some(session) = self.module_runner.as_ref() else { return };
-        for said in session.told() {
-            match said {
-                addon::Telling::Line(line) => self.app.module_line(line),
-                addon::Telling::Drawn(picture) => self.app.module_drawn(picture),
-                addon::Telling::Ended(code) => self.app.module_ended(code),
+        // Every module left running keeps running while the page is
+        // elsewhere: a download is not stopped by looking at another page,
+        // and what it says is there when its page is opened again.
+        if self.module_runners.is_empty() {
+            return;
+        }
+        for (id, session) in &self.module_runners {
+            let id = id.as_str();
+            for said in session.told() {
+                match said {
+                    addon::Telling::Line(line) => self.app.module_line(id, line),
+                    addon::Telling::Drawn(picture) => self.app.module_drawn(id, picture),
+                    addon::Telling::Frame(frame) => self.app.module_frame(id, frame),
+                    addon::Telling::Page(page) => self.app.module_page(id, page),
+                    addon::Telling::Ended(code) => self.app.module_ended(id, code),
+                }
             }
         }
-        if session.ended() {
-            // What ended of itself is let go: the thread has nothing more to
-            // say, and letting it go waits for it.
-            self.module_runner = None;
-        }
+        // What ended of itself is let go: the thread has nothing more to
+        // say, and letting it go waits for it.
+        self.module_runners.retain(|_, session| !session.ended());
     }
 
     /// What a module run as a hook said. It has no page: its words go to
@@ -2509,14 +2536,63 @@ impl Pages<'_> {
         if self.boot_hooks.is_empty() {
             return;
         }
-        for hook in &self.boot_hooks {
+        // What each said since the last turn, and how it ended.
+        let mut ended: Vec<(String, Option<i32>)> = Vec::new();
+        for run in &self.boot_hooks {
+            let Some(hook) = &run.hook else { continue };
+            let mut code = None;
             for said in hook.told() {
-                if let addon::Telling::Line(line) = said {
-                    let _ = skyward_sys::kmsg(&format!("hook: {line}"));
+                match said {
+                    addon::Telling::Line(line) => {
+                        let _ = skyward_sys::kmsg(&format!("hook {}: {line}", run.id));
+                    }
+                    addon::Telling::Ended(exit) => code = exit,
+                    _ => {}
+                }
+            }
+            if hook.ended() {
+                ended.push((run.id.clone(), code));
+            }
+        }
+        // One that asked to be kept running is run again after the wait it
+        // asked for, up to as many times as it said.
+        for (id, code) in ended {
+            let Some(run) = self.boot_hooks.iter_mut().find(|run| run.id == id) else { continue };
+            run.hook = None;
+            let Some((rule, wait, most)) = addon::supervise_of(&id) else { continue };
+            let again = match rule {
+                skyward_addon::Restart::Always => true,
+                skyward_addon::Restart::Failure => code != Some(0),
+                skyward_addon::Restart::Never => false,
+            };
+            if !again || (most > 0 && run.again >= most) {
+                continue;
+            }
+            run.again += 1;
+            run.at = Some(Instant::now() + wait);
+        }
+        // What has waited its time is started again, the same way it was
+        // started the first time.
+        let now = Instant::now();
+        for run in &mut self.boot_hooks {
+            if run.at.is_none_or(|at| at > now) {
+                continue;
+            }
+            match addon::Hook::start(run.id.clone(), run.config.clone()) {
+                Ok(hook) => {
+                    run.hook = Some(hook);
+                    run.at = None;
+                }
+                Err(why) => {
+                    // It could not be started at all: it is waited on rather
+                    // than tried again at once, so that a module whose own
+                    // program is gone does not spin.
+                    let _ = skyward_sys::kmsg(&format!("hook {}: {why:#}", run.id));
+                    run.at = Some(now + std::time::Duration::from_secs(30));
                 }
             }
         }
-        self.boot_hooks.retain(|hook| !hook.ended());
+        self.boot_hooks.retain(|run| run.hook.is_some() || run.at.is_some());
     }
 
     fn systems_told(&mut self, now: u64) -> Result<()> {
@@ -3008,8 +3084,8 @@ impl Pages<'_> {
                     if !self.boot_hooks_started.insert(id.clone()) {
                         continue;
                     }
-                    match addon::Hook::start(id.clone(), config) {
-                        Ok(hook) => self.boot_hooks.push(hook),
+                    match addon::Hook::start(id.clone(), config.clone()) {
+                        Ok(hook) => self.boot_hooks.push(Boot { id, config, again: 0, hook: Some(hook), at: None }),
                         Err(e) => {
                             let _ = skyward_sys::kmsg(&format!("module {id} could not start as a hook: {e:#}"));
                         }
@@ -3022,6 +3098,11 @@ impl Pages<'_> {
             Effect::ImportAddon(path) => {
                 let name = Path::new(&path).file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());
                 match crate::addon::import(Path::new(&path)) {
+                    // A package that is not later than what is there is left
+                    // out: the page says so rather than pretending it went.
+                    Ok((_, crate::addon::Imported::Kept)) => {
+                        self.app.addon_kept(name);
+                    }
                     Ok(_) => {
                         self.app.addon_placed(name);
                         let found = skyward_addon::all();
@@ -3045,16 +3126,29 @@ impl Pages<'_> {
             // page as it prints them.
             Effect::RunModule { id, args } => {
                 let config = self.app.state.addons_values.get(&id).cloned().unwrap_or_default();
-                let session = addon::Session::start(id, args, config)?;
-                self.app.module_started();
-                self.module_runner = Some(session);
+                let session = addon::Session::start(id.clone(), args, config)?;
+                self.app.module_started(&id);
+                self.module_runners.insert(id, session);
             }
             Effect::StopModule => {
-                if let Some(session) = &self.module_runner {
+                // Asked to stop, and let go once it has ended: dropping it
+                // here would stop it where it stood, with no time to close
+                // what it was writing.
+                if let Some(id) = self.app.state.shown_id()
+                    && let Some(session) = self.module_runners.get(&id)
+                {
                     session.stop();
-                    self.app.module_stopping();
+                    self.app.module_stopping(&id);
                 }
-                self.module_runner = None;
+            }
+            // What the page of a module was touched for goes back to it as
+            // the line its own reader takes, so that a page a module says
+            // holds answers the same way one it draws does.
+            Effect::ModuleEvent(line) => {
+                let shown = self.app.state.shown_id();
+                if let Some(session) = shown.and_then(|id| self.module_runners.get(&id)) {
+                    session.send_event(&line);
+                }
             }
             // The pages keep the switch in their state already; the settings
             // keeper writes what the state says a moment after the tap.

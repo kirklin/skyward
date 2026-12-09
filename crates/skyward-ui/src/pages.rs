@@ -137,6 +137,9 @@ pub fn confirm_label(which: Confirm, s: &State) -> (&'static str, bool) {
         Confirm::Slot => (confirm::SWITCH, true),
         Confirm::FactoryReset => (confirm::FACTORY_RESET, true),
         Confirm::DeleteEntry | Confirm::DeleteBackup | Confirm::RemoveModule => (confirm::DELETE, true),
+        // A track a module declared names itself, from the page it came on;
+        // this table is asked only of the tracks Skyward draws.
+        Confirm::Module(_) => ([""; 15], true),
         Confirm::Install => (confirm::INSTALL, false),
         Confirm::InstallWipe => (confirm::INSTALL_AND_WIPE, true),
         Confirm::RunScript => (confirm::INSTALL, true),
@@ -3522,6 +3525,7 @@ pub fn modules(cx: &Ctx) -> Frame {
         let said = match job {
             AddonJob::Reading { name } => texts::modules::importing(l, name),
             AddonJob::Placed { name } => texts::modules::imported(l, name),
+            AddonJob::Kept { name } => texts::modules::import_older(l, name),
             AddonJob::Failed { name, why } => texts::modules::import_failed(l, name, why),
             AddonJob::Removing { name } => texts::modules::removing(l, name),
             AddonJob::Removed { name } => texts::modules::removed(l, name),
@@ -3570,6 +3574,118 @@ pub fn modules(cx: &Ctx) -> Frame {
 /// typed is run without leaving the page. Where the module draws its own,
 /// this page sets it up — its settings, and the button that runs it — and
 /// what it draws is shown after it starts.
+/// Lay out a page a module declared, in the recovery's own rows.
+///
+/// Every node is one of the things Skyward's own pages are made of, drawn by
+/// the same widgets they are: the theme, the fonts, the spacing and the
+/// language are the phone's, and the module says only what the page holds.
+/// What is drawn for touch answers by its place among the words the page's
+/// controls answer by, in the order they are drawn.
+/// What a page a module declared is drawn from: the parts every page is
+/// drawn with, and the page itself.
+struct Declared<'a> {
+    t: &'a Theme,
+    f: &'a Fonts,
+    s: &'a State,
+    /// The settings the module declared, which its fields are typed into.
+    fields: &'a [skyward_addon::ConfigField],
+    page: &'a skyward_addon::page::Page,
+}
+
+fn declared(c: &mut Canvas, d: &Declared, mut y: f32, out: &mut Vec<Hit>) -> f32 {
+    use skyward_addon::page::{Node, Trail};
+
+    let (t, f, s, fields, page) = (d.t, d.f, d.s, d.fields, d.page);
+    let m = &t.m;
+    let mut at = 0usize;
+    let mut swiped = 0usize;
+    for node in &page.nodes {
+        match node {
+            Node::Section { label } => {
+                y = widgets::section(c, t, f, y, label);
+            }
+            Node::Rows { items } => {
+                // What each row trails is read once and kept, since a row
+                // borrows the words it shows.
+                let trails: Vec<Trail> = items.iter().map(skyward_addon::page::Item::trailed).collect();
+                let rows: Vec<widgets::Row> = items
+                    .iter()
+                    .zip(&trails)
+                    .map(|(item, trail)| {
+                        let mut row = widgets::Row::new(&item.title);
+                        if let Some(sub) = &item.sub {
+                            row = row.subtitle(sub);
+                        }
+                        if let Some(tag) = &item.tag {
+                            row = row.tag(tag);
+                        }
+                        row.trail(match trail {
+                            Trail::None => widgets::Trail::None,
+                            Trail::Arrow => widgets::Trail::Arrow,
+                            Trail::Value(words) => widgets::Trail::Value(words),
+                            Trail::Text(words) => widgets::Trail::Text(words),
+                            Trail::Switch(on) => widgets::Trail::Switch(*on),
+                            Trail::Check(on) => widgets::Trail::Check(*on),
+                            Trail::Badge(words) => widgets::Trail::Badge(words),
+                        })
+                    })
+                    .collect();
+                let block = widgets::list(c, t, f, y, &rows);
+                for (rect, item) in block.rows.iter().zip(items) {
+                    if item.action.is_some() {
+                        out.push(Hit { rect: *rect, action: Action::ModuleAct(at) });
+                        at += 1;
+                    }
+                }
+                y = block.bottom + m.card_gap;
+            }
+            Node::Progress { title, detail, done } => {
+                y = widgets::progress_card(c, t, f, y, title, detail, *done) + m.card_gap;
+            }
+            Node::Note { text } => {
+                y = widgets::footnote(c, t, f, y, text) + m.card_gap;
+            }
+            Node::Paragraph { text } => {
+                y = widgets::paragraph(c, t, f, y, text) + m.card_gap;
+            }
+            Node::Info { items } => {
+                let pairs: Vec<(&str, String)> = items.iter().map(|(name, value)| (name.as_str(), value.clone())).collect();
+                y = widgets::info_card(c, t, f, y, &pairs) + m.card_gap;
+            }
+            Node::Button { label, .. } => {
+                let rect = widgets::button(c, t, f, y, label);
+                out.push(Hit { rect, action: Action::ModuleAct(at) });
+                at += 1;
+                y = rect.y + rect.h + m.card_gap;
+            }
+            Node::Confirm { label, danger, .. } => {
+                // The same track Skyward slides for its own work, with the
+                // knob where the finger has taken it.
+                let rect = widgets::confirm(c, t, f, y, label, *danger, s.confirm);
+                out.push(Hit { rect, action: Action::Confirm(Confirm::Module(swiped)) });
+                swiped += 1;
+                y = rect.y + rect.h + m.card_gap;
+            }
+            Node::Field { key, label, value } => {
+                // A field the page holds is one of the module's own
+                // settings, typed into the same way and kept in the same
+                // place; one that names no setting is shown and not typed.
+                let setting = fields.iter().position(|field| &field.key == key);
+                let typing = s.config_field.as_ref().is_some_and(|(typed, _)| typed == key);
+                let shown = if typing { s.module_scratch.as_str() } else { value.as_str() };
+                y = widgets::footnote(c, t, f, y, label);
+                let (bottom, _caret) = widgets::text_field(c, t, f, y, shown);
+                if let Some(i) = setting {
+                    let rect = Rect::new(m.margin, y, m.w as f32 - m.margin * 2.0, bottom - y);
+                    out.push(Hit { rect, action: Action::TypeConfig(i) });
+                }
+                y = bottom + m.card_gap;
+            }
+        }
+    }
+    y
+}
+
 pub fn module(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let m = &t.m;
@@ -3584,25 +3700,76 @@ pub fn module(cx: &Ctx) -> Frame {
     let name = found.title();
     let id = found.name().to_string();
     let draws = found.manifest.as_ref().is_some_and(|m| m.draws_itself());
+    let declares = found.manifest.as_ref().is_some_and(|m| m.declares_page());
+    // A page a module declares holds its own fields, so the form Skyward
+    // would draw stands aside for it — but only once the module has said
+    // what its page holds, since before that there is nothing to stand in
+    // its place.
+    let has_page = s.shown_run().is_some_and(|run| run.page.is_some());
     // A module broken beyond loading still says why; the rest of what it
     // says of itself is already on its row in the list.
     if let skyward_addon::State::Broken(why) = &found.state {
         y = widgets::footnote(&mut c, t, f, y, &format!("{}: {why}", l.pick(texts::modules::BROKEN)));
+    }
+    // What it was given of the phone, said on its own page rather than left
+    // in its manifest: a module that may write the whole phone says so where
+    // it is opened, before it is run.
+    if let Some(access) = found.manifest.as_ref().map(|manifest| manifest.access) {
+        let words = match access {
+            skyward_addon::Access::Readonly => texts::modules::ACCESS_READ,
+            skyward_addon::Access::Data => texts::modules::ACCESS_WRITE,
+            skyward_addon::Access::Full => texts::modules::ACCESS_FULL,
+        };
+        y = widgets::footnote(&mut c, t, f, y, l.pick(words));
     }
     let running = s.shown_running();
     let ready = found.state == skyward_addon::State::Ready && !s.addons_off.contains(found.name()) && found.manifest.is_some();
     // The settings sit here, on the module's own page, with no further page
     // to open; the keyboard is held at the foot of this one. While it runs
     // on the page Skyward draws they step aside: what is kept is what runs.
-    let shows_fields = !running;
+    let shows_fields = !running && !(declares && has_page);
     let fields = found.manifest.iter().flat_map(|manifest| manifest.config.iter().cloned()).collect::<Vec<_>>();
     let values = s.addons_values.get(&id).cloned().unwrap_or_default();
     let mut caret = None;
     if shows_fields {
         for (i, field) in fields.iter().enumerate() {
             y = widgets::section(&mut c, t, f, y, &field.label);
-            let value = values.get(&field.key).map_or(field.default.as_str(), String::as_str);
-            let (below, drawn) = widgets::text_field(&mut c, t, f, y, value);
+            // What the field stands at, settled the way its own kind says:
+            // what was kept where the field takes it, and its default where
+            // what was kept is not something it takes.
+            let value = field.settled(values.get(&field.key));
+            // A setting that is not typed is moved on by touching it: a
+            // switch from one word to the other, a choice from one of its
+            // words to the next. Only text and numbers open the keyboard.
+            let moved = match field.kind {
+                skyward_addon::ConfigKind::Bool => Some(if value == "true" { 0 } else { 1 }),
+                skyward_addon::ConfigKind::Choice if !field.choices.is_empty() => {
+                    let at = field.choices.iter().position(|choice| choice == &value).unwrap_or(0);
+                    Some((at + 1) % field.choices.len())
+                }
+                _ => None,
+            };
+            if let Some(next) = moved {
+                let shown = match field.kind {
+                    skyward_addon::ConfigKind::Bool if value == "true" => l.pick(texts::modules::ON),
+                    skyward_addon::ConfigKind::Bool => l.pick(texts::modules::IS_OFF),
+                    _ => value.as_str(),
+                };
+                let list = widgets::list(&mut c, t, f, y, &[Row::new(shown).trail(Trail::None)]);
+                out.extend(hits(&list.rows, &[Action::SetConfig(i, next)]));
+                y = list.bottom + m.card_gap;
+                continue;
+            }
+            // What is kept out of sight is drawn as dots: a key or a token
+            // typed here is not left on the page for whoever looks next.
+            let masked;
+            let shown = if field.secret && !value.is_empty() {
+                masked = "•".repeat(value.chars().count());
+                masked.as_str()
+            } else {
+                value.as_str()
+            };
+            let (below, drawn) = widgets::text_field(&mut c, t, f, y, shown);
             out.push(Hit {
                 rect: Rect::new(m.margin, y, m.w as f32 - m.margin * 2.0, m.dp(56.0)),
                 action: Action::TypeConfig(i),
@@ -3627,16 +3794,33 @@ pub fn module(cx: &Ctx) -> Frame {
         out.extend(hits(&list.rows, &[action]));
         y = list.bottom;
     }
+    // A module that says what its page holds has it drawn here, in the
+    // recovery's own rows, headings and bars: the same as the pages around
+    // it, in the theme and the language the phone is set to.
+    if let Some(page) = s.shown_run().and_then(|run| run.page.as_ref()) {
+        let d = Declared { t, f, s, fields: &fields, page };
+        y = declared(&mut c, &d, y + m.card_gap, &mut out);
+    }
     // What it says while it runs, and the picture it leaves the page: the
     // only two things Skyward reads of a module's work.
-    if let Some(run) = &s.module_run {
+    if let Some(run) = s.shown_run() {
         if run.lines.is_empty() {
             let said = if run.ended.is_some() { l.pick(texts::modules::NOTHING).to_string() } else { l.pick(texts::modules::RUNNING).to_string() };
             y = widgets::footnote(&mut c, t, f, y + m.card_gap, &said);
         } else {
             y = widgets::paragraph(&mut c, t, f, y + m.card_gap, &run.lines.join("\n"));
         }
-        if let Some(picture) = &run.picture {
+        if let Some(frame) = &run.frame {
+            // The pixels come as the module drew them: no decoding, and the
+            // page lays them where a picture would go.
+            let mut picture = Canvas::new(frame.width, frame.height);
+            picture.data = frame.rgba.clone();
+            let across = (m.w as f32 - m.margin * 2.0) as u32;
+            let down = ((picture.h as u64 * across as u64) / picture.w.max(1) as u64) as u32;
+            let picture = if picture.w == across { picture } else { picture.scaled(across, down) };
+            c.lay(&picture, m.margin as i32, (y + m.card_gap) as i32, 1.0);
+            y += picture.h as f32 + m.card_gap;
+        } else if let Some(picture) = &run.picture {
             let drawn = picture.as_ref().map_err(Clone::clone).and_then(|png| Canvas::read_png(png).map_err(|e| format!("{e:#}")));
             match drawn {
                 Ok(picture) => {

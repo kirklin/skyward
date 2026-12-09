@@ -232,6 +232,9 @@ pub enum Confirm {
     FactoryReset,
     /// Delete the entry the file page shows.
     DeleteEntry,
+    /// A track a module declared on its page, by its place among the tracks
+    /// that page draws: sliding it to its end is the module's to act on.
+    Module(usize),
     /// Delete the backup the restore page shows.
     DeleteBackup,
     /// Install the update that waits to be agreed to.
@@ -329,6 +332,9 @@ pub enum Action {
     StopModuleShown,
     /// Turn the module the page shows on or off.
     ToggleModule,
+    /// A control the module declared on its page was touched: its place
+    /// among the words that page's controls answer by.
+    ModuleAct(usize),
     /// Open the small menu of things to do with the module at this place
     /// among those found.
     ModuleMenu(usize),
@@ -337,6 +343,10 @@ pub enum Action {
     /// Type into one setting of the module shown, by its place among the
     /// settings that module declared.
     TypeConfig(usize),
+    /// A setting that is not typed, moved on to its next value: a switch
+    /// flipped, or a choice stepped to the word after the one it shows. The
+    /// two numbers are the setting on the page and the value wanted.
+    SetConfig(usize, usize),
     /// Choose a package to put beside the recovery as a module.
     ImportAddon,
     /// Tick or untick a part of the backup being restored.
@@ -563,6 +573,9 @@ pub enum Effect {
     RunModule { id: String, args: Vec<String> },
     /// Stop the module running, with everything it started.
     StopModule,
+    /// Send a line to the module the page shows: what its page was touched
+    /// for, or the words a field was left with.
+    ModuleEvent(String),
     /// Remember the module with this id as off (empty name) or back on.
     SetAddonOff(String, bool),
     /// Write this system's boot set into the boot partitions and restart

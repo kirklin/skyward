@@ -11,6 +11,7 @@ workspace = true
 [dependencies]
 serde = { workspace = true }
 serde_json = "1.0.154"
+skyward-addon = { path = "../skyward-addon" }
 
 [dev-dependencies]
 tempfile = "3.27.0"

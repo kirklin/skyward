@@ -399,6 +399,8 @@ mod tests {
         // A module that says it opens pictures, and is on.
         let manifest = skyward_addon::Manifest {
             id: "view".into(),
+            supervise: skyward_addon::Supervise::default(),
+            topics: Vec::new(),
             name: "Picture viewer".into(),
             description: String::new(),
             version: String::new(),
@@ -412,6 +414,9 @@ mod tests {
             hooks: Vec::new(),
             depends: Vec::new(),
             calls: Vec::new(),
+            services: Vec::new(),
+            limits: skyward_addon::Limits::default(),
+            block: Vec::new(),
             author: String::new(),
             license: String::new(),
         };
@@ -442,6 +447,8 @@ mod tests {
         let mut app = App::new(Screen::Home, W, H, PPD);
         let manifest = skyward_addon::Manifest {
             id: "download".into(),
+            supervise: skyward_addon::Supervise::default(),
+            topics: Vec::new(),
             name: "Link downloader".into(),
             description: String::new(),
             version: String::new(),
@@ -450,7 +457,7 @@ mod tests {
             config: vec![skyward_addon::ConfigField {
                 key: "url".into(),
                 label: "Address".into(),
-                default: String::new(),
+                ..Default::default()
             }],
             access: skyward_addon::Access::Data,
             entry: "download".into(),
@@ -459,6 +466,9 @@ mod tests {
             hooks: Vec::new(),
             depends: Vec::new(),
             calls: Vec::new(),
+            services: Vec::new(),
+            limits: skyward_addon::Limits::default(),
+            block: Vec::new(),
             author: String::new(),
             license: String::new(),
         };
@@ -507,8 +517,8 @@ mod tests {
         let frame = app.frame(&f, &i);
         assert!(frame.hits.iter().any(|h| h.action == Action::RunModuleShown), "the page runs the module itself");
         assert_eq!(tap(&mut app, &f, &i, Action::RunModuleShown), vec![Effect::RunModule { id: "download".into(), args: Vec::new() }], "what was typed is what runs");
-        app.state.module_run = Some(ModuleRun::default());
-        app.module_line("saved to /sdcard/Skyward/downloads/a.zip".into());
+        app.state.module_runs.insert("download".into(), ModuleRun::default());
+        app.module_line("download", "saved to /sdcard/Skyward/downloads/a.zip".into());
         let frame = app.frame(&f, &i);
         assert!(frame.hits.iter().any(|h| h.action == Action::StopModuleShown), "while it runs, it can be stopped from here");
         assert_eq!(tap(&mut app, &f, &i, Action::StopModuleShown), vec![Effect::StopModule]);
@@ -520,6 +530,8 @@ mod tests {
         let mut app = App::new(Screen::Home, W, H, PPD);
         let manifest = skyward_addon::Manifest {
             id: "paint".into(),
+            supervise: skyward_addon::Supervise::default(),
+            topics: Vec::new(),
             name: "Touch paint".into(),
             description: String::new(),
             version: String::new(),
@@ -529,6 +541,7 @@ mod tests {
                 key: "colour".into(),
                 label: "Colour".into(),
                 default: "white".into(),
+                ..Default::default()
             }],
             access: skyward_addon::Access::Readonly,
             entry: "paint".into(),
@@ -537,6 +550,9 @@ mod tests {
             hooks: Vec::new(),
             depends: Vec::new(),
             calls: Vec::new(),
+            services: Vec::new(),
+            limits: skyward_addon::Limits::default(),
+            block: Vec::new(),
             author: String::new(),
             license: String::new(),
         };
@@ -950,5 +966,116 @@ mod tests {
         assert_eq!(app.key(Key::Back, 6000), vec![Effect::ReadDir("/".into())]);
         app.set_files("/".into(), Ok(folders), LISTED);
         assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::OpenEntry(40))), "back up, the folder left is lit");
+    }
+
+    #[test]
+    fn a_page_a_module_declares_is_laid_out_and_answers_in_the_order_it_draws() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        let manifest = skyward_addon::Manifest {
+            id: "tool".into(),
+            supervise: skyward_addon::Supervise::default(),
+            topics: Vec::new(),
+            name: "Tool".into(),
+            description: String::new(),
+            version: String::new(),
+            api_version: skyward_addon::API_VERSION,
+            capabilities: Vec::new(),
+            config: Vec::new(),
+            access: skyward_addon::Access::Readonly,
+            entry: "tool".into(),
+            interactive: false,
+            ui: Some(skyward_addon::Page::Skyward),
+            hooks: Vec::new(),
+            depends: Vec::new(),
+            calls: Vec::new(),
+            services: Vec::new(),
+            limits: skyward_addon::Limits::default(),
+            block: Vec::new(),
+            author: String::new(),
+            license: String::new(),
+        };
+        app.set_addons(vec![skyward_addon::Found {
+            at: "/system/skyward/module/tool".into(),
+            manifest: Some(manifest),
+            state: skyward_addon::State::Ready,
+            builtin: true,
+        }]);
+        app.state.module_open = Some(0);
+        app.open(Screen::Module);
+        app.module_started("tool");
+        let page = skyward_addon::page::Page::parse(
+            r#"{"nodes":[
+                {"kind":"section","label":"Work"},
+                {"kind":"rows","items":[{"title":"Open","trail":"arrow","action":"open"},{"title":"Read only","trail":"text:9 MiB"}]},
+                {"kind":"progress","title":"Fetching","detail":"3 of 9","done":0.33},
+                {"kind":"button","label":"Start","action":"start"}
+            ]}"#,
+        )
+        .unwrap();
+        app.module_page("tool", page.clone());
+        let frame = app.frame(&f, &i);
+        // What the page answers by, read back the way the page reads it: a
+        // touch comes back as a place among these words.
+        let answered: Vec<String> = frame
+            .hits
+            .iter()
+            .filter_map(|hit| match hit.action {
+                Action::ModuleAct(at) => Some(page.actions()[at].to_string()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(answered, vec!["open", "start"], "a row without one answers nothing");
+    }
+
+    #[test]
+    fn what_two_modules_said_is_kept_apart() {
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        let manifest = |id: &str| skyward_addon::Manifest {
+            id: id.into(),
+            supervise: skyward_addon::Supervise::default(),
+            topics: Vec::new(),
+            name: id.into(),
+            description: String::new(),
+            version: String::new(),
+            api_version: skyward_addon::API_VERSION,
+            capabilities: Vec::new(),
+            config: Vec::new(),
+            access: skyward_addon::Access::Readonly,
+            entry: id.into(),
+            interactive: false,
+            ui: None,
+            hooks: Vec::new(),
+            depends: Vec::new(),
+            calls: Vec::new(),
+            services: Vec::new(),
+            limits: skyward_addon::Limits::default(),
+            block: Vec::new(),
+            author: String::new(),
+            license: String::new(),
+        };
+        let found = |id: &str| skyward_addon::Found {
+            at: format!("/system/skyward/module/{id}").into(),
+            manifest: Some(manifest(id)),
+            state: skyward_addon::State::Ready,
+            builtin: true,
+        };
+        app.set_addons(vec![found("first"), found("second")]);
+
+        // Both run at once, as one being a download and the other a tool
+        // means they must.
+        app.module_started("first");
+        app.module_started("second");
+        app.module_line("first", "one".into());
+        app.module_line("second", "two".into());
+        assert_eq!(app.state.run_of("first").unwrap().lines, vec!["one".to_string()]);
+        assert_eq!(app.state.run_of("second").unwrap().lines, vec!["two".to_string()]);
+
+        app.module_ended("second", Some(0));
+        assert!(app.state.run_of("second").unwrap().ended.is_some(), "the one that ended says so");
+        assert!(
+            app.state.run_of("first").unwrap().ended.is_none(),
+            "and the one still running is left running"
+        );
     }
 }

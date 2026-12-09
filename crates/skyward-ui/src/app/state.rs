@@ -170,9 +170,10 @@ pub struct State {
     /// A module being put beside the recovery, or taken away, and how it
     /// ended.
     pub addon_job: Option<AddonJob>,
-    /// What the module the page shows has said while it ran, and the
-    /// picture it left it; none until the page has run one.
-    pub module_run: Option<ModuleRun>,
+    /// What each module has said while it ran, by its name: a module left
+    /// running keeps what it said while the page is elsewhere, and more than
+    /// one may run at once.
+    pub module_runs: std::collections::BTreeMap<String, ModuleRun>,
     /// The system picked on the systems page to start next; with none
     /// picked, the page shows the one that starts.
     pub system_pick: Option<Who>,
@@ -337,7 +338,7 @@ impl Default for State {
             module_scratch: String::new(),
             importing: false,
             addon_job: None,
-            module_run: None,
+            module_runs: std::collections::BTreeMap::new(),
             system_pick: None,
             systems_work: None,
             system_notice: None,

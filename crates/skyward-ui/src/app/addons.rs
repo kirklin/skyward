@@ -15,6 +15,12 @@ pub enum Ended {
 pub struct ModuleRun {
     pub lines: Vec<String>,
     pub picture: Option<Result<Vec<u8>, String>>,
+    /// A frame of raw pixels the module drew while running, kept as it came
+    /// so that drawing it costs no decoding.
+    pub frame: Option<skyward_addon::frame::Frame>,
+    /// The page the module says holds, for Skyward to lay out in its own
+    /// rows rather than draw a form of.
+    pub page: Option<skyward_addon::page::Page>,
     pub ended: Option<Ended>,
 }
 
@@ -35,6 +41,9 @@ pub enum AddonJob {
     Removing { name: String },
     /// Gone, whole folder and all.
     Removed { name: String },
+    /// Left as it was: what is beside the recovery is already this one, or
+    /// a later one.
+    Kept { name: String },
 }
 
 impl AddonJob {
@@ -45,13 +54,14 @@ impl AddonJob {
             | AddonJob::Placed { name }
             | AddonJob::Failed { name, .. }
             | AddonJob::Removing { name }
-            | AddonJob::Removed { name } => name,
+            | AddonJob::Removed { name }
+            | AddonJob::Kept { name } => name,
         }
     }
 
     /// Whether the work is over, which the page then says.
     pub fn ended(&self) -> bool {
-        matches!(self, AddonJob::Placed { .. } | AddonJob::Failed { .. } | AddonJob::Removed { .. })
+        matches!(self, AddonJob::Placed { .. } | AddonJob::Failed { .. } | AddonJob::Removed { .. } | AddonJob::Kept { .. })
     }
 }
 
@@ -79,7 +89,27 @@ impl State {
 
     /// Whether what the page shows is running now.
     pub fn shown_running(&self) -> bool {
-        self.module_run.as_ref().is_some_and(|run| run.ended.is_none())
+        self.shown_run().is_some_and(|run| run.ended.is_none())
+    }
+
+    /// The name of the module the page shows, where it has one.
+    pub fn shown_id(&self) -> Option<String> {
+        self.addon_shown().map(|found| found.name().to_string())
+    }
+
+    /// What the module called `id` has said since it started.
+    pub fn run_of(&self, id: &str) -> Option<&ModuleRun> {
+        self.module_runs.get(id)
+    }
+
+    /// What the module the page shows has said, where it is one that runs.
+    pub fn shown_run(&self) -> Option<&ModuleRun> {
+        self.module_runs.get(&self.shown_id()?)
+    }
+
+    /// The same, to be written to as the module says more.
+    fn run_of_mut(&mut self, id: &str) -> Option<&mut ModuleRun> {
+        self.module_runs.get_mut(id)
     }
 
     /// The modules that draw their own page, ready and left on by the owner:
@@ -144,6 +174,13 @@ impl App {
         self.refresh();
     }
 
+    /// A package that would have gone back rather than forward: what is
+    /// beside the recovery is already this one, or a later one.
+    pub fn addon_kept(&mut self, name: String) {
+        self.state.addon_job = Some(AddonJob::Kept { name });
+        self.refresh();
+    }
+
     /// The module is gone from beside the recovery.
     pub fn addon_removed(&mut self, name: String) {
         self.state.addon_job = Some(AddonJob::Removed { name });
@@ -157,16 +194,16 @@ impl App {
         self.refresh();
     }
 
-    /// The module the page shows has started: nothing of an earlier run of
-    /// it is the page's to show.
-    pub fn module_started(&mut self) {
-        self.state.module_run = Some(ModuleRun::default());
+    /// The module called `id` has started: nothing of an earlier run of it
+    /// is the page's to show.
+    pub fn module_started(&mut self, id: &str) {
+        self.state.module_runs.insert(id.to_string(), ModuleRun::default());
         self.refresh();
     }
 
     /// A line the module printed, kept while there is room for it.
-    pub fn module_line(&mut self, line: String) {
-        let Some(run) = &mut self.state.module_run else { return };
+    pub fn module_line(&mut self, id: &str, line: String) {
+        let Some(run) = self.state.run_of_mut(id) else { return };
         if run.lines.len() < LINES {
             run.lines.push(line);
         }
@@ -174,23 +211,43 @@ impl App {
     }
 
     /// The picture the module left the page, or why it could not be read.
-    pub fn module_drawn(&mut self, picture: Result<Vec<u8>, String>) {
-        let Some(run) = &mut self.state.module_run else { return };
+    /// It is what the module ended with, so a frame drawn while it ran is
+    /// no longer the page's to show.
+    pub fn module_drawn(&mut self, id: &str, picture: Result<Vec<u8>, String>) {
+        let Some(run) = self.state.run_of_mut(id) else { return };
         run.picture = Some(picture);
+        run.frame = None;
+        self.refresh();
+    }
+
+    /// A frame of raw pixels the module drew while it ran: the page keeps
+    /// the pixels as they came and draws them itself.
+    pub fn module_frame(&mut self, id: &str, frame: skyward_addon::frame::Frame) {
+        let Some(run) = self.state.run_of_mut(id) else { return };
+        run.frame = Some(frame);
+        self.refresh();
+    }
+
+    /// The page the module says holds: its nodes are laid out in Skyward's
+    /// own rows, headings and bars, so that a page of a module's own looks
+    /// like the pages around it.
+    pub fn module_page(&mut self, id: &str, page: skyward_addon::page::Page) {
+        let Some(run) = self.state.run_of_mut(id) else { return };
+        run.page = Some(page);
         self.refresh();
     }
 
     /// The module ended: with this code of its own, or with none of any.
-    pub fn module_ended(&mut self, code: Option<i32>) {
-        let Some(run) = &mut self.state.module_run else { return };
+    pub fn module_ended(&mut self, id: &str, code: Option<i32>) {
+        let Some(run) = self.state.run_of_mut(id) else { return };
         run.ended = Some(code.map_or(Ended::Stopped, Ended::Code));
         self.refresh();
     }
 
     /// The module the page shows was asked to stop, and is stopping: the
     /// page says so at once rather than waiting for the signal to land.
-    pub fn module_stopping(&mut self) {
-        let Some(run) = &mut self.state.module_run else { return };
+    pub fn module_stopping(&mut self, id: &str) {
+        let Some(run) = self.state.run_of_mut(id) else { return };
         if run.ended.is_none() {
             run.ended = Some(Ended::Stopped);
         }

@@ -1,287 +1,82 @@
-//! How a module talks to Skyward: the values it is given and the things it
-//! gives back.
+//! The interface a Skyward module is written against.
 //!
-//! A Skyward module is a plain program in a folder with a `main.json`. It
-//! runs in a chroot of that folder, so it carries no library of its own
-//! from the recovery: it links this crate into its own binary when it is
-//! built. What this crate does is take the few conventions a module used
-//! to have to know by heart — `SKYWARD_<KEY>` for settings, command-line
-//! words, `out/screen.png` for a picture — and give them names and types.
+//! A module is started with three things: its settings, as environment
+//! variables named for the keys its `main.json` declared; a socket, whose
+//! number is in [`wire::SOCKET_ENV`]; and a buffer, whose number is in
+//! [`wire::FRAME_ENV`], that holds the two frames it draws.
 //!
-//! Nothing here requires a new `api_version`. A module that declares
-//! `api_version: 1` and reads its values with `std::env` still runs exactly
-//! as before; this crate is simply the easier way to write the same thing.
+//! Nothing is polled and nothing is a file. Words, pages, asks, answers and
+//! events are messages over the socket, and the socket says where one ends,
+//! so a module that prints a line beginning with `@` can no longer be
+//! mistaken for one that is asking for something. Pixels go into the shared
+//! buffer, and a frame costs a message of twenty-four bytes.
 //!
-//! # Writing a module
-//!
-//! A module is a folder with two things: a `main.json` that says what it
-//! is, and a program that does the work. Build the program for Android's
-//! `aarch64` ABI, put it in the folder beside `main.json`, zip or tar.gz
-//! the folder, and open the package in Skyward's file manager to install
-//! it. Skyward copies it to `/sdcard/Skyward/module/<id>`.
-//!
-//! ## The manifest
-//!
-//! ```json
-//! {
-//!   "id": "hello",
-//!   "name": "Hello",
-//!   "description": "Says hello to the owner.",
-//!   "version": "1.0",
-//!   "api_version": 1,
-//!   "entry": "hello",
-//!   "capabilities": [],
-//!   "config": [{ "key": "who", "label": "Who to greet", "default": "world" }],
-//!   "access": "readonly",
-//!   "author": "You",
-//!   "license": "GPL-3.0-or-later"
-//! }
-//! ```
-//!
-//! `id` must equal the folder's name. `entry` is the program's name inside
-//! the folder. `access` is `readonly`, `data`, or `full`. `api_version` is
-//! 1: newer optional declarations may appear in a manifest, and a module
-//! that never uses them keeps running unchanged.
-//!
-//! ## The program
-//!
-//! ```no_run
-//! use skyward_addon_api::Context;
-//!
-//! fn main() {
-//!     let ctx = Context::from_env();
-//!     let who = ctx.setting_or("who", "world");
-//!     ctx.say(&format!("hello, {who}"));
-//!     // For a picture, hand PNG bytes to ctx.draw(); the page shows them
-//!     // when the module ends. A module may also read another's manifest
-//!     // with Manifest::parse() to see what it offers.
-//! }
-//! ```
-//!
-//! Settings arrive as `SKYWARD_<KEY>` in the environment without this
-//! crate too, so a module in any language can read them. This crate simply
-//! gives Rust modules typed names for the same values.
-//!
-//! ## Building
-//!
-//! Cross-compile for the phone, then copy the binary next to `main.json`:
-//!
-//! ```text
-//! cargo ndk -t aarch64-v8a --platform 30 build --release
-//! ```
-//!
-//! The binary is `arm64` and links only what the module crate links: the
-//! recovery does not supply a runtime to it. Package the folder as a
-//! `.zip` or `.tar.gz` with `main.json` at the top, or with exactly one
-//! folder around it.
-//!
-//! ## What is available now, and what is coming
-//!
-//! Today a module is started from its page, receives its settings and
-//! arguments, prints lines, and may leave one picture. It may also declare
-//! itself interactive, reading the events of its own page and writing frames
-//! as it draws them; name the services of Skyward's own it asks for; name
-//! the modules it depends on or may call; and ask to be run at a moment such
-//! as `on_boot`. Each is an optional field in `main.json` and an addition to
-//! this crate — never a new `api_version` — so a module written now keeps
-//! working as the platform grows.
-//!
-//! ## Asking Skyward for a service
-//!
-//! Some things a module cannot work out inside its own folder: what time it
-//! is, and where on the phone the folders it may keep things in are. Those
-//! are Skyward's to answer, and a module asks by naming them in `services`:
-//!
-//! ```json
-//! { "services": [{ "id": "host.paths" }, { "id": "host.time", "version": 1 }] }
-//! ```
-//!
-//! A module that asks for a service it did not name is refused, so a module
-//! written before services existed reaches none of them.
-//!
-//! ```no_run
-//! use skyward_addon_api::Context;
-//!
-//! fn main() -> Result<(), String> {
-//!     let ctx = Context::from_env();
-//!     let paths = ctx.request("host.paths", "downloads")?;
-//!     let now = ctx.request("host.time", "")?;
-//!     ctx.say(&format!("kept in {paths}, at {now}"));
-//!     Ok(())
-//! }
-//! ```
-//!
-//! ## Saying what the page holds
-//!
-//! A module that names `skyward` for its page says what the page is made of,
-//! and Skyward lays it out in the same rows, headings and bars as the pages
-//! around it — the theme, the fonts, the spacing and the language are the
-//! phone's, and the module says only what the page holds.
-//!
-//! ```json
-//! { "ui": "skyward" }
-//! ```
-//!
-//! ```no_run
-//! use skyward_addon_api::Context;
-//!
-//! fn main() -> Result<(), String> {
-//!     let ctx = Context::from_env();
-//!     let page = skyward_addon::page::Page::parse(
-//!         r#"{"nodes":[{"kind":"note","text":"nothing to do yet"}]}"#,
-//!     )
-//!     .map_err(|e| e.to_string())?;
-//!     ctx.draw_page(&page)?;
-//!     Ok(())
-//! }
-//! ```
-//!
-//! What the page's controls answer by comes back through
-//! [`Context::events`] as [`Event::Act`], in the order the page draws them.
-//! Writing the page again as a job goes on keeps a bar or a row up to date.
-//! A module that wants a page of its own pixels still can, with `own`.
-//!
-//! ## Drawing while running
-//!
-//! A module that draws often writes its pixels raw rather than as a PNG:
-//! [`Context::draw_frame_rgba`] hands over four bytes a pixel, and the page
-//! draws them as they came, so nothing is encoded here or decoded there. A
-//! module that draws once, when it ends, keeps using [`Context::draw`].
+//! A module run without Skyward has no socket and no buffer: it still reads
+//! its settings, it still prints, and everything it would have sent is
+//! dropped, so the same program runs under a terminal.
 
-use serde::Deserialize;
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::env;
 use std::fs;
-use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::io;
+use std::os::fd::RawFd;
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
-/// The version of this interface. Kept at 1: a new optional declaration in
-/// `main.json` does not break a module that never mentions it.
-pub const API_VERSION: u32 = 1;
+pub use skyward_addon::wire::{self, Message, Rect, Shape};
+pub use skyward_addon::{page, Manifest};
 
-/// The prefix Skyward puts before a setting's key in the environment.
+/// What every setting variable begins with.
 const SETTING_PREFIX: &str = "SKYWARD_";
 
-/// Where a picture is looked for and written back: the module's own folder
-/// first, and the shared storage for a module the image carries, whose own
-/// folder cannot be written to.
-const PICTURE: &str = "out/screen.png";
-const SHARED_PICTURE: &str = "/sdcard/Skyward/out/screen.png";
-/// Where an interactive module writes the next frame, and the line it
-/// prints after a frame is whole so the page shows it at once.
-const FRAME: &str = "out/frame";
-const SHARED_FRAME: &str = "/sdcard/Skyward/out/frame";
-const FRAME_SIGNAL: &str = "@frame";
+/// The `SKYWARD_*` names that are not settings: where the socket is, how
+/// large the panel is, and where the names of the network are looked up.
+/// They reach a module the same way its settings do, and are not its own.
+const NOT_SETTINGS: [&str; 5] = ["socket", "frame", "width", "height", "dns"];
 
-/// Where a call to another module is written and its answer read, for a
-/// module the owner put beside the recovery, and the shared-storage pair
-/// for one the image carries.
-const CALL: &str = "in/call";
-const SHARED_CALL: &str = "/sdcard/Skyward/in/call";
-const CALL_RESULT: &str = "out/call_result";
-const SHARED_CALL_RESULT: &str = "/sdcard/Skyward/out/call_result";
-const CALL_SIGNAL: &str = "@call";
 
-/// Where a request for a service of Skyward's goes, and where its answer is
-/// read: the module's own folder, or the shared storage for one the image
-/// carries.
-const REQUEST: &str = "in/req";
-const SHARED_REQUEST: &str = "/sdcard/Skyward/in/req";
-const ANSWER: &str = "out/res";
-const SHARED_ANSWER: &str = "/sdcard/Skyward/out/res";
-const REQUEST_SIGNAL: &str = "@req";
+/// How long an ask waits for its answer before giving up. A call starts
+/// another module and waits for it to end, so it is given longer than a
+/// service of the recovery's own.
+const ASK_WAIT: Duration = Duration::from_secs(30);
+const CALL_WAIT: Duration = Duration::from_secs(300);
 
-/// Where a module leaves the page it declares, and the line it prints once
-/// that page is whole: Skyward reads it and lays it out in its own rows.
-const SHARED_PAGE: &str = "/sdcard/Skyward/out/page.json";
-const PAGE_SIGNAL: &str = "@page";
-
-/// Where Skyward asks a module to stop of its own accord, before it is
-/// stopped where it stands.
-const SHARED_STOP: &str = "/sdcard/Skyward/in/stop";
-
-/// Where what is said for a topic is left, and the line that says it is
-/// there.
-const PUB: &str = "out/pub";
-const SHARED_PUB: &str = "/sdcard/Skyward/out/pub";
-const PUB_SIGNAL: &str = "@pub";
-
-/// Whether this module can write its own folder: the test used by `draw`
-/// and `draw_frame` too, so a call lands in the same place its pictures do.
-fn call_root(path: &str) -> bool {
-    let p = Path::new(path);
-    p.parent().is_some_and(|dir| dir.exists() || fs::create_dir_all(dir).is_ok())
-}
-
-/// Lay out a call: the module's name on the first line, then one word each.
-fn encode_call(id: &str, args: &[&str]) -> String {
-    let mut text = String::new();
-    text.push_str(id);
-    text.push('\n');
-    for word in args {
-        text.push_str(word);
-        text.push('\n');
-    }
-    text
-}
-
-/// Lay out a request: the service's name on the first line, then what it is
-/// asked for.
-fn encode_publish(topic: &str, line: &str) -> String {
-    format!("{topic}\n{line}\n")
-}
-
-fn encode_request(service: &str, ask: &str) -> String {
-    format!("{service}\n{ask}\n")
-}
-
-/// Wait for the answer at `at`, taking it away once read. A short sleep
-/// between looks keeps the waiting module from taking the processor while
-/// it waits; `late` is what is said when none comes.
-fn await_answer(at: &Path, late: &str) -> Result<String, String> {
-    for _ in 0..600 {
-        if let Ok(text) = fs::read_to_string(at) {
-            let _ = fs::remove_file(at);
-            return Ok(text);
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    Err(late.to_string())
-}
-
-/// The values a module was given when it started.
+/// What a module says to Skyward, and what Skyward says back.
 ///
-/// Settings come from the module's own page, each under the key its
-/// `main.json` declared. Command-line words come from the terminal or from
-/// a file handed to the module. Either way a module asks by name rather
-/// than spelling an environment variable itself.
+/// Every method that says something is a message and returns at once but
+/// for [`Context::request`] and [`Context::call`], which wait for an answer
+/// carrying the number they asked under.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Context {
     settings: BTreeMap<String, String>,
     args: Vec<String>,
-    /// Where the event reader last got to, shared by readers handed out
-    /// so asking again never replays events already seen.
-    event_pos: Rc<RefCell<u64>>,
+    link: Link,
 }
 
 impl Context {
     /// Read what Skyward gave this run: every `SKYWARD_*` value is a
-    /// setting, and the rest of the arguments are the words it was run
-    /// with. A run outside Skyward simply has none of either.
+    /// setting, the rest of the arguments are the words it was run with,
+    /// and the socket and buffer numbers are where Skyward says they are.
     pub fn from_env() -> Self {
         let settings = env::vars()
-            .filter_map(|(key, value)| key.strip_prefix(SETTING_PREFIX).map(|name| (name.to_ascii_lowercase(), value)))
+            .filter_map(|(key, value)| {
+                let name = key.strip_prefix(SETTING_PREFIX)?.to_ascii_lowercase();
+                match NOT_SETTINGS.contains(&name.as_str()) {
+                    true => None,
+                    false => Some((name, value)),
+                }
+            })
             .collect();
         let args = env::args().skip(1).collect();
-        Self { settings, args, event_pos: Rc::new(RefCell::new(0)) }
+        Self { settings, args, link: Link::from_env() }
     }
 
-    /// Make a context from values already in hand: what a test or another
-    /// module passes in directly.
+    /// Make a context from values already in hand, with nothing to talk to:
+    /// what a test or a program run by hand needs.
     pub fn new(settings: BTreeMap<String, String>, args: Vec<String>) -> Self {
-        Self { settings, args, event_pos: Rc::new(RefCell::new(0)) }
+        Self { settings, args, link: Link::default() }
     }
 
     /// The value the owner set for `key`, or none when it was never
@@ -300,101 +95,136 @@ impl Context {
         &self.settings
     }
 
-    /// The words this run was given, in order.
+    /// The words the module was run with, after its own name.
     pub fn args(&self) -> &[String] {
         &self.args
     }
 
-    /// The first word, where a module takes a single path or address.
+    /// The first word it was run with, when it was given one that is not
+    /// blank.
     pub fn first_arg(&self) -> Option<&str> {
-        self.args.first().map(String::as_str)
+        self.args.first().map(String::as_str).filter(|word| !word.trim().is_empty())
     }
 
-    /// Say a line to the page that ran this: the same as printing it, with
-    /// a name that says why.
+    /// The size of the panel a module draws for, when it was told one.
+    pub fn shape(&self) -> Option<Shape> {
+        self.link.shape
+    }
+
+    /// Say a line for whoever is looking at the module's page.
+    ///
+    /// A module run without Skyward prints it instead, so the same line is
+    /// seen either way.
     pub fn say(&self, line: &str) {
-        println!("{line}");
+        if !self.link.say(line) {
+            println!("{line}");
+        }
     }
 
-    /// Write a picture for the page to show once this module ends.
-    ///
-    /// A module the owner put beside the recovery can write into its own
-    /// folder; one the image carries cannot, so the shared storage is used
-    /// as a fallback. The bytes are written whole: this crate does not
-    /// decode or encode an image, only hands PNG bytes to Skyward.
-    pub fn draw(&self, png: &[u8]) -> io::Result<PathBuf> {
-        let own = Path::new(PICTURE);
-        if let Some(parent) = own.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        if fs::write(own, png).is_ok() {
-            return Ok(own.to_path_buf());
-        }
-        let shared = Path::new(SHARED_PICTURE);
-        if let Some(parent) = shared.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(shared, png)?;
-        Ok(shared.to_path_buf())
-    }
-
-    /// Show one frame now, without waiting for the module to end: write
-    /// the PNG to `out/frame` and say `@frame` once it is whole. The page
-    /// reads it at that signal and draws it while the module keeps running.
-    pub fn draw_frame(&self, png: &[u8]) -> io::Result<PathBuf> {
-        let own = Path::new(FRAME);
-        if let Some(parent) = own.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let at = if fs::write(own, png).is_ok() {
-            own.to_path_buf()
-        } else {
-            let shared = Path::new(SHARED_FRAME);
-            if let Some(parent) = shared.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            fs::write(shared, png)?;
-            shared.to_path_buf()
-        };
-        say(FRAME_SIGNAL);
-        Ok(at)
-    }
-
-    /// Show one frame of raw pixels now, without encoding it as a PNG.
-    ///
-    /// The page reads the size from the frame itself and draws the pixels as
-    /// they are, so nothing is encoded on this side or decoded on the
-    /// other. This is the cheaper way to redraw while running, and the one a
-    /// module that draws often should use.
-    pub fn draw_frame_rgba(&self, width: u32, height: u32, rgba: &[u8]) -> io::Result<PathBuf> {
-        let laid = skyward_addon::frame::encode(width, height, rgba)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "the pixels are not width by height of four bytes"))?;
-        self.draw_frame(&laid)
-    }
-
-    /// Say what the module's page holds, for Skyward to lay out in its own
-    /// rows, headings and bars.
-    ///
-    /// This is the way a module gets a page that looks like the rest of the
-    /// recovery without drawing a pixel of it: the theme, the fonts, the
-    /// spacing and the language are Skyward's, and the module says only what
-    /// the page is made of. Writing the page again, as a job goes on, is how
-    /// a bar or a row is kept up to date.
-    pub fn draw_page(&self, page: &skyward_addon::page::Page) -> Result<PathBuf, String> {
+    /// The page the module's own words are laid out on, replaced whole each
+    /// time it is drawn: what a module that says what its page holds sends.
+    pub fn draw_page(&self, page: &page::Page) -> Result<(), String> {
         if !page.fits() {
-            return Err("the page is longer than a page may be".into());
+            return Err("the page holds more than a page may: shorten it, or draw your own".to_string());
         }
-        let at = if call_root(skyward_addon::OUT_PAGE) {
-            PathBuf::from(skyward_addon::OUT_PAGE)
-        } else {
-            PathBuf::from(SHARED_PAGE)
-        };
+        self.link.send(Message::Page(page.clone())).map_err(|e| format!("say what the page holds: {e}"))
+    }
+
+    /// Draw the whole of a frame, from pixels red first, one byte each.
+    pub fn draw_frame(&self, width: u32, height: u32, rgba: &[u8]) -> Result<(), String> {
+        self.link.draw(Rect::whole(width, height), width, rgba)
+    }
+
+    /// Draw part of a frame, leaving the rest as it was: what a module that
+    /// changes a line or a corner of the page sends rather than the screen.
+    ///
+    /// The pixels are `rect.w` by `rect.h`, red first, one byte each, from
+    /// the rectangle's own top left corner.
+    pub fn draw_part(&self, rect: Rect, rgba: &[u8]) -> Result<(), String> {
+        let shape = self.link.shape.ok_or_else(|| "no panel to draw part of".to_string())?;
+        self.link.draw(rect, shape.width, rgba)
+    }
+
+    /// How many frames have been drawn that Skyward has not taken yet.
+    ///
+    /// A module that draws faster than the page is read is drawing frames
+    /// nobody sees: one that waits while this is above two draws only what
+    /// will be shown.
+    pub fn behind(&self) -> u64 {
+        self.link.shared.as_ref().map_or(0, |shared| shared.borrow().behind())
+    }
+
+    /// Leave the one picture the page shows once the module has ended, for
+    /// a module whose whole answer is an image.
+    pub fn draw(&self, png: &[u8]) -> io::Result<PathBuf> {
+        let at = self.picture_path();
         if let Some(parent) = at.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("make {}: {e}", parent.display()))?;
+            fs::create_dir_all(parent)?;
         }
-        fs::write(&at, page.to_json()).map_err(|e| format!("write the page: {e}"))?;
-        say(PAGE_SIGNAL);
+        fs::write(&at, png)?;
         Ok(at)
+    }
+
+    /// Where the picture [`Context::draw`] writes is read back from.
+    ///
+    /// A module the image carries cannot write into its own folder, so it
+    /// writes the picture into the folder it alone may write instead.
+    pub fn picture_path(&self) -> PathBuf {
+        let own = PathBuf::from(skyward_addon::PICTURE);
+        let writable = own.parent().is_some_and(|parent| parent.exists() || fs::create_dir_all(parent).is_ok());
+        match writable {
+            true => own,
+            false => self.private().join("screen.png"),
+        }
+    }
+
+    /// Ask Skyward for one of its services and wait for the answer.
+    ///
+    /// The module must name the service in `services` in its `main.json`; a
+    /// refusal comes back as the error, so a module that is turned down
+    /// learns why rather than waiting for nothing.
+    pub fn request(&self, service: &str, ask: &str) -> Result<String, String> {
+        let id = self.link.ask(Message::Request { id: 0, service: service.to_string(), ask: ask.to_string() }, ASK_WAIT)?;
+        Ok(id)
+    }
+
+    /// Ask Skyward to run another module with these words and wait for what
+    /// it prints.
+    ///
+    /// The module must name `id` in `calls` in its `main.json`. The other
+    /// module starts with the defaults its own manifest declares, not with
+    /// what the owner set on its page: a call is a job for a tool, not a way
+    /// into another module's settings.
+    pub fn call(&self, id: &str, args: &[&str]) -> Result<String, String> {
+        let message = Message::Call { id: 0, module: id.to_string(), args: args.iter().map(|arg| (*arg).to_string()).collect() };
+        self.link.ask(message, CALL_WAIT)
+    }
+
+    /// Say something for the modules listening to `topic`.
+    ///
+    /// Nothing is waited for: saying something is not asking, and a module
+    /// with nothing to say does not hold the ones that listen.
+    pub fn publish(&self, topic: &str, line: &str) -> Result<(), String> {
+        self.link.send(Message::Publish { topic: topic.to_string(), line: line.to_string() }).map_err(|e| format!("say it on {topic}: {e}"))
+    }
+
+    /// The events that have arrived and not been read, oldest first.
+    ///
+    /// This does not wait: a module that wants the next event calls
+    /// [`Context::next_event`], which does.
+    pub fn events(&self) -> Vec<String> {
+        self.link.take_events()
+    }
+
+    /// Wait up to `wait` for the next event, or give none when none came.
+    pub fn next_event(&self, wait: Duration) -> Option<String> {
+        self.link.next_event(wait)
+    }
+
+    /// The next thing said on a topic this module listens to, and which
+    /// topic it was said on.
+    pub fn next_bus(&self, wait: Duration) -> Option<(String, String)> {
+        self.link.next_bus(wait)
     }
 
     /// Whether Skyward has asked this module to stop.
@@ -404,240 +234,345 @@ impl Context {
     /// being stopped where it stood. One that never looks is stopped anyway
     /// once its time is up.
     pub fn stopping(&self) -> bool {
-        Path::new(skyward_addon::IN_STOP).is_file() || Path::new(SHARED_STOP).is_file()
-    }
-
-    /// Ask Skyward to run `id` with these words and wait for what it says.
-    ///
-    /// The module must declare `id` in `calls` in its `main.json`; a module
-    /// that calls one it did not name is refused, and the reason comes back
-    /// as the error. The answer is every line the other module printed. A
-    /// call is only granted to a module that names who it may call, so an
-    /// old module that says nothing about calls can call no one. The other
-    /// module starts with the defaults its own manifest declares, not with
-    /// values the owner set on its page: a call is a job for a tool, not a
-    /// way to reach into another module's settings.
-    pub fn call(&self, id: &str, args: &[&str]) -> Result<String, String> {
-        // A module the owner put beside the recovery writes into its own
-        // folder; one the image carries is read-only there, so both the
-        // request and the answer use the shared storage instead.
-        let (call_at, answer_at) = if call_root(CALL) {
-            (PathBuf::from(CALL), PathBuf::from(CALL_RESULT))
-        } else {
-            (PathBuf::from(SHARED_CALL), PathBuf::from(SHARED_CALL_RESULT))
-        };
-        if let Some(parent) = call_at.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        let _ = fs::remove_file(&answer_at);
-        fs::write(&call_at, encode_call(id, args)).map_err(|e| format!("write the call: {e}"))?;
-        say(CALL_SIGNAL);
-        // The recovery runs the other module and writes its answer here.
-        await_answer(&answer_at, "the call took too long to answer")
-    }
-
-    /// Ask Skyward for one of its services and wait for the answer.
-    ///
-    /// The module must name the service in `services` in its `main.json`;
-    /// asking for one it did not name is refused, and the refusal comes
-    /// back as the error. `ask` is what the service is asked for, in the
-    /// words that service reads, and the answer is its own words back.
-    ///
-    /// A service is Skyward's to provide, not another module's: what a
-    /// module may ask of another module is [`Context::call`].
-    pub fn request(&self, service: &str, ask: &str) -> Result<String, String> {
-        let (at, answer_at) = if call_root(REQUEST) {
-            (PathBuf::from(REQUEST), PathBuf::from(ANSWER))
-        } else {
-            (PathBuf::from(SHARED_REQUEST), PathBuf::from(SHARED_ANSWER))
-        };
-        if let Some(parent) = at.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        let _ = fs::remove_file(&answer_at);
-        fs::write(&at, encode_request(service, ask)).map_err(|e| format!("write the request: {e}"))?;
-        say(REQUEST_SIGNAL);
-        await_answer(&answer_at, "the request took too long to answer")
-    }
-
-    /// Say something for the modules listening to `topic`.
-    ///
-    /// The module must name `topic` in `topics` in its `main.json`; one
-    /// that says something on a topic it did not name is refused by
-    /// Skyward, and the words go nowhere. What is said reaches every module
-    /// listening to that topic, in its own folder, a line at a time —
-    /// including the speaker itself, so a module may listen to what it says.
-    ///
-    /// Nothing is waited for: saying something is not asking, and a module
-    /// that has nothing to say does not hold the ones that listen.
-    pub fn publish(&self, topic: &str, line: &str) -> Result<(), String> {
-        let at = if call_root(PUB) { PathBuf::from(PUB) } else { PathBuf::from(SHARED_PUB) };
-        if let Some(parent) = at.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        fs::write(&at, encode_publish(topic, line)).map_err(|e| format!("write what is said: {e}"))?;
-        say(PUB_SIGNAL);
-        Ok(())
+        self.link.stopping()
     }
 
     /// The folder this module alone may write, which outlives the run.
-    ///
-    /// It is there whatever the module was given of the rest of the phone,
-    /// and no other module can read it: where what is kept between runs
-    /// belongs, rather than the shared storage every module sees. A module
-    /// run without Skyward has none, and gets its own folder instead.
     pub fn private(&self) -> PathBuf {
-        std::env::var_os(skyward_addon::PRIVATE_ENV).map_or_else(|| PathBuf::from("."), PathBuf::from)
+        env::var_os(skyward_addon::PRIVATE_ENV).map_or_else(|| PathBuf::from("."), PathBuf::from)
     }
+}
 
-    /// The events Skyward has sent this interactive module, oldest first.
-    ///
-    /// A module that did not declare itself interactive has no events file,
-    /// and gets an empty iterator rather than an error.
-    pub fn events(&self) -> EventLines {
-        // A module the owner put beside the recovery reads events from its
-        // own folder; one the image carries is read-only there, so the page
-        // writes to the shared storage, which the module sees as sdcard.
-        let reader = fs::File::open("/in/events")
-            .or_else(|_| fs::File::open("/sdcard/Skyward/in/events"))
-            .ok().map(io::BufReader::new);
-        EventLines { reader, pos: Rc::clone(&self.event_pos) }
-    }
+/// What a module has of Skyward: the socket it talks over and the buffer it
+/// draws into. None of it when the module was run by hand.
+#[derive(Debug, Clone, Default)]
+struct Link {
+    shared: Option<Rc<RefCell<Wire>>>,
+    shape: Option<Shape>,
+}
 
-    /// Where a picture written by `draw` would be read back from. Useful
-    /// for a module that writes the file itself, as the built-in picture
-    /// viewer does.
-    pub fn picture_path(&self) -> PathBuf {
-        if Path::new(PICTURE).parent().is_some_and(|p| p.exists() || fs::create_dir_all(p).is_ok()) {
-            PathBuf::from(PICTURE)
-        } else {
-            PathBuf::from(SHARED_PICTURE)
+impl PartialEq for Link {
+    /// Two handles are the same when they are the same run: a context that
+    /// was cloned shares the socket, and one made by hand shares nothing.
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.shared, &other.shared) {
+            (Some(mine), Some(theirs)) => Rc::ptr_eq(mine, theirs),
+            (None, None) => true,
+            _ => false,
         }
     }
 }
 
-/// What a module says of itself in `main.json`.
-///
-/// This is the same shape the recovery reads. It is offered here so a
-/// module can carry its own manifest as a test fixture, or read another
-/// module's to decide what it can call, without keeping a second copy of
-/// the format by hand. Fields added later are optional, so a manifest
-/// written for interface 1 still parses.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(default)]
-pub struct Manifest {
-    pub id: String,
-    pub name: String,
-    #[serde(default)]
-    pub description: String,
-    #[serde(default)]
-    pub version: String,
-    pub api_version: u32,
-    #[serde(default)]
-    pub capabilities: Vec<String>,
-    #[serde(default)]
-    pub config: Vec<ManifestField>,
-    #[serde(default)]
-    pub access: String,
-    #[serde(default)]
-    pub hooks: Vec<String>,
-    #[serde(default)]
-    pub depends: Vec<String>,
-    #[serde(default)]
-    pub calls: Vec<String>,
-    pub entry: String,
-    #[serde(default)]
-    pub author: String,
-    #[serde(default)]
-    pub license: String,
+impl Eq for Link {}
+
+impl Link {
+    /// Take the socket and the buffer Skyward says it gave this run.
+    fn from_env() -> Self {
+        let Some(fd) = env::var(wire::SOCKET_ENV).ok().and_then(|text| text.parse::<RawFd>().ok()) else {
+            return Self::default();
+        };
+        let shape = env::var(wire::WIDTH_ENV)
+            .ok()
+            .and_then(|text| text.parse::<u32>().ok())
+            .zip(env::var(wire::HEIGHT_ENV).ok().and_then(|text| text.parse::<u32>().ok()))
+            .map(|(width, height)| Shape { width, height });
+        let frame = env::var(wire::FRAME_ENV).ok().and_then(|text| text.parse::<RawFd>().ok());
+        Self { shared: Some(Rc::new(RefCell::new(Wire::new(fd, frame, shape)))), shape }
+    }
+
+    fn send(&self, message: Message) -> io::Result<()> {
+        match &self.shared {
+            Some(wire) => wire.borrow_mut().send(&message),
+            None => Ok(()),
+        }
+    }
+
+    /// Say a line, saying whether there was anyone to say it to.
+    fn say(&self, line: &str) -> bool {
+        self.send(Message::Log(line.to_string())).is_ok() && self.shared.is_some()
+    }
+
+    /// Put pixels in the buffer and say which part of the frame they are.
+    fn draw(&self, rect: Rect, width: u32, rgba: &[u8]) -> Result<(), String> {
+        let Some(shared) = &self.shared else { return Ok(()) };
+        let mut wire = shared.borrow_mut();
+        wire.draw(rect, width, rgba)
+    }
+
+    /// Send an ask and wait for the answer carrying its number.
+    fn ask(&self, message: Message, wait: Duration) -> Result<String, String> {
+        let Some(shared) = &self.shared else { return Err("no Skyward to ask: this was run by hand".to_string()) };
+        let (id, numbered) = shared.borrow_mut().number(message);
+        shared.borrow_mut().send(&numbered).map_err(|e| format!("ask: {e}"))?;
+        let deadline = Instant::now() + wait;
+        loop {
+            if let Some(answer) = shared.borrow_mut().take_answer(id) {
+                return answer;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err("the ask took too long to answer".to_string());
+            }
+            shared.borrow_mut().wait(left.min(Duration::from_millis(200)));
+        }
+    }
+
+    fn take_events(&self) -> Vec<String> {
+        self.shared.as_ref().map(|shared| shared.borrow_mut().take_events()).unwrap_or_default()
+    }
+
+    fn next_event(&self, wait: Duration) -> Option<String> {
+        let shared = self.shared.as_ref()?;
+        let deadline = Instant::now() + wait;
+        loop {
+            if let Some(event) = shared.borrow_mut().events.pop_front() {
+                return Some(event);
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return None;
+            }
+            shared.borrow_mut().wait(left);
+        }
+    }
+
+    fn next_bus(&self, wait: Duration) -> Option<(String, String)> {
+        let shared = self.shared.as_ref()?;
+        let deadline = Instant::now() + wait;
+        loop {
+            if let Some(said) = shared.borrow_mut().bus.pop_front() {
+                return Some(said);
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return None;
+            }
+            shared.borrow_mut().wait(left);
+        }
+    }
+
+    fn stopping(&self) -> bool {
+        let Some(shared) = &self.shared else { return false };
+        let stopping = shared.borrow().stop;
+        if !stopping {
+            shared.borrow_mut().wait(Duration::ZERO);
+        }
+        shared.borrow().stop
+    }
 }
 
-impl Default for Manifest {
-    fn default() -> Self {
+/// One run's socket and buffer, and what has been heard but not yet read.
+#[derive(Debug)]
+struct Wire {
+    /// The socket Skyward is on.
+    socket: RawFd,
+    /// The buffer both sides draw frames in, when there is one.
+    frame: Option<RawFd>,
+    shape: Option<Shape>,
+    /// How many frames this module has finished.
+    seq: u64,
+    /// What has arrived and not been read.
+    events: VecDeque<String>,
+    bus: VecDeque<(String, String)>,
+    answers: HashMap<u32, Result<String, String>>,
+    /// Whether Skyward has asked this module to stop.
+    stop: bool,
+    /// The number the next ask is given, so that an answer says which ask
+    /// it belongs to.
+    next: u32,
+    /// Where a message is read into before it is looked at.
+    buf: Vec<u8>,
+}
+
+impl Wire {
+    fn new(socket: RawFd, frame: Option<RawFd>, shape: Option<Shape>) -> Self {
         Self {
-            id: String::new(),
-            name: String::new(),
-            description: String::new(),
-            version: String::new(),
-            api_version: API_VERSION,
-            capabilities: Vec::new(),
-            config: Vec::new(),
-            access: String::new(),
-            hooks: Vec::new(),
-            depends: Vec::new(),
-            calls: Vec::new(),
-            entry: String::new(),
-            author: String::new(),
-            license: String::new(),
+            socket,
+            frame,
+            shape,
+            seq: 0,
+            events: VecDeque::new(),
+            bus: VecDeque::new(),
+            answers: HashMap::new(),
+            stop: false,
+            next: 1,
+            buf: vec![0u8; wire::MOST_MESSAGE],
         }
     }
+
+    /// Send one message, whole: the socket keeps the boundary, so nothing
+    /// here has to be framed or escaped.
+    fn send(&mut self, message: &Message) -> io::Result<()> {
+        let bytes = message.encode();
+        if bytes.len() > wire::MOST_MESSAGE {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "a message larger than a message may be"));
+        }
+        let sent = unsafe { libc::send(self.socket, bytes.as_ptr().cast(), bytes.len(), 0) };
+        match sent {
+            -1 => Err(io::Error::last_os_error()),
+            n if n as usize == bytes.len() => Ok(()),
+            _ => Err(io::Error::new(io::ErrorKind::WriteZero, "the message was cut short")),
+        }
+    }
+
+    /// Give an ask a number, so that the answer to it can be told from the
+    /// answer to another asked at the same time.
+    fn number(&mut self, message: Message) -> (u32, Message) {
+        let id = self.next;
+        self.next = self.next.wrapping_add(1).max(1);
+        let numbered = match message {
+            Message::Request { service, ask, .. } => Message::Request { id, service, ask },
+            Message::Call { module, args, .. } => Message::Call { id, module, args },
+            other => other,
+        };
+        (id, numbered)
+    }
+
+    /// Put a rectangle of pixels into the frame about to be shown, then say
+    /// the frame is ready.
+    ///
+    /// The pixels are written where they belong in the frame, so a module
+    /// that redraws one line copies one line and not a screen.
+    fn draw(&mut self, rect: Rect, width: u32, rgba: &[u8]) -> Result<(), String> {
+        let shape = self.shape.ok_or_else(|| "no panel to draw on: this was run by hand".to_string())?;
+        if !rect.fits(shape.width, shape.height) {
+            return Err(format!("{}x{} at {},{} is not on a {}x{} panel", rect.w, rect.h, rect.x, rect.y, shape.width, shape.height));
+        }
+        let want = rect.w as usize * rect.h as usize * 4;
+        if rgba.len() < want {
+            return Err(format!("{}x{} needs {} bytes, not {}", rect.w, rect.h, want, rgba.len()));
+        }
+        let Some(frame) = self.frame else { return Err("no frame buffer: this was run by hand".to_string()) };
+        let seq = self.seq + 1;
+        let slot = wire::slot_of(seq);
+        let base = wire::FRAME_HEAD + slot * shape.slot();
+        let stride = shape.stride();
+        // One write for the whole rectangle when it is a row of the frame,
+        // and one per row when it is a band of them: a row of a frame is
+        // contiguous, and a band of them is not.
+        let written = if rect.w == width && rect.x == 0 {
+            let at = base + rect.y as usize * stride;
+            put(frame, at, &rgba[..want])
+        } else {
+            let mut done = 0usize;
+            for row in 0..rect.h as usize {
+                let at = base + (rect.y as usize + row) * stride + rect.x as usize * 4;
+                match put(frame, at, &rgba[done..done + rect.w as usize * 4]) {
+                    Ok(()) => done += rect.w as usize * 4,
+                    Err(e) => return Err(format!("write the frame: {e}")),
+                }
+            }
+            Ok(())
+        };
+        written.map_err(|e| format!("write the frame: {e}"))?;
+        self.seq = seq;
+        put(frame, 16, &seq.to_le_bytes()).map_err(|e| format!("say how far the frames have come: {e}"))?;
+        self.send(&Message::Frame { seq, rect }).map_err(|e| format!("say the frame is ready: {e}"))
+    }
+
+    /// Wait up to `wait` for something to arrive, and read what did.
+    fn wait(&mut self, wait: Duration) {
+        let mut poll = libc::pollfd { fd: self.socket, events: libc::POLLIN, revents: 0 };
+        let ms = wait.as_millis().min(i32::MAX as u128) as i32;
+        let ready = unsafe { libc::poll(&mut poll, 1, ms) };
+        if ready <= 0 {
+            return;
+        }
+        self.read();
+    }
+
+    /// Read every message that is waiting, keeping the ones a module reads
+    /// later and dropping the ones it has no use for.
+    fn read(&mut self) {
+        loop {
+            let got = unsafe { libc::recv(self.socket, self.buf.as_mut_ptr().cast(), self.buf.len(), libc::MSG_DONTWAIT) };
+            if got <= 0 {
+                return;
+            }
+            let Some(message) = Message::decode(&self.buf[..got as usize]) else { continue };
+            match message {
+                Message::Event(line) => self.events.push_back(line),
+                Message::Bus { topic, line } => self.bus.push_back((topic, line)),
+                Message::Answer { id, ok, text } => {
+                    self.answers.insert(id, if ok { Ok(text) } else { Err(text) });
+                }
+                Message::Stop => self.stop = true,
+                _ => {}
+            }
+        }
+    }
+
+    /// How many frames this module has drawn that Skyward has not taken:
+    /// a module far ahead of it is drawing frames nobody looks at, and is
+    /// better off waiting than drawing them.
+    fn behind(&self) -> u64 {
+        let Some(frame) = self.frame else { return 0 };
+        let mut head = [0u8; 32];
+        match get(frame, 0, &mut head) {
+            Ok(()) => self.seq.saturating_sub(wire::consumed_of(&head)),
+            Err(_) => 0,
+        }
+    }
+
+    fn take_answer(&mut self, id: u32) -> Option<Result<String, String>> {
+        self.answers.remove(&id)
+    }
+
+    fn take_events(&mut self) -> Vec<String> {
+        self.read();
+        self.events.drain(..).collect()
+    }
 }
 
-impl Manifest {
-    /// Read a manifest from JSON text.
-    pub fn parse(text: &str) -> serde_json::Result<Self> {
-        serde_json::from_str(text)
+/// Write `bytes` at `at` in the file `fd`.
+fn put(fd: RawFd, at: usize, bytes: &[u8]) -> io::Result<()> {
+    let mut done = 0usize;
+    while done < bytes.len() {
+        let wrote = unsafe {
+            libc::pwrite(fd, bytes[done..].as_ptr().cast(), bytes.len() - done, (at + done) as libc::off_t)
+        };
+        match wrote {
+            -1 => return Err(io::Error::last_os_error()),
+            0 => return Err(io::Error::new(io::ErrorKind::WriteZero, "nothing was written")),
+            n => done += n as usize,
+        }
     }
-
-    /// Whether this manifest says it offers `capability`.
-    pub fn offers(&self, capability: &str) -> bool {
-        self.capabilities.iter().any(|offered| offered == capability)
-    }
-
-    /// Whether this manifest asks to be run at `hook`, such as `on_boot`.
-    pub fn has_hook(&self, hook: &str) -> bool {
-        self.hooks.iter().any(|named| named.as_str() == hook)
-    }
-
-    /// Whether this manifest asks to be offered as an action on a file of
-    /// `kind`, such as `text`.
-    pub fn on_file(&self, kind: &str) -> bool {
-        let want = format!("on_file:{kind}");
-        self.hooks.iter().any(|named| named.as_str() == want)
-    }
-
-    /// Whether this manifest may ask `id` to run a job for it.
-    pub fn may_call(&self, id: &str) -> bool {
-        self.calls.iter().any(|allowed| allowed.as_str() == id)
-    }
+    Ok(())
 }
 
-/// Something the owner did while an interactive module's page was shown.
+/// Read `into.len()` bytes from `at` in the file `fd`.
+fn get(fd: RawFd, at: usize, into: &mut [u8]) -> io::Result<()> {
+    let mut done = 0usize;
+    while done < into.len() {
+        let read = unsafe {
+            libc::pread(fd, into[done..].as_mut_ptr().cast(), into.len() - done, (at + done) as libc::off_t)
+        };
+        match read {
+            -1 => return Err(io::Error::last_os_error()),
+            0 => return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the buffer is shorter than it says")),
+            n => done += n as usize,
+        }
+    }
+    Ok(())
+}
+
+/// One thing the page sent an interactive module.
 ///
-/// These are the same events the recovery's own pages see, laid out as a
-/// line a module reads from its events file. One line is one event; the
-/// module asks [`Context::events`] for an iterator rather than opening the
-/// file itself.
+/// The line is what Skyward writes; these are the shapes it takes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
-    /// A press at a point, or the finger leaving the panel.
+    /// A finger on the panel, at a place on it.
     Touch { x: u32, y: u32, down: bool },
-    /// A key going down, or coming back up.
-    Key { name: String, down: bool },
-    /// The page was left and the module should stop.
-    Stop,
-    /// A row or a button the module declared was touched: the word it named
-    /// that action by.
+    /// A key of the phone, held down or let go.
+    Key { key: String, down: bool },
+    /// Something a page of Skyward's own said, in its own word.
     Act(String),
-    /// A field the module declared was left with these words in it.
+    /// A setting typed on the module's page.
     Set { key: String, value: String },
 }
 
 impl Event {
-    /// Write this event as the line Skyward reads.
-    pub fn to_line(&self) -> String {
-        match self {
-            Self::Touch { x, y, down } => format!("touch {x} {y} {}", u8::from(*down)),
-            Self::Key { name, down } => format!("key {name} {}", u8::from(*down)),
-            Self::Stop => "stop".to_string(),
-            Self::Act(action) => format!("act {action}"),
-            Self::Set { key, value } => format!("set {key} {value}"),
-        }
-    }
-
-    /// Read an event from a line. An unrecognised line is none, so a new
-    /// kind of event sent by a newer recovery does not break an older
-    /// module: it simply has no meaning for it.
+    /// What the line says, or none when it says nothing this knows.
     pub fn from_line(line: &str) -> Option<Self> {
         let mut words = line.split_whitespace();
         match words.next()? {
@@ -648,64 +583,24 @@ impl Event {
                 Some(Self::Touch { x, y, down })
             }
             "key" => {
-                let name = words.next()?.to_string();
-                let down = words.next()? == "1";
-                Some(Self::Key { name, down })
-            }
-            "stop" => Some(Self::Stop),
-            "act" => Some(Self::Act(words.next()?.to_string())),
-            "set" => {
-                // A value may hold spaces: it is the rest of the line.
                 let key = words.next()?.to_string();
-                let value = words.collect::<Vec<_>>().join(" ");
-                Some(Self::Set { key, value })
+                let down = words.next()? == "1";
+                Some(Self::Key { key, down })
+            }
+            "act" => Some(Self::Act(words.collect::<Vec<_>>().join(" "))),
+            "set" => {
+                let key = words.next()?.to_string();
+                Some(Self::Set { key, value: words.collect::<Vec<_>>().join(" ") })
             }
             _ => None,
         }
     }
 }
 
-/// One setting a module declares on its own page.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(default)]
-pub struct ManifestField {
-    pub key: String,
-    pub label: String,
-    pub default: String,
-}
-
-/// An iterator over the event lines an interactive module has received.
-///
-/// It reads one line at a time and stops when there is nothing more for
-/// now. A module that wants to wait for the next event calls this again
-/// after a short sleep; the recovery writes to the same file as events
-/// happen.
-pub struct EventLines {
-    reader: Option<io::BufReader<fs::File>>,
-    /// Shared with the context, so a new reader starts where the last
-    /// one stopped rather than replaying the whole file.
-    pos: Rc<RefCell<u64>>,
-}
-
-impl Iterator for EventLines {
-    type Item = Event;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        use std::io::{BufRead, Seek, SeekFrom};
-        let reader = self.reader.as_mut()?;
-        let start = *self.pos.borrow();
-        if reader.seek(SeekFrom::Start(start)).is_err() { return None; }
-        let mut line = String::new();
-        let taken = reader.read_line(&mut line).ok()?;
-        if taken == 0 { return None; }
-        *self.pos.borrow_mut() = start + taken as u64;
-        Event::from_line(line.trim_end())
-    }
-}
-
-/// Say a line to whoever is reading this module's output, flushing it so
-/// the page sees it as it happens rather than at the end.
+/// Say a line to whoever is reading this module's output, flushing it so it
+/// is seen as it happens rather than at the end.
 pub fn say(line: &str) {
+    use std::io::Write;
     let _ = io::stdout().flush();
     println!("{line}");
     let _ = io::stdout().flush();
@@ -716,7 +611,7 @@ mod tests {
     use super::*;
 
     fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
-        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+        pairs.iter().map(|(key, value)| ((*key).to_string(), (*value).to_string())).collect()
     }
 
     #[test]
@@ -730,132 +625,85 @@ mod tests {
     }
 
     #[test]
-    fn keys_are_case_insensitive_like_the_environment_is() {
-        let ctx = Context::new(map(&[("url", "a")]), Vec::new());
-        assert_eq!(ctx.setting("URL"), Some("a"));
-        assert_eq!(ctx.setting("Url"), Some("a"));
+    fn a_run_by_hand_has_no_panel_and_says_nothing() {
+        let ctx = Context::new(map(&[]), Vec::new());
+        assert_eq!(ctx.shape(), None);
+        assert!(ctx.events().is_empty());
+        assert_eq!(ctx.next_event(Duration::ZERO), None);
+        assert!(!ctx.stopping());
+        assert!(ctx.draw_frame(2, 2, &[0; 16]).is_ok(), "a frame nobody shows is dropped, not refused");
+        assert!(ctx.request("host.time", "").is_err(), "there is no one to ask");
+        assert!(ctx.publish("topic", "line").is_ok(), "saying something with no one listening is not a failure");
+        assert_eq!(ctx.behind(), 0);
     }
 
     #[test]
-    fn a_manifest_written_for_interface_one_still_parses() {
-        let text = r#"{"id":"view","name":"Picture viewer","api_version":1,"entry":"view","capabilities":["open:picture"]}"#;
-        let manifest = Manifest::parse(text).unwrap();
-        assert_eq!(manifest.id, "view");
-        assert_eq!(manifest.api_version, 1);
-        assert!(manifest.offers("open:picture"));
-        assert!(!manifest.offers("download"));
-        assert!(manifest.config.is_empty(), "a field left out is empty, not an error");
-        assert!(manifest.access.is_empty(), "an access left out is empty here; the recovery applies its own default");
+    fn a_page_too_long_for_a_page_is_refused_rather_than_cut() {
+        let ctx = Context::new(map(&[]), Vec::new());
+        let mut page = page::Page::default();
+        page.nodes = (0..=page::MOST_NODES).map(|_| page::Node::Note { text: "x".into() }).collect();
+        assert!(ctx.draw_page(&page).is_err());
     }
 
     #[test]
-    fn a_manifest_with_settings_and_a_written_version_parses() {
-        let text = r#"{"id":"download","name":"Downloader","version":"1.0","api_version":1,"entry":"download","config":[{"key":"url","label":"Address","default":""}],"access":"data"}"#;
-        let manifest = Manifest::parse(text).unwrap();
-        assert_eq!(manifest.version, "1.0");
-        assert_eq!(manifest.access, "data");
-        assert_eq!(manifest.config.len(), 1);
-        assert_eq!(manifest.config[0].key, "url");
-        assert_eq!(manifest.config[0].label, "Address");
-    }
+    fn a_socket_carries_words_and_a_buffer_carries_pixels() {
+        use std::os::fd::IntoRawFd;
+        use std::os::unix::fs::FileExt;
 
-    #[test]
-    fn a_frame_signal_is_a_plain_line() {
-        // The page treats any line other than @frame as words, and @frame
-        // as the signal to read the frame file. Keep it unmistakable.
-        assert_eq!(FRAME_SIGNAL, "@frame");
-        assert_eq!(Event::from_line(FRAME_SIGNAL), None, "the signal is not an event");
-    }
-
-    #[test]
-    fn events_round_trip_as_lines() {
-        for event in [
-            Event::Touch { x: 12, y: 34, down: true },
-            Event::Touch { x: 0, y: 9, down: false },
-            Event::Key { name: "back".into(), down: true },
-            Event::Stop,
-            Event::Act("start".into()),
-            Event::Set { key: "url".into(), value: "https://example.test/a b".into() },
-        ] {
-            let line = event.to_line();
-            assert_eq!(Event::from_line(&line), Some(event), "{line} reads back as itself");
-        }
-    }
-
-    #[test]
-    fn an_unknown_event_line_is_passed_over_not_obeyed() {
-        assert_eq!(Event::from_line("gesture 1 2"), None);
-        assert_eq!(Event::from_line("touch x y 1"), None);
-        assert_eq!(Event::from_line(""), None);
-    }
-
-    #[test]
-    fn a_new_reader_does_not_replay_events_already_seen() {
-        // The page appends event lines to one file. A module asks for a new
-        // reader each time it wakes; it must carry on from where it last
-        // got to, not read the whole file again. This test drives the shared
-        // position directly with a temp file, standing in for /in/events.
-        use std::io::Write;
-
+        let mut ends = [0i32; 2];
+        let made = unsafe { libc::socketpair(libc::AF_UNIX, libc::SOCK_SEQPACKET, 0, ends.as_mut_ptr()) };
+        assert_eq!(made, 0, "a socket for the two sides to talk over");
+        let shape = Shape { width: 4, height: 2 };
         let dir = tempfile::tempdir().unwrap();
-        let at = dir.path().join("events");
-        fs::write(&at, "touch 1 2 1\nkey back 1\n").unwrap();
+        let at = dir.path().join("frame");
+        let file = fs::File::create(&at).unwrap();
+        file.set_len(shape.total() as u64).unwrap();
+        let mut head = vec![0u8; wire::FRAME_HEAD];
+        wire::write_head(&mut head, shape);
+        file.write_all_at(&head, 0).unwrap();
+        let verifier = fs::File::options().read(true).open(&at).unwrap();
+        let module_file = fs::File::options().read(true).write(true).open(&at).unwrap();
 
-        let ctx = Context::new(BTreeMap::new(), Vec::new());
-        // Point the context's reader at the temp file by reading it through
-        // a fresh EventLines whose file is the one under test.
-        let reader = fs::File::open(&at).unwrap();
-        let mut lines = EventLines { reader: Some(io::BufReader::new(reader)), pos: Rc::clone(&ctx.event_pos) };
-        assert_eq!(lines.next(), Some(Event::Touch { x: 1, y: 2, down: true }));
-        assert_eq!(lines.next(), Some(Event::Key { name: "back".into(), down: true }));
-        assert_eq!(lines.next(), None);
+        let mut host = Wire::new(ends[0], Some(file.into_raw_fd()), Some(shape));
+        let mut module = Wire::new(ends[1], Some(module_file.into_raw_fd()), Some(shape));
 
-        // More events arrive, appended by the page.
-        fs::OpenOptions::new().append(true).open(&at).unwrap().write_all(b"stop\n").unwrap();
-        // A new reader takes over at the same position: only the new event.
-        let reader = fs::File::open(&at).unwrap();
-        let mut again = EventLines { reader: Some(io::BufReader::new(reader)), pos: Rc::clone(&ctx.event_pos) };
-        assert_eq!(again.next(), Some(Event::Stop), "only what was not seen before");
-        assert_eq!(again.next(), None, "old events are not replayed");
+        // What a module says is one message, even when it begins like a
+        // signal: nothing is parsed out of a stream of printed lines.
+        module.send(&Message::Log("hello @frame".into())).unwrap();
+        let mut buf = [0u8; 1024];
+        let got = unsafe { libc::recv(ends[0], buf.as_mut_ptr().cast(), buf.len(), 0) };
+        assert!(got > 0);
+        assert_eq!(Message::decode(&buf[..got as usize]), Some(Message::Log("hello @frame".into())));
+
+        // An event and an answer pushed by the host wait for the module,
+        // and the answer is told from the ask by its number.
+        host.send(&Message::Event("touch 3 4 1".into())).unwrap();
+        host.send(&Message::Answer { id: 7, ok: true, text: "now".into() }).unwrap();
+        module.read();
+        assert_eq!(module.events.pop_front(), Some("touch 3 4 1".into()));
+        assert_eq!(module.take_answer(7), Some(Ok("now".into())));
+
+        // A band of a frame lands in the second slot at the right rows.
+        let pixels: Vec<u8> = (1..=16u8).collect();
+        module.draw(Rect { x: 1, y: 0, w: 2, h: 2 }, 4, &pixels).unwrap();
+        let base = wire::FRAME_HEAD + wire::slot_of(1) * shape.slot();
+        let mut row = [0u8; 4];
+        verifier.read_exact_at(&mut row, (base + 4) as u64).unwrap();
+        assert_eq!(row, [1, 2, 3, 4]);
+        verifier.read_exact_at(&mut row, (base + shape.stride() + 4) as u64).unwrap();
+        assert_eq!(row, [9, 10, 11, 12]);
+        let mut seq = [0u8; 8];
+        verifier.read_exact_at(&mut seq, 16).unwrap();
+        assert_eq!(u64::from_le_bytes(seq), 1);
     }
 
     #[test]
-    fn lifecycle_and_dependency_declarations_are_read() {
-        let text = r#"{"id":"x","name":"X","api_version":1,"entry":"x","hooks":["on_boot","on_file:text"],"depends":["view"],"calls":["download"]}"#;
-        let manifest = Manifest::parse(text).unwrap();
-        assert_eq!(manifest.id, "x");
-        assert!(manifest.has_hook("on_boot"));
-        assert!(manifest.on_file("text"));
-        assert!(!manifest.on_file("code"));
-        assert_eq!(manifest.depends, vec!["view"]);
-        assert!(manifest.may_call("download"));
-        assert!(!manifest.may_call("view"));
+    fn an_event_line_becomes_the_shape_it_says() {
+        assert_eq!(Event::from_line("touch 10 20 1"), Some(Event::Touch { x: 10, y: 20, down: true }));
+        assert_eq!(Event::from_line("touch 0 0 0"), Some(Event::Touch { x: 0, y: 0, down: false }));
+        assert_eq!(Event::from_line("key back 0"), Some(Event::Key { key: "back".into(), down: false }));
+        assert_eq!(Event::from_line("act go"), Some(Event::Act("go".into())));
+        assert_eq!(Event::from_line("set url example.test"), Some(Event::Set { key: "url".into(), value: "example.test".into() }));
+        assert_eq!(Event::from_line("what"), None);
     }
-
-    #[test]
-    fn a_call_puts_the_name_first_then_each_word() {
-        assert_eq!(encode_call("view", &["/sdcard/a.png", "fit"]), "view\n/sdcard/a.png\nfit\n");
-        assert_eq!(encode_call("clock", &[]), "clock\n");
-    }
-
-    #[test]
-    fn a_request_names_the_service_first_then_what_it_is_asked() {
-        assert_eq!(encode_request("host.paths", "downloads"), "host.paths\ndownloads\n");
-        assert_eq!(encode_request("host.time", ""), "host.time\n\n");
-    }
-
-    #[test]
-    fn pixels_that_do_not_fit_the_size_said_are_refused_before_anything_is_written() {
-        let ctx = Context::new(BTreeMap::new(), Vec::new());
-        assert!(ctx.draw_frame_rgba(2, 3, &[0; 5]).is_err(), "five bytes are not two by three of four");
-    }
-
-    #[test]
-    fn a_page_longer_than_a_page_is_refused_before_it_is_written() {
-        let ctx = Context::new(BTreeMap::new(), Vec::new());
-        let nodes = vec![skyward_addon::page::Node::Note { text: String::new() }; skyward_addon::page::MOST_NODES + 1];
-        let page = skyward_addon::page::Page { nodes };
-        assert!(ctx.draw_page(&page).is_err(), "a page past the limit is refused whole");
-    }
-
 }

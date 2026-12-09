@@ -1516,6 +1516,9 @@ impl<'a> Pages<'a> {
         let fonts = Fonts::load(font, 0, mono)?;
         let mut surface = KmsSurface::open("/dev/dri/card0")?;
         let (w, h) = surface.size();
+        // A module draws into a buffer this size, and is told the size
+        // rather than working it out from devices it cannot see.
+        addon::panel_is(w, h);
         // A touch controller that follows the panel wakes as the panel goes
         // from rest to running, and at no other time. The recovery service
         // running again finds it as the earlier run left it, at rest where the

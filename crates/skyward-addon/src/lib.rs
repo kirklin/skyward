@@ -13,6 +13,8 @@ use std::fmt;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+pub mod wire;
+
 /// Where modules sit below the shared storage: `<storage>/Skyward/module`,
 /// each module a folder of its own in it. `<storage>/Skyward/backups` holds
 /// the backups and no module at all.
@@ -31,46 +33,20 @@ pub const BUILT_IN: &str = "/system/skyward/module";
 pub const MANIFEST: &str = "main.json";
 
 /// The interface this build of Skyward offers. A module written against
-/// another number is listed but not run: the owner may run it anyway, told
-/// at the page what may break, and that word is remembered with the module.
-pub const API_VERSION: u32 = 1;
+/// another number is listed but not run: it would wait for words that never
+/// come, so it is refused with the reason rather than left hanging.
+///
+/// Two is the socket: what a module says and what it is told travel as
+/// messages over one file descriptor, and the frames it draws go into a
+/// buffer both sides share. One was a folder of files the page appended to,
+/// which could say nothing back and could not tell a message from a line of
+/// its own writing.
+pub const API_VERSION: u32 = 2;
 
-/// Where a module leaves the picture it wants the page to show, in its own
-/// folder: what Skyward reads once the module has ended, if it is there.
+/// Where a module leaves the one picture it wants shown once it has ended,
+/// in its own folder: read when it is there, and shown in place of what the
+/// page held. A module that draws while it runs sends frames instead.
 pub const PICTURE: &str = "out/screen.png";
-
-/// Where a module asks Skyward to run another module for it: the first
-/// line is the other's name, the rest are the words to give it.
-pub const IN_CALL: &str = "in/call";
-
-/// Where the answer to a call is left for the calling module to read.
-pub const OUT_CALL_RESULT: &str = "out/call_result";
-
-/// Where an interactive module reads the events Skyward sends it: touch
-/// and key lines, one per line. A module that does not declare itself
-/// interactive never has this opened, so nothing changes for it.
-pub const IN_EVENTS: &str = "in/events";
-
-/// Where an interactive module writes the PNG it wants shown next: Skyward
-/// reads it when the module prints `@frame` and shows it at once, without
-/// waiting for the module to end. A PNG here is the same thing a module
-/// leaves at [`PICTURE`] when it ends, so the page needs no second decoder.
-pub const OUT_FRAME: &str = "out/frame";
-
-/// Where a module asks Skyward for a service of its own: the first line is
-/// the service's name, and the rest is what it is asked for.
-pub const IN_REQ: &str = "in/req";
-
-/// Where Skyward leaves its answer to a request, for the module to read.
-pub const OUT_RES: &str = "out/res";
-
-/// Where a module leaves the page it declares, for Skyward to lay out in its
-/// own rows rather than draw a form of.
-pub const OUT_PAGE: &str = "out/page.json";
-
-/// Where Skyward asks a module to stop of its own accord, before it is
-/// stopped where it stands.
-pub const IN_STOP: &str = "in/stop";
 
 /// Where Skyward keeps what one module alone may read and write: a folder
 /// per module under this, and no module given another's. It is there
@@ -82,13 +58,11 @@ pub const PRIVATE: &str = "/run/skyward/private";
 /// [`PRIVATE`] with the module's own name under it.
 pub const PRIVATE_ENV: &str = "SKY_PRIVATE";
 
-/// Where a module says something for the modules listening to a topic: the
-/// first line is the topic, and the rest is what is said.
-pub const OUT_PUB: &str = "out/pub";
-
-/// Where what is said on a topic is left for the modules listening to it,
-/// one line at a time, at `in/bus/<topic>` in each of their folders.
-pub const IN_BUS: &str = "in/bus";
+/// Where the frames a module draws are held while it runs: one buffer of
+/// two frames for each module, in memory and never on the storage, so that
+/// a module redrawing often neither wears the flash nor waits for a file.
+/// Both sides reach it by the descriptor Skyward passes, not by this path.
+pub const FRAMES: &str = "/run/skyward/frames";
 
 /// One service of Skyward's own that a module asks for, as its `main.json`
 /// says: the service's name, and the version of it the module was written
@@ -1081,7 +1055,7 @@ mod tests {
         folder(
             root.path(),
             "clock",
-            r#"{"id":"clock","name":"Clock","api_version":1,"entry":"run.sh","capabilities":["download"]}"#,
+            r#"{"id":"clock","name":"Clock","api_version":2,"entry":"run.sh","capabilities":["download"]}"#,
         );
         let found = one(root.path());
         assert_eq!(found.state, State::Ready);
@@ -1097,7 +1071,7 @@ mod tests {
     #[test]
     fn a_folder_named_other_than_its_manifest_is_not_run() {
         let root = tempfile::tempdir().unwrap();
-        folder(root.path(), "clock", r#"{"id":"timer","name":"Clock","api_version":1,"entry":"run.sh"}"#);
+        folder(root.path(), "clock", r#"{"id":"timer","name":"Clock","api_version":2,"entry":"run.sh"}"#);
         let found = one(root.path());
         assert!(matches!(found.state, State::Broken(_)), "the two names disagree");
         assert!(!found.runnable(true), "not even the owner's word runs it");
@@ -1107,18 +1081,18 @@ mod tests {
     #[test]
     fn what_it_starts_cannot_climb_out_of_its_folder() {
         let root = tempfile::tempdir().unwrap();
-        folder(root.path(), "clock", r#"{"id":"clock","name":"Clock","api_version":1,"entry":"../../run.sh"}"#);
+        folder(root.path(), "clock", r#"{"id":"clock","name":"Clock","api_version":2,"entry":"../../run.sh"}"#);
         assert!(matches!(one(root.path()).state, State::Broken(_)), "a path above the folder is not in it");
 
         let root = tempfile::tempdir().unwrap();
-        folder(root.path(), "clock", r#"{"id":"clock","name":"Clock","api_version":1,"entry":"/system/bin/sh"}"#);
+        folder(root.path(), "clock", r#"{"id":"clock","name":"Clock","api_version":2,"entry":"/system/bin/sh"}"#);
         assert!(matches!(one(root.path()).state, State::Broken(_)), "and neither is one from the root");
     }
 
     #[test]
     fn a_name_a_folder_cannot_be_called_is_not_run() {
         let root = tempfile::tempdir().unwrap();
-        folder(root.path(), "clock", r#"{"id":"clo ck","name":"Clock","api_version":1,"entry":"run.sh"}"#);
+        folder(root.path(), "clock", r#"{"id":"clo ck","name":"Clock","api_version":2,"entry":"run.sh"}"#);
         assert!(matches!(one(root.path()).state, State::Broken(_)), "a space is not a folder's name");
     }
 
@@ -1135,13 +1109,13 @@ mod tests {
 
     #[test]
     fn a_module_says_what_can_be_set_on_its_page() {
-        let json = r#"{"id":"download","name":"Link downloader","api_version":1,"entry":"download","config":[{"key":"url","label":"Address","default":""}]}"#;
+        let json = r#"{"id":"download","name":"Link downloader","api_version":2,"entry":"download","config":[{"key":"url","label":"Address","default":""}]}"#;
         let manifest: Manifest = serde_json::from_str(json).unwrap();
         assert_eq!(manifest.config.len(), 1);
         assert_eq!(manifest.config[0].key, "url");
         assert_eq!(manifest.config[0].label, "Address");
         assert_eq!(manifest.config[0].default, "");
-        let without: Manifest = serde_json::from_str(r#"{"id":"x","name":"X","api_version":1,"entry":"x"}"#).unwrap();
+        let without: Manifest = serde_json::from_str(r#"{"id":"x","name":"X","api_version":2,"entry":"x"}"#).unwrap();
         assert!(without.config.is_empty(), "a module that says nothing has no settings");
     }
 
@@ -1169,19 +1143,19 @@ mod tests {
         folder(
             root.path(),
             "clock",
-            r#"{"id":"clock","name":"Clock","api_version":1,"entry":"run.sh","access":"data"}"#,
+            r#"{"id":"clock","name":"Clock","api_version":2,"entry":"run.sh","access":"data"}"#,
         );
         assert_eq!(one(root.path()).manifest.unwrap().access, Access::Data, "the shared storage, to write too");
 
         let root = tempfile::tempdir().unwrap();
-        folder(root.path(), "clock", r#"{"id":"clock","name":"Clock","api_version":1,"entry":"run.sh","access":"everything"}"#);
+        folder(root.path(), "clock", r#"{"id":"clock","name":"Clock","api_version":2,"entry":"run.sh","access":"everything"}"#);
         assert!(one(root.path()).manifest.is_none(), "a word Skyward does not know is not a grant");
     }
 
     #[test]
     fn what_it_starts_must_be_there() {
         let root = tempfile::tempdir().unwrap();
-        let at = folder(root.path(), "clock", r#"{"id":"clock","name":"Clock","api_version":1,"entry":"missing"}"#);
+        let at = folder(root.path(), "clock", r#"{"id":"clock","name":"Clock","api_version":2,"entry":"missing"}"#);
         assert!(at.join("run.sh").is_file());
         assert!(matches!(one(root.path()).state, State::Broken(_)), "it names what is not in the folder");
     }
@@ -1189,9 +1163,9 @@ mod tests {
     #[test]
     fn a_module_says_whose_page_it_is_and_a_quiet_one_gets_skywards() {
         let root = tempfile::tempdir().unwrap();
-        folder(root.path(), "quiet", r#"{"id":"quiet","name":"Quiet","api_version":1,"entry":"run.sh"}"#);
-        folder(root.path(), "talks", r#"{"id":"talks","name":"Talks","api_version":1,"entry":"run.sh","interactive":true}"#);
-        folder(root.path(), "drawn", r#"{"id":"drawn","name":"Drawn","api_version":1,"entry":"run.sh","ui":"own"}"#);
+        folder(root.path(), "quiet", r#"{"id":"quiet","name":"Quiet","api_version":2,"entry":"run.sh"}"#);
+        folder(root.path(), "talks", r#"{"id":"talks","name":"Talks","api_version":2,"entry":"run.sh","interactive":true}"#);
+        folder(root.path(), "drawn", r#"{"id":"drawn","name":"Drawn","api_version":2,"entry":"run.sh","ui":"own"}"#);
         let found = scan(root.path(), false);
         let page = |id: &str| found.iter().find(|f| f.name() == id).and_then(|f| f.manifest.as_ref()).map(Manifest::page);
         assert_eq!(page("quiet"), Some(Page::Page), "a module that says nothing gets Skyward's page");
@@ -1205,7 +1179,7 @@ mod tests {
         folder(
             root.path(),
             "notes",
-            r#"{"id":"notes","name":"Notes","api_version":1,"entry":"run.sh","depends":["view"]}"#,
+            r#"{"id":"notes","name":"Notes","api_version":2,"entry":"run.sh","depends":["view"]}"#,
         );
         let mut found = scan(root.path(), false);
         check_dependencies(&mut found);
@@ -1215,11 +1189,11 @@ mod tests {
     #[test]
     fn a_module_needing_one_that_is_there_is_left_ready() {
         let root = tempfile::tempdir().unwrap();
-        folder(root.path(), "view", r#"{"id":"view","name":"View","api_version":1,"entry":"run.sh"}"#);
+        folder(root.path(), "view", r#"{"id":"view","name":"View","api_version":2,"entry":"run.sh"}"#);
         folder(
             root.path(),
             "notes",
-            r#"{"id":"notes","name":"Notes","api_version":1,"entry":"run.sh","depends":["view"]}"#,
+            r#"{"id":"notes","name":"Notes","api_version":2,"entry":"run.sh","depends":["view"]}"#,
         );
         let mut found = scan(root.path(), false);
         check_dependencies(&mut found);
@@ -1232,7 +1206,7 @@ mod tests {
         folder(
             root.path(),
             "helper",
-            r#"{"id":"helper","name":"Helper","api_version":1,"entry":"run.sh","hooks":["on_boot","on_file:text"],"calls":["view"]}"#,
+            r#"{"id":"helper","name":"Helper","api_version":2,"entry":"run.sh","hooks":["on_boot","on_file:text"],"calls":["view"]}"#,
         );
         let found = scan(root.path(), false).remove(0);
         let manifest = found.manifest.unwrap();
@@ -1248,16 +1222,16 @@ mod tests {
     #[test]
     fn a_module_needing_one_that_needs_a_missing_one_is_broken_too() {
         let root = tempfile::tempdir().unwrap();
-        folder(root.path(), "deep", r#"{"id":"deep","name":"Deep","api_version":1,"entry":"run.sh"}"#);
+        folder(root.path(), "deep", r#"{"id":"deep","name":"Deep","api_version":2,"entry":"run.sh"}"#);
         folder(
             root.path(),
             "mid",
-            r#"{"id":"mid","name":"Mid","api_version":1,"entry":"run.sh","depends":["deep"]}"#,
+            r#"{"id":"mid","name":"Mid","api_version":2,"entry":"run.sh","depends":["deep"]}"#,
         );
         folder(
             root.path(),
             "top",
-            r#"{"id":"top","name":"Top","api_version":1,"entry":"run.sh","depends":["mid"]}"#,
+            r#"{"id":"top","name":"Top","api_version":2,"entry":"run.sh","depends":["mid"]}"#,
         );
         // `deep` is taken away after the others were made, so `mid` breaks
         // and `top`, needing `mid`, breaks after it.
@@ -1273,12 +1247,12 @@ mod tests {
         folder(
             root.path(),
             "ping",
-            r#"{"id":"ping","name":"Ping","api_version":1,"entry":"run.sh","depends":["pong"]}"#,
+            r#"{"id":"ping","name":"Ping","api_version":2,"entry":"run.sh","depends":["pong"]}"#,
         );
         folder(
             root.path(),
             "pong",
-            r#"{"id":"pong","name":"Pong","api_version":1,"entry":"run.sh","depends":["ping"]}"#,
+            r#"{"id":"pong","name":"Pong","api_version":2,"entry":"run.sh","depends":["ping"]}"#,
         );
         let mut found = scan(root.path(), false);
         check_dependencies(&mut found);
@@ -1290,7 +1264,7 @@ mod tests {
 
     #[test]
     fn services_are_asked_for_by_name_and_version() {
-        let text = r#"{"id":"clock","name":"Clock","api_version":1,"entry":"run.sh","services":[{"id":"host.paths"},{"id":"host.time","version":2}]}"#;
+        let text = r#"{"id":"clock","name":"Clock","api_version":2,"entry":"run.sh","services":[{"id":"host.paths"},{"id":"host.time","version":2}]}"#;
         let manifest: Manifest = serde_json::from_str(text).unwrap();
         assert!(manifest.may_request("host.paths", 1), "a service named without a version is its first");
         assert!(manifest.may_request("host.time", 2), "and one named at a version is that version");
@@ -1300,7 +1274,7 @@ mod tests {
 
     #[test]
     fn a_module_that_names_no_service_asks_for_none() {
-        let manifest: Manifest = serde_json::from_str(r#"{"id":"x","name":"X","api_version":1,"entry":"x"}"#).unwrap();
+        let manifest: Manifest = serde_json::from_str(r#"{"id":"x","name":"X","api_version":2,"entry":"x"}"#).unwrap();
         assert!(manifest.services.is_empty());
         assert!(!manifest.may_request("host.paths", 1), "an old manifest reaches no service");
     }
@@ -1375,9 +1349,9 @@ mod tests {
     #[test]
     fn a_module_says_whether_skyward_lays_out_its_page() {
         let root = tempfile::tempdir().unwrap();
-        folder(root.path(), "form", r#"{"id":"form","name":"Form","api_version":1,"entry":"run.sh","ui":"page"}"#);
-        folder(root.path(), "declared", r#"{"id":"declared","name":"Declared","api_version":1,"entry":"run.sh","ui":"skyward"}"#);
-        folder(root.path(), "drawn", r#"{"id":"drawn","name":"Drawn","api_version":1,"entry":"run.sh","ui":"own"}"#);
+        folder(root.path(), "form", r#"{"id":"form","name":"Form","api_version":2,"entry":"run.sh","ui":"page"}"#);
+        folder(root.path(), "declared", r#"{"id":"declared","name":"Declared","api_version":2,"entry":"run.sh","ui":"skyward"}"#);
+        folder(root.path(), "drawn", r#"{"id":"drawn","name":"Drawn","api_version":2,"entry":"run.sh","ui":"own"}"#);
         let found = scan(root.path(), false);
         let page = |id: &str| found.iter().find(|f| f.name() == id).and_then(|f| f.manifest.as_ref());
         assert_eq!(page("form").map(Manifest::page), Some(Page::Page));
@@ -1389,9 +1363,9 @@ mod tests {
 
     #[test]
     fn block_devices_are_named_one_by_one_and_none_by_default() {
-        let quiet: Manifest = serde_json::from_str(r#"{"id":"x","name":"X","api_version":1,"entry":"x"}"#).unwrap();
+        let quiet: Manifest = serde_json::from_str(r#"{"id":"x","name":"X","api_version":2,"entry":"x"}"#).unwrap();
         assert!(quiet.block.is_empty(), "a module that says nothing reaches no block device");
-        let named: Manifest = serde_json::from_str(r#"{"id":"x","name":"X","api_version":1,"entry":"x","block":["by-name/system"]}"#).unwrap();
+        let named: Manifest = serde_json::from_str(r#"{"id":"x","name":"X","api_version":2,"entry":"x","block":["by-name/system"]}"#).unwrap();
         assert_eq!(named.block, vec!["by-name/system"]);
     }
 
@@ -1455,7 +1429,7 @@ mod tests {
     #[test]
     fn a_manifest_settles_every_setting_it_declares() {
         let manifest: Manifest = serde_json::from_str(
-            r#"{"id":"x","name":"X","api_version":1,"entry":"x","config":[
+            r#"{"id":"x","name":"X","api_version":2,"entry":"x","config":[
                 {"key":"url","label":"Address"},
                 {"key":"on","label":"On","default":"true","kind":"bool"},
                 {"key":"size","label":"Size","kind":"choice","choices":["s","l"],"secret":true}
@@ -1475,14 +1449,14 @@ mod tests {
     #[test]
     fn a_module_that_asks_to_be_kept_running_says_how_and_how_long() {
         let manifest: Manifest = serde_json::from_str(
-            r#"{"id":"x","name":"X","api_version":1,"entry":"x","supervise":{"restart":"failure","backoff_ms":250,"most":3},"topics":["net.up"]}"#,
+            r#"{"id":"x","name":"X","api_version":2,"entry":"x","supervise":{"restart":"failure","backoff_ms":250,"most":3},"topics":["net.up"]}"#,
         )
         .unwrap();
         assert_eq!(manifest.supervise.restart, Restart::Failure);
         assert_eq!(manifest.wait(), 250);
         assert_eq!(manifest.supervise.most, 3);
         assert_eq!(manifest.topics, vec!["net.up"]);
-        let quiet: Manifest = serde_json::from_str(r#"{"id":"y","name":"Y","api_version":1,"entry":"y"}"#).unwrap();
+        let quiet: Manifest = serde_json::from_str(r#"{"id":"y","name":"Y","api_version":2,"entry":"y"}"#).unwrap();
         assert_eq!(quiet.supervise.restart, Restart::Never);
         assert_eq!(quiet.wait(), 1_000, "a module saying nothing waits a second");
         assert!(quiet.topics.is_empty());

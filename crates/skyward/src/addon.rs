@@ -12,8 +12,7 @@
 //! its own, and the kernel kills that group when the thread that started it
 //! goes.
 
-#[cfg(target_os = "android")]
-use std::os::fd::RawFd;
+use std::os::fd::{AsRawFd, RawFd};
 #[cfg(target_os = "android")]
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 #[cfg(target_os = "android")]
@@ -55,6 +54,156 @@ pub fn find(id: &str) -> Result<Found> {
         .ok_or_else(|| anyhow!("no module called {id} under {}", skyward_addon::AT))
 }
 
+/// The size of the panel every module draws for, once the display is open.
+/// A module that draws is told it and given a buffer that size, rather than
+/// working it out from devices it cannot see.
+#[cfg(target_os = "android")]
+static PANEL: std::sync::OnceLock<skyward_addon::wire::Shape> = std::sync::OnceLock::new();
+
+/// Say how large the panel is, once the display has said so.
+#[cfg(target_os = "android")]
+pub fn panel_is(width: u32, height: u32) {
+    let _ = PANEL.set(skyward_addon::wire::Shape { width, height });
+}
+
+/// The modules running, and the socket each is reached on, with the topics
+/// each listens to. What one module says on a topic reaches the others
+/// here, rather than through a folder each of them reads: a topic is what
+/// is said while a module listens, not a mailbox that fills up.
+#[cfg(target_os = "android")]
+static TALKERS: std::sync::Mutex<Vec<(String, RawFd, Vec<String>)>> = std::sync::Mutex::new(Vec::new());
+
+/// Say one message on a socket, whole: the socket keeps the boundary, so
+/// nothing here frames or escapes what it says.
+#[cfg(target_os = "android")]
+fn send_message(fd: RawFd, message: &skyward_addon::wire::Message) -> Result<()> {
+    let bytes = message.encode();
+    anyhow::ensure!(bytes.len() <= skyward_addon::wire::MOST_MESSAGE, "a message larger than a message may be");
+    let sent = unsafe { libc::send(fd, bytes.as_ptr().cast(), bytes.len(), 0) };
+    match sent {
+        -1 => Err(io::Error::last_os_error()).context("say it to the module"),
+        n if n as usize == bytes.len() => Ok(()),
+        _ => bail!("a message to a module was cut short"),
+    }
+}
+
+/// What came of an ask, said back under the number it was asked with.
+#[cfg(target_os = "android")]
+fn reply(id: u32, answer: Result<String>) -> skyward_addon::wire::Message {
+    use skyward_addon::wire::Message;
+    match answer {
+        Ok(text) => Message::Answer { id, ok: true, text },
+        Err(why) => Message::Answer { id, ok: false, text: format!("{why:#}") },
+    }
+}
+
+/// What a module talks to Skyward over: the socket its words travel on, and
+/// the buffer its frames are drawn into.
+#[cfg(target_os = "android")]
+pub struct Channel {
+    /// Skyward's end of the socket.
+    socket: RawFd,
+    /// The module's end, until it has been started and taken it.
+    theirs: RawFd,
+    /// The buffer both sides draw frames in, kept open while it runs.
+    frame: Option<std::fs::File>,
+    /// How large the frames are.
+    shape: Option<skyward_addon::wire::Shape>,
+}
+
+#[cfg(target_os = "android")]
+impl Channel {
+    /// Make the socket and the buffer a module is given, and clear both of
+    /// the mark that would close them at the exec that starts it, so that
+    /// the numbers in its environment are the numbers it finds open.
+    fn make(id: &str, shape: Option<skyward_addon::wire::Shape>) -> Result<Channel> {
+        let mut ends = [0 as libc::c_int; 2];
+        let made = unsafe { libc::socketpair(libc::AF_UNIX, libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC, 0, ends.as_mut_ptr()) };
+        if made != 0 {
+            return Err(io::Error::last_os_error()).context("make the socket a module talks over");
+        }
+        let (socket, theirs) = (ends[0], ends[1]);
+        let frame = match shape {
+            Some(shape) => Some(frame_buffer(id, shape)?),
+            None => None,
+        };
+        unsafe { libc::fcntl(theirs, libc::F_SETFD, 0) };
+        if let Some(file) = &frame {
+            unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETFD, 0) };
+        }
+        Ok(Channel { socket, theirs, frame, shape })
+    }
+
+    /// The buffer a module draws in, and how large its frames are.
+    fn frames(&self) -> Option<(&std::fs::File, skyward_addon::wire::Shape)> {
+        match (&self.frame, self.shape) {
+            (Some(file), Some(shape)) => Some((file, shape)),
+            _ => None,
+        }
+    }
+
+    /// The module has been started and holds its end: Skyward's copy of it
+    /// would only keep the socket open after the module has gone.
+    fn taken(&mut self) {
+        if self.theirs >= 0 {
+            unsafe { libc::close(self.theirs) };
+            self.theirs = -1;
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+impl Drop for Channel {
+    fn drop(&mut self) {
+        self.taken();
+        unsafe { libc::close(self.socket) };
+    }
+}
+
+/// Make the buffer a module's frames are drawn in: two frames of the
+/// panel's size, in memory, and cleared so that a module drawing only part
+/// of a frame draws it over nothing rather than over what was there.
+#[cfg(target_os = "android")]
+fn frame_buffer(id: &str, shape: skyward_addon::wire::Shape) -> Result<std::fs::File> {
+    use std::os::unix::fs::FileExt;
+    let at = Path::new(skyward_addon::FRAMES).join(id);
+    if let Some(parent) = at.parent() {
+        fs::create_dir_all(parent).with_context(|| format!("make {}", parent.display()))?;
+    }
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(&at)
+        .with_context(|| format!("make {}", at.display()))?;
+    file.set_len(shape.total() as u64).with_context(|| format!("make {} as large as two frames", at.display()))?;
+    let mut head = vec![0u8; skyward_addon::wire::FRAME_HEAD];
+    skyward_addon::wire::write_head(&mut head, shape);
+    file.write_all_at(&head, 0).with_context(|| format!("write {}", at.display()))?;
+    Ok(file)
+}
+
+/// Nothing talks to a module on a host, but starting one still follows the
+/// same path, so that what runs on the phone is what the tests build.
+#[cfg(not(target_os = "android"))]
+struct Channel {
+    theirs: RawFd,
+    frame: Option<std::fs::File>,
+}
+
+#[cfg(not(target_os = "android"))]
+impl Channel {
+    fn make(_id: &str, _shape: Option<skyward_addon::wire::Shape>) -> Result<Self> {
+        Ok(Self { theirs: -1, frame: None })
+    }
+
+    fn taken(&mut self) {}
+}
+
+#[cfg(not(target_os = "android"))]
+static PANEL: std::sync::OnceLock<skyward_addon::wire::Shape> = std::sync::OnceLock::new();
+
 /// A module running.
 pub struct Run {
     child: Child,
@@ -64,14 +213,21 @@ pub struct Run {
     /// Where the phone's folders were bound into the module's, to be given
     /// back when it ends.
     bound: Vec<PathBuf>,
+    /// What it talks to Skyward over, and draws its frames into.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    channel: Channel,
 }
 
 impl Run {
     /// Start what `found` says to start, with `args`, in a chroot of its own
     /// folder, given as much of the phone as its `main.json` allows.
-    pub fn start(found: &Found, args: &[&str], config: &std::collections::BTreeMap<String, String>) -> Result<Run> {
+    pub fn start(found: &Found, args: &[&str], config: &std::collections::BTreeMap<String, String>, shape: Option<skyward_addon::wire::Shape>) -> Result<Run> {
         let manifest = found.manifest.as_ref().ok_or_else(|| anyhow!("{} does not say what to start", found.at.display()))?;
         let entry = found.at.join(&manifest.entry);
+        // What it is given to talk over and to draw in, made before it is
+        // started: the numbers reach it in its environment, and the exec
+        // leaves both open.
+        let mut channel = Channel::make(found.name(), shape)?;
         // Said as the module's own root sees it: what is started is looked
         // for after the chroot, where the folder is the whole world and the
         // phone's own path to it is not there.
@@ -102,6 +258,17 @@ impl Run {
         // whatever it was given of the rest of the phone, and outliving the
         // run so that what it keeps between runs is not kept in the open.
         command.env(skyward_addon::PRIVATE_ENV, private_of(found).to_string_lossy().to_string());
+        // Where it talks to Skyward, and where it draws: two numbers, both
+        // open when it starts. A module that only prints is given the
+        // socket and never uses it.
+        command.env(skyward_addon::wire::SOCKET_ENV, channel.theirs.to_string());
+        if let Some(shape) = shape {
+            command.env(skyward_addon::wire::WIDTH_ENV, shape.width.to_string());
+            command.env(skyward_addon::wire::HEIGHT_ENV, shape.height.to_string());
+            if let Some(file) = &channel.frame {
+                command.env(skyward_addon::wire::FRAME_ENV, file.as_raw_fd().to_string());
+            }
+        }
         // A module reaching out to the network has no lease of its own to
         // read the DNS servers from: the ones the service holds are given
         // to it the same way as its own settings.
@@ -130,7 +297,11 @@ impl Run {
                 // number is not to be used until the group is there, and the
                 // child may be a while before it says so itself.
                 let _ = unsafe { libc::setpgid(child.id() as libc::pid_t, child.id() as libc::pid_t) };
-                Ok(Run { child, waited: false, bound })
+                // The child holds its end from here on: Skyward keeping a
+                // second one would leave the socket open after the module
+                // has gone.
+                channel.taken();
+                Ok(Run { child, waited: false, bound, channel })
             }
             Err(e) => {
                 give_back(&mut bound);
@@ -506,13 +677,10 @@ pub struct Session {
     /// module stopped before it was running is killed as soon as it is.
     stopping: Arc<AtomicBool>,
     worker: skyward_sys::worker::Worker<Telling>,
-    /// Where a module reads the events this page sends, when it declared
-    /// itself interactive. A plain module has none and simply ignores the
-    /// events a page would send.
-    events: Option<PathBuf>,
-    /// Where the module is asked to stop of its own accord, so that what it
-    /// was doing is left in a state it chose rather than where it stood.
-    ask_stop: PathBuf,
+    /// The socket the module talks over, once it is running: the page sends
+    /// its events on it and asks it to stop on it. Zero until it has
+    /// started, and a send before then does nothing.
+    socket: Arc<AtomicI32>,
 }
 
 #[cfg(target_os = "android")]
@@ -521,53 +689,21 @@ impl Session {
     pub fn start(id: String, args: Vec<String>, config: std::collections::BTreeMap<String, String>) -> Result<Session> {
         let pid = Arc::new(AtomicI32::new(0));
         let stopping = Arc::new(AtomicBool::new(false));
-        let (mine, stop) = (Arc::clone(&pid), Arc::clone(&stopping));
-        let found = find(&id).ok();
-        // A module that draws its own page reads events, and so does one
-        // that says what its page holds: both answer what the page does.
-        let listens = found
-            .as_ref()
-            .and_then(|f| f.manifest.as_ref())
-            .is_some_and(|m| m.interactive || m.declares_page());
-        let root = found.as_ref().map(io_root).unwrap_or_else(|| Path::new(skyward_addon::AT).join(&id));
-        let ask_stop = root.join(skyward_addon::IN_STOP);
-        let _ = fs::remove_file(&ask_stop);
-        let events = if listens {
-            let at = root.join(skyward_addon::IN_EVENTS);
-            if let Some(parent) = at.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-            let _ = fs::write(&at, []);
-            Some(at)
-        } else {
-            None
-        };
-        // The topics it listens to are there before it starts, empty: a
-        // module reading one it was promised never finds nothing to open.
-        if let Some(manifest) = found.as_ref().and_then(|f| f.manifest.as_ref()) {
-            for topic in &manifest.topics {
-                let at = root.join(skyward_addon::IN_BUS).join(topic);
-                if let Some(parent) = at.parent() {
-                    let _ = fs::create_dir_all(parent);
-                }
-                if !at.exists() {
-                    let _ = fs::write(&at, []);
-                }
-            }
-        }
+        let socket = Arc::new(AtomicI32::new(0));
+        let (mine, stop, link) = (Arc::clone(&pid), Arc::clone(&stopping), Arc::clone(&socket));
         let worker = skyward_sys::worker::Worker::start("module", move |tell| {
-            telling(&id, &args, &config, &mine, &stop, &tell);
+            telling(&id, &args, &config, &mine, &stop, &link, &tell);
         })?;
-        Ok(Session { pid, stopping, worker, events, ask_stop })
+        Ok(Session { pid, stopping, worker, socket })
     }
 
-    /// Send one event line to an interactive module: a touch, a key or a
-    /// stop. Events are appended, so a module reads them in order. A plain
-    /// module has no events file and a send to it does nothing.
+    /// Send one event to a module: a touch, a key, or something a page of
+    /// Skyward's own said. The socket keeps them in order and keeps each
+    /// whole, so a module never reads half of one.
     pub fn send_event(&self, line: &str) {
-        let Some(at) = &self.events else { return };
-        if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(at) {
-            let _ = writeln!(file, "{line}");
+        let socket = self.socket.load(Ordering::SeqCst);
+        if socket > 0 {
+            let _ = send_message(socket, &skyward_addon::wire::Message::Event(line.to_string()));
         }
     }
 
@@ -595,7 +731,10 @@ impl Session {
         if self.stopping.swap(true, Ordering::SeqCst) {
             return;
         }
-        let _ = fs::write(&self.ask_stop, "stop\n");
+        let socket = self.socket.load(Ordering::SeqCst);
+        if socket > 0 {
+            let _ = send_message(socket, &skyward_addon::wire::Message::Stop);
+        }
         let pid = self.pid.load(Ordering::SeqCst);
         if pid <= 0 {
             return;
@@ -697,7 +836,8 @@ impl Hook {
         let worker = skyward_sys::worker::Worker::<Telling>::start("hook", move |tell| {
             let pid = std::sync::atomic::AtomicI32::new(0);
             let stopping = std::sync::atomic::AtomicBool::new(false);
-            telling(&id, &[], &config, &pid, &stopping, &tell);
+            let socket = std::sync::atomic::AtomicI32::new(0);
+            telling(&id, &[], &config, &pid, &stopping, &socket, &tell);
         })?;
         Ok(Hook { worker })
     }
@@ -721,7 +861,17 @@ impl Hook {
 /// What the module's thread does: start it, read what it prints, and read
 /// the picture it left once it has ended.
 #[cfg(target_os = "android")]
-fn telling(id: &str, args: &[String], config: &std::collections::BTreeMap<String, String>, pid: &AtomicI32, stopping: &AtomicBool, tell: &skyward_sys::worker::Teller<Telling>) {
+fn telling(
+    id: &str,
+    args: &[String],
+    config: &std::collections::BTreeMap<String, String>,
+    pid: &AtomicI32,
+    stopping: &AtomicBool,
+    socket: &AtomicI32,
+    tell: &skyward_sys::worker::Teller<Telling>,
+) {
+    use skyward_addon::wire::Message;
+
     let found = match find(id) {
         Ok(found) => found,
         Err(e) => {
@@ -730,15 +880,15 @@ fn telling(id: &str, args: &[String], config: &std::collections::BTreeMap<String
             return;
         }
     };
-    // A picture left by an earlier run is not this one's. A module whose
-    // own folder is a read-only image writes its picture to the shared
-    // storage instead, so both places are cleared and both are read.
+    // A picture left by an earlier run is not this one's: a module the
+    // image carries cannot write into its own folder, so it leaves one in
+    // the folder it alone may write instead.
     let picture = found.at.join(skyward_addon::PICTURE);
-    let shared = Path::new("/sdcard/Skyward").join(skyward_addon::PICTURE);
+    let kept = private_of(&found).join("screen.png");
     let _ = fs::remove_file(&picture);
-    let _ = fs::remove_file(&shared);
+    let _ = fs::remove_file(&kept);
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
-    let mut started = match Run::start(&found, &words, config) {
+    let mut started = match Run::start(&found, &words, config, PANEL.get().copied()) {
         Ok(run) => run,
         Err(e) => {
             tell.tell(Telling::Line(format!("{e:#}")));
@@ -747,100 +897,136 @@ fn telling(id: &str, args: &[String], config: &std::collections::BTreeMap<String
         }
     };
     pid.store(started.pid() as i32, Ordering::SeqCst);
+    socket.store(started.channel.socket, Ordering::SeqCst);
     if stopping.load(Ordering::SeqCst) {
         let _ = unsafe { libc::kill(-(started.pid() as i32), libc::SIGKILL) };
     }
-    if let Some(out) = started.out() {
-        for line in out.lines().map_while(Result::ok) {
-            // An interactive module says `@frame` each time it has written
-            // a new frame: the frame is read and shown at once, while the
-            // module keeps running. Any other line is just its words.
-            if line.trim() == FRAME_SIGNAL {
-                match read_frame(&found) {
-                    Ok(Some(frame)) => {
-                        tell.tell(frame);
+    let talk = started.channel.socket;
+    let topics = found.manifest.as_ref().map(|manifest| manifest.topics.clone()).unwrap_or_default();
+    talkers().push((found.name().to_string(), talk, topics));
+    let mut canvas: Vec<u8> = Vec::new();
+    let mut out = started.out();
+    let mut buf = vec![0u8; skyward_addon::wire::MOST_MESSAGE];
+    loop {
+        let mut fds = [
+            libc::pollfd { fd: talk, events: libc::POLLIN, revents: 0 },
+            libc::pollfd { fd: out.as_ref().map_or(-1, |reader| reader.get_ref().as_raw_fd()), events: libc::POLLIN, revents: 0 },
+        ];
+        let ready = unsafe { libc::poll(fds.as_mut_ptr(), 2, 200) };
+        if ready < 0 {
+            break;
+        }
+        if fds[0].revents & libc::POLLIN != 0 {
+            loop {
+                let got = unsafe { libc::recv(talk, buf.as_mut_ptr().cast(), buf.len(), libc::MSG_DONTWAIT) };
+                if got <= 0 {
+                    break;
+                }
+                let Some(message) = Message::decode(&buf[..got as usize]) else { continue };
+                match message {
+                    Message::Log(line) => {
+                        tell.tell(Telling::Line(line));
                     }
-                    Ok(None) => {}
-                    Err(why) => {
-                        tell.tell(Telling::Line(format!("frame: {why:#}")));
+                    Message::Page(page) => {
+                        // A page past what a page may hold is refused whole:
+                        // the module is told, rather than seeing half of it.
+                        match page.fits() {
+                            true => tell.tell(Telling::Page(page)),
+                            false => tell.tell(Telling::Line("page: longer than a page may be".to_string())),
+                        }
                     }
-                }
-            } else if line.trim() == CALL_SIGNAL {
-                // A module asked for another one to run for it. Answer in
-                // its own folder, where it reads the result; a refusal is
-                // written there too so the caller never waits for nothing.
-                if let Err(why) = answer_call(&found, 0) {
-                    let _ = fs::write(io_root(&found).join(skyward_addon::OUT_CALL_RESULT), format!("{why:#}"));
-                }
-            } else if line.trim() == REQUEST_SIGNAL {
-                // A module asked for one of Skyward's own services. The
-                // answer is left where it waits for it, refusal included.
-                if let Err(why) = answer_request(&found) {
-                    let _ = fs::write(io_root(&found).join(skyward_addon::OUT_RES), format!("{why:#}"));
-                }
-            } else if line.trim() == PAGE_SIGNAL {
-                // A module said what its page holds: it is laid out in
-                // Skyward's own rows, so a page of a module's own looks like
-                // the pages around it.
-                match read_page(&found) {
-                    Ok(Some(page)) => {
-                        tell.tell(page);
+                    Message::Frame { seq, rect } => {
+                        if let Some(frame) = drawn(&started, &mut canvas, seq, rect) {
+                            tell.tell(Telling::Frame(frame));
+                        }
                     }
-                    Ok(None) => {}
-                    Err(why) => {
-                        tell.tell(Telling::Line(format!("page: {why:#}")));
+                    Message::Request { id, service, ask } => {
+                        let answer = answer_request(&found, &service, &ask);
+                        let _ = send_message(talk, &reply(id, answer));
                     }
+                    Message::Call { id, module, args } => {
+                        let answer = answer_call(&found, &module, &args, 0);
+                        let _ = send_message(talk, &reply(id, answer));
+                    }
+                    Message::Publish { topic, line } => {
+                        if let Err(why) = answer_publish(&found, &topic, &line) {
+                            tell.tell(Telling::Line(format!("pub: {why:#}")));
+                        }
+                    }
+                    _ => {}
                 }
-            } else if line.trim() == PUB_SIGNAL {
-                // A module said something for the modules listening to a
-                // topic: it is left in each of their folders, where they
-                // read it a line at a time.
-                if let Err(why) = answer_publish(&found) {
-                    tell.tell(Telling::Line(format!("pub: {why:#}")));
+            }
+        }
+        if fds[1].revents != 0 {
+            let mut line = String::new();
+            match out.as_mut().map_or(Ok(0), |reader| reader.read_line(&mut line)) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    tell.tell(Telling::Line(line.trim_end_matches('\n').to_string()));
                 }
-            } else {
-                tell.tell(Telling::Line(line));
             }
         }
     }
     let status = started.wait();
-    let drawn = if picture.is_file() {
+    let left = if picture.is_file() {
         Some(fs::read(&picture).map_err(|e| format!("{e}")))
-    } else if shared.is_file() {
-        Some(fs::read(&shared).map_err(|e| format!("{e}")))
+    } else if kept.is_file() {
+        Some(fs::read(&kept).map_err(|e| format!("{e}")))
     } else {
         None
     };
-    if let Some(drawn) = drawn {
-        tell.tell(Telling::Drawn(drawn));
+    if let Some(left) = left {
+        tell.tell(Telling::Drawn(left));
     }
     let code = status.as_ref().ok().and_then(|status| status.code());
     if let Err(e) = &status {
         tell.tell(Telling::Line(format!("{e:#}")));
     }
+    talkers().retain(|(who, _, _)| who != found.name());
+    socket.store(0, Ordering::SeqCst);
     tell.tell(Telling::Ended(code));
 }
 
-/// The line an interactive module prints when it has written a fresh frame.
+/// The modules running, and the socket each is reached on.
 #[cfg(target_os = "android")]
-const FRAME_SIGNAL: &str = "@frame";
+fn talkers() -> std::sync::MutexGuard<'static, Vec<(String, RawFd, Vec<String>)>> {
+    TALKERS.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
-/// The line a module prints once it has written a call for another module.
+/// Put the rectangle a module just drew into the frame the page shows, and
+/// hand over the whole frame: a module that redraws one line sends one
+/// line, and the page still gets a frame it can draw as it stands.
 #[cfg(target_os = "android")]
-const CALL_SIGNAL: &str = "@call";
+fn drawn(run: &Run, canvas: &mut Vec<u8>, seq: u64, rect: skyward_addon::wire::Rect) -> Option<skyward_addon::frame::Frame> {
+    use std::os::unix::fs::FileExt;
 
-/// The line a module prints once it has written a request for a service of
-/// Skyward's own.
-#[cfg(target_os = "android")]
-const REQUEST_SIGNAL: &str = "@req";
-
-/// The line a module prints once it has written the page it declares.
-#[cfg(target_os = "android")]
-const PAGE_SIGNAL: &str = "@page";
-
-/// The line a module prints once it has said something for a topic.
-#[cfg(target_os = "android")]
-const PUB_SIGNAL: &str = "@pub";
+    let (file, shape) = run.channel.frames()?;
+    let stride = shape.stride();
+    let whole = stride * shape.height as usize;
+    if canvas.len() != whole {
+        canvas.resize(whole, 0);
+    }
+    let base = skyward_addon::wire::FRAME_HEAD + skyward_addon::wire::slot_of(seq) * shape.slot();
+    if rect.is_whole(shape.width, shape.height) {
+        file.read_exact_at(canvas, base as u64).ok()?;
+    } else {
+        let mut row = vec![0u8; rect.w as usize * 4];
+        for down in 0..rect.h as usize {
+            let from = base + (rect.y as usize + down) * stride + rect.x as usize * 4;
+            file.read_exact_at(&mut row, from as u64).ok()?;
+            let to = (rect.y as usize + down) * stride + rect.x as usize * 4;
+            canvas[to..to + row.len()].copy_from_slice(&row);
+        }
+    }
+    // What has been taken is said back into the buffer, so a module far
+    // ahead of the page knows to wait rather than draw what nobody sees.
+    let mut head = [0u8; 32];
+    if file.read_exact_at(&mut head, 0).is_ok() {
+        skyward_addon::wire::set_consumed(&mut head, seq);
+        let _ = file.write_all_at(&head, 0);
+    }
+    Some(skyward_addon::frame::Frame { width: shape.width, height: shape.height, rgba: canvas.clone() })
+}
 
 /// How long a module has to stop of its own accord after being asked,
 /// before it is stopped where it stands. Long enough for a file to be
@@ -875,60 +1061,76 @@ const CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 /// calls one that calls it back is stopped at [`CALL_DEPTH`] rather than
 /// run until the phone runs out of memory.
 #[cfg(target_os = "android")]
-fn answer_call(caller: &Found, depth: u32) -> Result<()> {
-    let root = io_root(caller);
-    let request = root.join(skyward_addon::IN_CALL);
-    let text = fs::read_to_string(&request).with_context(|| format!("read {}", request.display()))?;
-    let _ = fs::remove_file(&request);
-    let mut lines = text.lines();
-    let id = lines.next().unwrap_or_default();
+fn answer_call(caller: &Found, module: &str, args: &[String], depth: u32) -> Result<String> {
+    use skyward_addon::wire::Message;
+
     let manifest = caller.manifest.as_ref().context("the caller says nothing about itself")?;
-    anyhow::ensure!(manifest.may_call(id), "{} did not name {} in calls", caller.name(), id);
-    let target = find(id)?;
-    anyhow::ensure!(
-        target.state == skyward_addon::State::Ready,
-        "{} cannot be run",
-        id
-    );
-    let words: Vec<&str> = lines.collect();
+    anyhow::ensure!(manifest.may_call(module), "{} did not name {} in calls", caller.name(), module);
+    let target = find(module)?;
+    anyhow::ensure!(target.state == skyward_addon::State::Ready, "{module} cannot be run");
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let config = std::collections::BTreeMap::new();
-    let mut run = Run::start(&target, &words, &config)?;
-    // A module that never ends must not hold the caller for ever: it is
-    // given a while to answer, and then stopped and said so.
+    let mut run = Run::start(&target, &words, &config, PANEL.get().copied())?;
+    let talk = run.channel.socket;
+    let mut out = run.out();
+    let mut buf = vec![0u8; skyward_addon::wire::MOST_MESSAGE];
     let mut answer = String::new();
     let started = std::time::Instant::now();
-    if let Some(out) = run.out() {
-        for line in out.lines().map_while(Result::ok) {
-            // A module called may call another in turn, or ask Skyward for
-            // a service of its own: both are answered here, while it waits,
-            // rather than after it has given up waiting.
-            if line.trim() == CALL_SIGNAL {
-                if depth >= CALL_DEPTH {
-                    let _ = fs::write(io_root(&target).join(skyward_addon::OUT_CALL_RESULT), "called too deeply\n");
-                } else if let Err(why) = answer_call(&target, depth + 1) {
-                    let _ = fs::write(io_root(&target).join(skyward_addon::OUT_CALL_RESULT), format!("{why:#}"));
+    loop {
+        let mut fds = [
+            libc::pollfd { fd: talk, events: libc::POLLIN, revents: 0 },
+            libc::pollfd { fd: out.as_ref().map_or(-1, |reader| reader.get_ref().as_raw_fd()), events: libc::POLLIN, revents: 0 },
+        ];
+        let ready = unsafe { libc::poll(fds.as_mut_ptr(), 2, 200) };
+        if ready < 0 {
+            break;
+        }
+        if fds[0].revents & libc::POLLIN != 0 {
+            loop {
+                let got = unsafe { libc::recv(talk, buf.as_mut_ptr().cast(), buf.len(), libc::MSG_DONTWAIT) };
+                if got <= 0 {
+                    break;
                 }
-                continue;
-            }
-            if line.trim() == REQUEST_SIGNAL {
-                if let Err(why) = answer_request(&target) {
-                    let _ = fs::write(io_root(&target).join(skyward_addon::OUT_RES), format!("{why:#}"));
+                let Some(message) = Message::decode(&buf[..got as usize]) else { continue };
+                match message {
+                    Message::Log(line) => {
+                        answer.push_str(&line);
+                        answer.push('\n');
+                    }
+                    // A module called may call another in turn, or ask for a
+                    // service of Skyward's own: both are answered while it
+                    // waits, rather than after it has given up waiting.
+                    Message::Request { id, service, ask } => {
+                        let said = answer_request(&target, &service, &ask);
+                        let _ = send_message(talk, &reply(id, said));
+                    }
+                    Message::Call { id, module, args } => {
+                        let said = match depth + 1 >= CALL_DEPTH {
+                            true => Err(anyhow!("called too deeply")),
+                            false => answer_call(&target, &module, &args, depth + 1),
+                        };
+                        let _ = send_message(talk, &reply(id, said));
+                    }
+                    _ => {}
                 }
-                continue;
             }
-            answer.push_str(&line);
-            answer.push('\n');
-            if started.elapsed() >= CALL_TIMEOUT {
-                break;
+        }
+        if fds[1].revents != 0 {
+            let mut line = String::new();
+            match out.as_mut().map_or(Ok(0), |reader| reader.read_line(&mut line)) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    answer.push_str(line.trim_end_matches('\n'));
+                    answer.push('\n');
+                }
             }
+        }
+        if started.elapsed() >= CALL_TIMEOUT {
+            break;
         }
     }
     let _ = run.wait();
-    let at = root.join(skyward_addon::OUT_CALL_RESULT);
-    if let Some(parent) = at.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(&at, answer).with_context(|| format!("write {}", at.display()))
+    Ok(answer)
 }
 
 /// Answer one request: read which service is wanted and what it is asked
@@ -937,50 +1139,10 @@ fn answer_call(caller: &Found, depth: u32) -> Result<()> {
 /// so is one this build does not have: a module learns at once that what it
 /// asked for is not here, rather than waiting for an answer that never comes.
 #[cfg(target_os = "android")]
-fn answer_request(caller: &Found) -> Result<()> {
-    let root = io_root(caller);
-    let at = root.join(skyward_addon::IN_REQ);
-    let text = fs::read_to_string(&at).with_context(|| format!("read {}", at.display()))?;
-    let _ = fs::remove_file(&at);
-    let mut lines = text.lines();
-    let id = lines.next().unwrap_or_default();
-    let ask = lines.next().unwrap_or_default();
+fn answer_request(caller: &Found, service: &str, ask: &str) -> Result<String> {
     let manifest = caller.manifest.as_ref().context("the caller says nothing about itself")?;
-    anyhow::ensure!(manifest.may_request(id, SERVICE_VERSION), "{} did not name {id} in services", caller.name());
-    let answer = serve(id, ask, caller)?;
-    let out = root.join(skyward_addon::OUT_RES);
-    if let Some(parent) = out.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(&out, answer).with_context(|| format!("write {}", out.display()))
-}
-
-/// The modules listening to `topic`, as the folders stood a moment ago:
-/// a module that says something often is not answered by reading every
-/// manifest on the phone again each time. Two seconds is short enough that
-/// a listener put beside the recovery hears what is said next.
-#[cfg(target_os = "android")]
-fn listeners(topic: &str) -> Vec<Found> {
-    use std::sync::Mutex;
-    use std::time::{Duration, Instant};
-    static CACHE: Mutex<Option<(Instant, Vec<Found>)>> = Mutex::new(None);
-    let heard = |found: &[Found]| -> Vec<Found> {
-        found
-            .iter()
-            .filter(|module| module.manifest.as_ref().is_some_and(|m| m.topics.iter().any(|named| named == topic)))
-            .cloned()
-            .collect()
-    };
-    let mut cache = CACHE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some((at, found)) = cache.as_ref()
-        && at.elapsed() < Duration::from_secs(2)
-    {
-        return heard(found);
-    }
-    let found = skyward_addon::all();
-    let heard = heard(&found);
-    *cache = Some((Instant::now(), found));
-    heard
+    anyhow::ensure!(manifest.may_request(service, SERVICE_VERSION), "{} did not name {service} in services", caller.name());
+    serve(service, ask, caller)
 }
 
 /// Answer one thing a module said for the modules listening to a topic:
@@ -990,34 +1152,21 @@ fn listeners(topic: &str) -> Vec<Found> {
 /// never named is refused, so nothing reaches a module that did not ask for
 /// it.
 #[cfg(target_os = "android")]
-fn answer_publish(speaker: &Found) -> Result<()> {
-    let root = io_root(speaker);
-    let at = root.join(skyward_addon::OUT_PUB);
-    let text = fs::read_to_string(&at).with_context(|| format!("read {}", at.display()))?;
-    let _ = fs::remove_file(&at);
-    let mut lines = text.lines();
-    let topic = lines.next().unwrap_or_default().trim().to_string();
+fn answer_publish(speaker: &Found, topic: &str, line: &str) -> Result<()> {
     anyhow::ensure!(!topic.is_empty(), "said nothing of a topic");
-    // The topic names a file, so it is held to the letters a file may be
-    // named by: a module cannot reach out of the folder it writes into.
+    // A topic reaches the modules that asked for it and no others, and is
+    // held to the letters a name may be made of: what a module says is
+    // never a way to reach one that did not listen.
     anyhow::ensure!(
         topic.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_'),
         "no topic called {topic}"
     );
     let manifest = speaker.manifest.as_ref().context("the speaker says nothing about itself")?;
-    anyhow::ensure!(manifest.topics.iter().any(|named| named == &topic), "{} did not name {topic} in topics", speaker.name());
-    let said: Vec<&str> = lines.collect();
-    if said.is_empty() {
-        return Ok(());
-    }
-    for listener in listeners(&topic) {
-        let into = io_root(&listener).join(skyward_addon::IN_BUS).join(&topic);
-        if let Some(parent) = into.parent() {
-            fs::create_dir_all(parent).with_context(|| format!("make {}", parent.display()))?;
-        }
-        let mut file = OpenOptions::new().create(true).append(true).open(&into).with_context(|| format!("open {}", into.display()))?;
-        for line in &said {
-            writeln!(file, "{line}").with_context(|| format!("write {}", into.display()))?;
+    anyhow::ensure!(manifest.topics.iter().any(|named| named == topic), "{} did not name {topic} in topics", speaker.name());
+    let said = skyward_addon::wire::Message::Bus { topic: topic.to_string(), line: line.to_string() };
+    for (_, fd, topics) in talkers().iter() {
+        if topics.iter().any(|named| named == topic) {
+            let _ = send_message(*fd, &said);
         }
     }
     Ok(())
@@ -1061,58 +1210,6 @@ fn serve(id: &str, ask: &str, caller: &Found) -> Result<String> {
             Ok(answer)
         }
         other => bail!("this build has no service called {other}"),
-    }
-}
-
-#[cfg(target_os = "android")]
-/// Where a module's two-way files live: its own folder when the owner
-/// put it there, and the shared storage for one the image carries,
-/// whose folder is read-only. Both sides use the same root.
-fn io_root(found: &Found) -> PathBuf {
-    if found.builtin {
-        Path::new("/sdcard/Skyward").to_path_buf()
-    } else {
-        found.at.clone()
-    }
-}
-
-/// Read the page a module declares: the nodes Skyward lays out in its own
-/// rows. A page past what a page may hold is refused rather than drawn in
-/// part, so that a module learns its page is too long instead of seeing half
-/// of it.
-#[cfg(target_os = "android")]
-fn read_page(found: &Found) -> Result<Option<Telling>> {
-    let at = io_root(found).join(skyward_addon::OUT_PAGE);
-    let text = match fs::read_to_string(&at) {
-        Ok(text) => text,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e).with_context(|| format!("read {}", at.display())),
-    };
-    let page = skyward_addon::page::Page::parse(&text).with_context(|| format!("read {}", at.display()))?;
-    anyhow::ensure!(page.fits(), "the page is longer than a page may be");
-    Ok(Some(Telling::Page(page)))
-}
-
-/// Read one frame a module has written: the pixels it drew for the page.
-///
-/// A frame written raw carries a mark and its size, and the page draws it
-/// without decoding; one written as a PNG is read as it always was. The
-/// module writes the whole frame and then prints `@frame`, so a frame read
-/// here is never half of one. A missing file is simply no frame yet.
-#[cfg(target_os = "android")]
-fn read_frame(found: &Found) -> Result<Option<Telling>> {
-    let at = io_root(found).join(skyward_addon::OUT_FRAME);
-    match fs::read(&at) {
-        // A frame that carries the mark holds its pixels raw: the page
-        // draws them as they are, so a module redrawing often pays for
-        // neither an encode here nor a decode there.
-        Ok(bytes) => match skyward_addon::frame::decode(&bytes) {
-            Some(frame) => Ok(Some(Telling::Frame(frame))),
-            None if bytes.is_empty() => Ok(None),
-            None => Ok(Some(Telling::Drawn(Ok(bytes)))),
-        },
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e).with_context(|| format!("read {}", at.display())),
     }
 }
 
@@ -1262,7 +1359,7 @@ pub fn run(id: &str, args: &[String]) -> Result<()> {
         skyward_addon::State::Broken(why) => bail!("{id} cannot be run: {why}"),
     }
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let mut run = Run::start(&found, &args, &std::collections::BTreeMap::new())?;
+    let mut run = Run::start(&found, &args, &std::collections::BTreeMap::new(), PANEL.get().copied())?;
     // Said to the kernel log as well as to the terminal: a module that takes
     // the computer's link with it leaves nothing on a pipe, but the kernel
     // log outlives it.

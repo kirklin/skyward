@@ -3130,8 +3130,16 @@ impl Pages<'_> {
                         // installed or unpacked onto the storage.
                         match addon::archive_entries(Path::new(&path)) {
                             Ok(entries) => {
+                                // The rows are dated by the archive itself:
+                                // an entry keeps no time of its own that a
+                                // list could show.
+                                let listed = std::fs::metadata(&path)
+                                    .and_then(|meta| meta.modified())
+                                    .ok()
+                                    .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                                    .map_or(0, |since| since.as_secs() as i64);
                                 let rows = entries.into_iter().map(|entry| (entry.name, entry.size, entry.folder)).collect();
-                                self.app.set_archive(path.clone(), rows);
+                                self.app.set_archive(path.clone(), rows, listed);
                             }
                             Err(e) => {
                                 skyward_sys::kmsg(&format!("read {path}: {e:#}"))?;
@@ -3146,7 +3154,8 @@ impl Pages<'_> {
                     }
                 }
             }
-            Effect::ImportAddon(path) => {
+            Effect::ImportAddon(place, path) => {
+                let path = in_place(place, &path).to_string_lossy().into_owned();
                 let name = Path::new(&path).file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());
                 match crate::addon::import(Path::new(&path)) {
                     // A package that is not later than what is there is left

@@ -290,7 +290,7 @@ impl App {
 
     /// Show what a zip holds. The entries are rows like a folder's, but no
     /// file was taken out: picking one shows its name, not its contents.
-    pub fn set_archive(&mut self, path: String, entries: Vec<(String, u64, bool)>) {
+    pub fn set_archive(&mut self, path: String, entries: Vec<(String, u64, bool)>, listed: i64) {
         let rows = entries
             .into_iter()
             .map(|(full, size, folder)| {
@@ -299,14 +299,14 @@ impl App {
                     name,
                     kind: if folder { FileKind::Folder { items: None } } else { FileKind::File },
                     size,
-                    modified: 0,
+                    modified: listed,
                     mode: 0,
                     uid: 0,
                     gid: 0,
                 }
             })
             .collect();
-        self.show_folder(Screen::Archive, path, Ok(rows), 0);
+        self.show_folder(Screen::Archive, path, Ok(rows), listed);
         self.open(Screen::Archive);
         self.refresh();
     }
@@ -370,7 +370,10 @@ impl App {
             let name = came_from.map(|c| c.as_os_str().to_string_lossy().into_owned());
             let k = name.and_then(|name| files.as_ref().ok()?.iter().position(|e| e.name == name));
             let row = if screen == Screen::Files { Action::OpenEntry } else { Action::ChooseEntry };
+            // A row of what a zip holds is there to be read, so nothing on
+            // the page takes the keys.
             self.top_mut().2 = match k {
+                _ if screen == Screen::Archive => Focus::Unset,
                 Some(k) => Focus::On(Spot { stop: Stop::Hit(row(k)), group: Group::Page, rect: Rect::new(0.0, 0.0, 0.0, 0.0) }),
                 None => Focus::Unset,
             };
@@ -823,7 +826,7 @@ mod tests {
     fn a_zip_listed_for_preview_keeps_its_entries_and_back_returns_to_the_folder() {
         let (f, i) = (fonts(), info());
         let mut app = in_sdcard(&f, &i);
-        app.set_archive("/sdcard/a.zip".into(), vec![("res/".into(), 0, true), ("res/a.txt".into(), 12, false)]);
+        app.set_archive("/sdcard/a.zip".into(), vec![("res/".into(), 0, true), ("res/a.txt".into(), 12, false)], LISTED);
         assert_eq!(app.screen(), Screen::Archive);
         assert_eq!(app.state.archive.path, "/sdcard/a.zip");
         assert_eq!(app.state.archive.entries.as_ref().map(|e| e.len()), Ok(2));

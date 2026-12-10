@@ -159,12 +159,12 @@ impl App {
 
     /// The package chosen for a module: taken apart and put beside the
     /// recovery, the modules page saying how it went.
-    pub fn import_addon(&mut self, name: String, path: String) -> Vec<Effect> {
+    pub fn import_addon(&mut self, place: Place, name: String, path: String) -> Vec<Effect> {
         self.state.importing = false;
         self.state.addon_job = Some(AddonJob::Reading { name });
         self.open(Screen::Modules);
         self.refresh();
-        vec![Effect::ImportAddon(path)]
+        vec![Effect::ImportAddon(place, path)]
     }
 
     /// The module the package held is in place, and the pages are told of

@@ -639,7 +639,9 @@ impl App {
                             return vec![Effect::ReadKsuModule(path)];
                         }
                         if self.state.importing {
-                            return self.import_addon(entry.name.clone(), path);
+                            // The path here is from the place's top; the
+                            // runtime needs it whole.
+                            return self.import_addon(place, entry.name.clone(), path);
                         }
                         return self.install_file(place, path, entry.size, now);
                     }
@@ -648,6 +650,11 @@ impl App {
             }
             Action::OpenAncestor(depth) => {
                 let screen = self.screen();
+                // What a zip holds has no folders to climb out of: the path
+                // over it leads back to the folder it was opened from.
+                if screen == Screen::Archive {
+                    return self.back(now);
+                }
                 if let Some(path) = self.state.folder(screen).ancestor(depth) {
                     return vec![match screen {
                         Screen::Choose(place) => Effect::ReadPlace(place, path),

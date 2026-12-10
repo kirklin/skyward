@@ -2584,6 +2584,7 @@ dependencies = [
  "hex",
  "libc",
  "procfs",
+ "serde_json",
  "skyward-addon",
  "skyward-backup",
  "skyward-binder",

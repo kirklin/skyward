@@ -3119,8 +3119,10 @@ impl Pages<'_> {
                         }
                     }
                     Ok(addon::PackageKind::Update) => {
-                        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-                        return self.act(Effect::InstallFile(Place::Storage, path, size), now);
+                        if !self.may_install(now)? {
+                            return Ok(Vec::new());
+                        }
+                        self.installer = Some(Installer::open(in_place(Place::Storage, &path), detach(self.programs.to_vec()), install_options(&self.app))?);
                     }
                     Ok(addon::PackageKind::Archive) => {
                         let at = Path::new(&path);
@@ -3129,8 +3131,8 @@ impl Pages<'_> {
                         match addon::unpack_to(at, &into) {
                             Ok(()) => {
                                 let shown = into.to_string_lossy().into_owned();
-                                self.app.open(Screen::Files);
-                                return vec![Effect::ReadDir(shown)];
+                                self.app.take_settings(None, None);
+                                return Ok(vec![Effect::ReadDir(shown)]);
                             }
                             Err(e) => {
                                 skyward_sys::kmsg(&format!("unpack {path}: {e:#}"))?;

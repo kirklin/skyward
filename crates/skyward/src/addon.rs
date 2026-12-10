@@ -1359,6 +1359,8 @@ pub enum PackageKind {
 /// What `path` holds, read from the names in its archive.
 #[cfg(target_os = "android")]
 pub fn package_kind(path: &Path) -> Result<PackageKind> {
+    use std::io::Read;
+
     let file = fs::File::open(path).with_context(|| format!("open {}", path.display()))?;
     let mut archive = zip::ZipArchive::new(file).with_context(|| format!("read {}", path.display()))?;
     let mut update = false;

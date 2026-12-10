@@ -3099,11 +3099,12 @@ impl Pages<'_> {
             // its own, looked at, and moved into place under the name it
             // calls itself.
             Effect::OpenZip(path) => {
-                // A zip from a folder may be a module or an update. Decide
-                // from what it holds, rather than reading a module as an
-                // update and reporting only that a file is missing.
-                match addon::package_is_module(Path::new(&path)) {
-                    Ok(true) => {
+                // A zip from a folder may hold a module, an update, or just
+                // files. Decide from what it holds: reading a module as an
+                // update says only that a file is missing, and reading a
+                // collection of files as an update throws them away.
+                match addon::package_kind(Path::new(&path)) {
+                    Ok(addon::PackageKind::Module) => {
                         let name = Path::new(&path).file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());
                         match crate::addon::import(Path::new(&path)) {
                             Ok((_, crate::addon::Imported::Kept)) => self.app.addon_kept(name),
@@ -3117,9 +3118,25 @@ impl Pages<'_> {
                             }
                         }
                     }
-                    Ok(false) => {
+                    Ok(addon::PackageKind::Update) => {
                         let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
                         return self.act(Effect::InstallFile(Place::Storage, path, size), now);
+                    }
+                    Ok(addon::PackageKind::Archive) => {
+                        let at = Path::new(&path);
+                        let stem = at.file_stem().map_or_else(|| "archive".to_string(), |s| s.to_string_lossy().into_owned());
+                        let into = at.with_file_name(&stem);
+                        match addon::unpack_to(at, &into) {
+                            Ok(()) => {
+                                let shown = into.to_string_lossy().into_owned();
+                                self.app.open(Screen::Files);
+                                return vec![Effect::ReadDir(shown)];
+                            }
+                            Err(e) => {
+                                skyward_sys::kmsg(&format!("unpack {path}: {e:#}"))?;
+                                self.app.addon_failed(stem, format!("unzip: {e:#}"));
+                            }
+                        }
                     }
                     Err(why) => {
                         let name = Path::new(&path).file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());

@@ -1344,33 +1344,50 @@ fn serve(id: &str, ask: &str, caller: &Found, config: &std::collections::BTreeMa
 #[cfg(target_os = "android")]
 const STAGING: &str = "/data/media/0/Skyward/.staging";
 
-/// Whether a zip holds a module rather than an update for the phone.
-///
-/// A module says so in a `main.json` at the top of its archive, or in the
-/// one folder inside it. An update holds `payload.bin` or an updater script
-/// instead, and is left to the installer. A zip that holds neither is left
-/// to the installer too, so the page may say what it found there.
+/// What a zip is, so that opening one from a folder does the right thing.
 #[cfg(target_os = "android")]
-pub fn package_is_module(path: &Path) -> Result<bool> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackageKind {
+    /// A module: it carries a `main.json` saying what it is.
+    Module,
+    /// An update for the phone: it carries what an installer needs.
+    Update,
+    /// Anything else: files to be taken out where the zip was found.
+    Archive,
+}
+
+/// What `path` holds, read from the names in its archive.
+#[cfg(target_os = "android")]
+pub fn package_kind(path: &Path) -> Result<PackageKind> {
     let file = fs::File::open(path).with_context(|| format!("open {}", path.display()))?;
     let mut archive = zip::ZipArchive::new(file).with_context(|| format!("read {}", path.display()))?;
+    let mut update = false;
     for index in 0..archive.len() {
         let name = archive.name_for_index(index).unwrap_or_default().to_string();
-        if name.ends_with("main.json")
-            && !name.contains("chromium-arm64/etc")
-        {
+        if name == "main.json" || (name.ends_with("/main.json") && name.matches('/').count() == 1) {
             let mut entry = archive.by_index(index)?;
             let mut text = String::new();
             let _ = entry.read_to_string(&mut text);
             if serde_json::from_str::<skyward_addon::Manifest>(&text).is_ok() {
-                return Ok(true);
+                return Ok(PackageKind::Module);
             }
         }
         if name == "payload.bin" || name.ends_with("updater-script") || name.ends_with("update-binary") {
-            return Ok(false);
+            update = true;
         }
     }
-    Ok(false)
+    Ok(if update { PackageKind::Update } else { PackageKind::Archive })
+}
+
+/// Take every file of a zip out into `into` where the owner found it.
+///
+/// A plain archive is neither a module nor an update: the files in it are
+/// wanted as files. They go into a folder named for the zip, beside it, and
+/// the file manager opens that folder so what came out can be seen.
+#[cfg(target_os = "android")]
+pub fn unpack_to(path: &Path, into: &Path) -> Result<()> {
+    fs::create_dir_all(into).with_context(|| format!("make {}", into.display()))?;
+    unpack_zip(path, into)
 }
 
 /// Take a zip apart in `staging`, in this process.

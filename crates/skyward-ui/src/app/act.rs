@@ -566,6 +566,13 @@ impl App {
                     FileKind::File if matches!(files::file_type(&entry.name), FileType::Text | FileType::Code) => {
                         return vec![Effect::OpenText(self.state.files.inside(&entry.name))];
                     }
+                    // A zip in the file manager is opened by what it holds:
+                    // a module is imported, an update is installed, and any
+                    // other zip has its files taken out beside it.
+                    _ if files::file_type(&entry.name) == FileType::Archive => {
+                        let path = self.state.files.inside(&entry.name);
+                        return vec![Effect::OpenZip(path)];
+                    }
                     _ if installs(&entry) => {
                         let path = self.state.files.inside(&entry.name);
                         return self.install_opened(path, entry.size, now);
@@ -632,9 +639,6 @@ impl App {
                         }
                         if self.state.importing {
                             return self.import_addon(entry.name.clone(), path);
-                        }
-                        if path.to_ascii_lowercase().ends_with(".zip") {
-                            return vec![Effect::OpenZip(path)];
                         }
                         return self.install_file(place, path, entry.size, now);
                     }

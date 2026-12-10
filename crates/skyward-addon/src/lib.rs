@@ -739,7 +739,14 @@ fn checked(at: &Path, manifest: &Manifest) -> State {
     if !inside(&manifest.entry) {
         return State::Broken(format!("what it starts, {:?}, is not a path inside its folder", manifest.entry));
     }
-    if !at.join(&manifest.entry).is_file() {
+    // A module carrying a rootfs starts from that root, not from the
+    // folder the rootfs sits in: its `entry` names a path in the world it
+    // will be entered in, just as it does for every other module.
+    let world = match manifest.rootfs_dir() {
+        Some(rootfs) => at.join(rootfs),
+        None => at.to_path_buf(),
+    };
+    if !world.join(&manifest.entry).is_file() {
         return State::Broken(format!("what it starts, {:?}, is not in its folder", manifest.entry));
     }
     if manifest.api_version == API_VERSION {

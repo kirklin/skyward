@@ -1361,34 +1361,6 @@ pub enum PackageKind {
     Archive,
 }
 
-/// What `path` holds, read from the names in its archive.
-#[cfg(target_os = "android")]
-pub fn package_kind(path: &Path) -> Result<PackageKind> {
-    use std::io::Read;
-
-    let file = fs::File::open(path).with_context(|| format!("open {}", path.display()))?;
-    let mut archive = zip::ZipArchive::new(file).with_context(|| format!("read {}", path.display()))?;
-    let mut update = false;
-    for index in 0..archive.len() {
-        let name = archive.name_for_index(index).unwrap_or_default().to_string();
-        if name == "main.json" || (name.ends_with("/main.json") && name.matches('/').count() == 1) {
-            // A manifest is a few kilobytes. One claiming to be a manifest
-            // and holding more is not read into memory whole: a zip is not
-            // trusted with the recovery's memory.
-            let mut entry = archive.by_index(index)?.take(MANIFEST_CAP);
-            let mut text = String::new();
-            let _ = entry.read_to_string(&mut text);
-            if serde_json::from_str::<skyward_addon::Manifest>(&text).is_ok() {
-                return Ok(PackageKind::Module);
-            }
-        }
-        if name == "payload.bin" || name.ends_with("updater-script") || name.ends_with("update-binary") {
-            update = true;
-        }
-    }
-    Ok(if update { PackageKind::Update } else { PackageKind::Archive })
-}
-
 /// One entry of a zip, as the page shows it.
 #[cfg(target_os = "android")]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1401,26 +1373,45 @@ pub struct ArchiveEntry {
     pub folder: bool,
 }
 
-/// What a zip holds, read from its central directory alone.
+/// What `path` is, and what it holds, read once from its central directory.
 ///
-/// Nothing is taken out: the names and sizes live in the directory at the
-/// end of the archive, so even one holding a whole browser is read in a
-/// moment without touching a single file's data.
+/// A package of fifteen thousand files costs one walk of the directory at
+/// the archive's end and nothing else: the names and sizes are there, and
+/// no file's data is touched. The file is read through a buffer, since the
+/// directory is walked field by field and every read would otherwise be
+/// its own ask of the storage.
 #[cfg(target_os = "android")]
-pub fn archive_entries(path: &Path) -> Result<Vec<ArchiveEntry>> {
+pub fn package(path: &Path) -> Result<(PackageKind, Vec<ArchiveEntry>)> {
+    use std::io::Read;
+
     let file = fs::File::open(path).with_context(|| format!("open {}", path.display()))?;
-    let mut archive = zip::ZipArchive::new(file).with_context(|| format!("read {}", path.display()))?;
+    let mut archive = zip::ZipArchive::new(BufReader::with_capacity(64 * 1024, file))
+        .with_context(|| format!("read {}", path.display()))?;
     let mut entries = Vec::with_capacity(archive.len());
+    let mut update = false;
     for index in 0..archive.len() {
         let name = archive.name_for_index(index).unwrap_or_default().to_string();
         let folder = name.ends_with('/');
-        // The size is in the central directory already read; the raw entry
-        // is taken so that no local header is sought for, one file at a
-        // time, over an archive of thousands.
+        // A module is what its manifest says. It is read within bounds,
+        // since a zip is not trusted with the recovery's memory, and it
+        // answers at once, since nothing else about the archive is needed.
+        if name == "main.json" || (name.ends_with("/main.json") && name.matches('/').count() == 1) {
+            let mut entry = archive.by_index(index)?.take(MANIFEST_CAP);
+            let mut text = String::new();
+            let _ = entry.read_to_string(&mut text);
+            if serde_json::from_str::<skyward_addon::Manifest>(&text).is_ok() {
+                return Ok((PackageKind::Module, Vec::new()));
+            }
+        }
+        if name == "payload.bin" || name.ends_with("updater-script") || name.ends_with("update-binary") {
+            update = true;
+        }
+        // The size is in the directory already read: the raw entry takes it
+        // from there without seeking to that file's own header.
         let size = if folder { 0 } else { archive.by_index_raw(index).map(|entry| entry.size()).unwrap_or(0) };
         entries.push(ArchiveEntry { name, size, folder });
     }
-    Ok(entries)
+    Ok((if update { PackageKind::Update } else { PackageKind::Archive }, entries))
 }
 
 /// Take a zip apart in `staging`, in this process.

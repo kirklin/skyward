@@ -2762,7 +2762,7 @@ pub fn files(cx: &Ctx) -> Frame {
     });
     let button = Some((widgets::Glyph::Terminal, Action::TerminalHere));
     let root = l.pick(texts::files::ROOT);
-    Frame { dock, button, ..listing(cx, &s.files, root, None, l.pick(texts::files::NONE), Action::OpenEntry, l.pick(texts::page::FILES)) }
+    Frame { dock, button, ..listing(cx, &s.files, root, None, l.pick(texts::files::NONE), Action::OpenEntry, false, l.pick(texts::page::FILES)) }
 }
 
 /// What a zip holds, listed as a folder is: no file has been taken out,
@@ -2776,6 +2776,7 @@ pub fn archive(cx: &Ctx) -> Frame {
         None,
         l.pick(texts::files::NONE),
         |_| Action::Nothing,
+        true,
         l.pick(texts::page::FILES),
     )
 }
@@ -2795,7 +2796,7 @@ pub fn choose(cx: &Ctx, place: Place) -> Frame {
         _ => None,
     };
     let empty = l.pick(texts::choose::NONE);
-    listing(cx, s.folder(Screen::Choose(place)), place_name(l, place), absent, empty, Action::ChooseEntry, l.pick(texts::choose::TITLE))
+    listing(cx, s.folder(Screen::Choose(place)), place_name(l, place), absent, empty, Action::ChooseEntry, false, l.pick(texts::choose::TITLE))
 }
 
 /// A folder laid out as the stock file manager lays one out: the path as
@@ -2803,6 +2804,7 @@ pub fn choose(cx: &Ctx, place: Place) -> Frame {
 /// entries in one list on the plain page, each row drawn as it scrolls into
 /// view and touched for `action`. In place of the list, `absent` says why
 /// nothing of the folder can be shown, and `empty` that it holds nothing.
+#[allow(clippy::too_many_arguments)]
 fn listing(
     cx: &Ctx,
     folder: &Folder,
@@ -2810,6 +2812,7 @@ fn listing(
     absent: Option<(&str, &str)>,
     empty: &str,
     action: fn(usize) -> Action,
+    flat: bool,
     title: &'static str,
 ) -> Frame {
     let (t, f) = (cx.t, cx.f);
@@ -2828,6 +2831,7 @@ fn listing(
             files::note(&mut c, t, f, empty, None);
             None
         }
+        (None, Ok(entries)) if flat => Some(files::rows_flat(t, entries, action)),
         (None, Ok(entries)) => Some(files::rows(t, f, entries, action)),
     };
     let pinned = Some(files::strip(t, f, top, &folder.path));

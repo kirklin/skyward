@@ -256,6 +256,23 @@ pub fn rows(t: &Theme, f: &Fonts, entries: &[FileRow], action: fn(usize) -> Acti
     Rows { edges, action: Some(action) }
 }
 
+/// The list's rows for `entries` at one height, for a list too long to
+/// measure every name of: a name with room for two lines has it, one that
+/// would fit on a line has a little to spare. Where a folder is read, the
+/// names are few enough to measure; a package may hold thousands.
+pub fn rows_flat(t: &Theme, entries: &[FileRow], action: fn(usize) -> Action) -> Rows {
+    let m = &t.m;
+    let h = (m.dp(ROW_DP) + m.dp(NAME_LINE_DP)).round();
+    let mut y = m.dp(ROWS_TOP_DP).round();
+    let mut edges = Vec::with_capacity(entries.len() + 1);
+    edges.push(y);
+    for _ in entries {
+        y += h;
+        edges.push(y);
+    }
+    Rows { edges, action: Some(action) }
+}
+
 /// Entry `e`'s row over the whole of `c`, sized for it: its icon, its name
 /// on up to two lines, the line under it in `l` with dates told against
 /// `now` in `zone`, and a chevron for what opens as a folder.

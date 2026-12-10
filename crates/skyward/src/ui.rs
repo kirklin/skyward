@@ -3103,8 +3103,8 @@ impl Pages<'_> {
                 // files. Decide from what it holds: reading a module as an
                 // update says only that a file is missing, and reading a
                 // collection of files as an update throws them away.
-                match addon::package_kind(Path::new(&path)) {
-                    Ok(addon::PackageKind::Module) => {
+                match addon::package(Path::new(&path)) {
+                    Ok((addon::PackageKind::Module, _)) => {
                         let name = Path::new(&path).file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());
                         match crate::addon::import(Path::new(&path)) {
                             Ok((_, crate::addon::Imported::Kept)) => self.app.addon_kept(name),
@@ -3118,35 +3118,26 @@ impl Pages<'_> {
                             }
                         }
                     }
-                    Ok(addon::PackageKind::Update) => {
+                    Ok((addon::PackageKind::Update, _)) => {
                         if !self.may_install(now)? {
                             return Ok(Vec::new());
                         }
                         self.installer = Some(Installer::open(in_place(Place::Storage, &path), detach(self.programs.to_vec()), install_options(&self.app))?);
                     }
-                    Ok(addon::PackageKind::Archive) => {
+                    Ok((addon::PackageKind::Archive, entries)) => {
                         // Show what the archive holds, without taking any of
                         // it out: an ordinary zip is looked at here, not
                         // installed or unpacked onto the storage.
-                        match addon::archive_entries(Path::new(&path)) {
-                            Ok(entries) => {
-                                // The rows are dated by the archive itself:
-                                // an entry keeps no time of its own that a
-                                // list could show.
-                                let listed = std::fs::metadata(&path)
-                                    .and_then(|meta| meta.modified())
-                                    .ok()
-                                    .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-                                    .map_or(0, |since| since.as_secs() as i64);
-                                let rows = entries.into_iter().map(|entry| (entry.name, entry.size, entry.folder)).collect();
-                                self.app.set_archive(path.clone(), rows, listed);
-                            }
-                            Err(e) => {
-                                skyward_sys::kmsg(&format!("read {path}: {e:#}"))?;
-                                let name = Path::new(&path).file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());
-                                self.app.addon_failed(name, format!("unzip: {e:#}"));
-                            }
-                        }
+                        //
+                        // The rows are dated by the archive itself: an entry
+                        // keeps no time of its own that a list could show.
+                        let listed = std::fs::metadata(&path)
+                            .and_then(|meta| meta.modified())
+                            .ok()
+                            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                            .map_or(0, |since| since.as_secs() as i64);
+                        let rows = entries.into_iter().map(|entry| (entry.name, entry.size, entry.folder)).collect();
+                        self.app.set_archive(path.clone(), rows, listed);
                     }
                     Err(why) => {
                         let name = Path::new(&path).file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());

@@ -343,6 +343,12 @@ pub enum Page {
     Skyward,
     /// The module draws it, reading the touchscreen and writing frames.
     Own,
+    /// The module draws its own page and fills the whole screen with it:
+    /// its frame is laid from the top-left corner at panel size, with no
+    /// heading, button or status bar over it, and touches reach the module
+    /// in the same coordinates the panel reports. A general full-window mode
+    /// any module may ask for, not tied to any one kind of module.
+    Fullscreen,
 }
 
 /// What a module says of itself, read from its `main.json`.
@@ -498,7 +504,13 @@ impl Manifest {
     /// Whether the module draws its own page, and so is opened from the
     /// list of the ones that can be run rather than edited.
     pub fn draws_itself(&self) -> bool {
-        self.page() == Page::Own
+        matches!(self.page(), Page::Own | Page::Fullscreen)
+    }
+
+    /// Whether this module's own frame fills the whole screen, with touches
+    /// passed through in panel coordinates. A general full-window mode.
+    pub fn is_fullscreen(&self) -> bool {
+        self.page() == Page::Fullscreen
     }
 
     /// Whether the module says what its own page holds, for Skyward to lay
@@ -1536,11 +1548,15 @@ mod tests {
         folder(root.path(), "form", r#"{"id":"form","name":"Form","api_version":2,"entry":"run.sh","ui":"page"}"#);
         folder(root.path(), "declared", r#"{"id":"declared","name":"Declared","api_version":2,"entry":"run.sh","ui":"skyward"}"#);
         folder(root.path(), "drawn", r#"{"id":"drawn","name":"Drawn","api_version":2,"entry":"run.sh","ui":"own"}"#);
+        folder(root.path(), "full", r#"{"id":"full","name":"Full","api_version":2,"entry":"run.sh","ui":"fullscreen"}"#);
         let found = scan(root.path(), false);
         let page = |id: &str| found.iter().find(|f| f.name() == id).and_then(|f| f.manifest.as_ref());
         assert_eq!(page("form").map(Manifest::page), Some(Page::Page));
         assert_eq!(page("declared").map(Manifest::page), Some(Page::Skyward));
         assert_eq!(page("drawn").map(Manifest::page), Some(Page::Own));
+        let full = page("full").expect("a full-screen module is ready");
+        assert_eq!(full.page(), Page::Fullscreen, "fullscreen names the whole-screen page");
+        assert!(full.draws_itself() && full.is_fullscreen(), "a full-screen module draws itself");
         assert!(page("declared").is_some_and(Manifest::declares_page));
         assert!(page("declared").is_some_and(|m| !m.draws_itself()), "a declared page is not one the module draws");
     }

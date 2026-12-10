@@ -3727,6 +3727,33 @@ pub fn module(cx: &Ctx) -> Frame {
     let id = found.name().to_string();
     let draws = found.manifest.as_ref().is_some_and(|m| m.draws_itself());
     let declares = found.manifest.as_ref().is_some_and(|m| m.declares_page());
+    // A module that fills the screen gets its own kind of page: the frame it
+    // drew is laid from the top-left corner at the full panel size, with no
+    // heading, fields, button or footnote over it. Touches reach the module
+    // in the panel's own coordinates, unchanged, so a browser or any other
+    // whole-window module can hit-test what it painted. The only thing put
+    // over the frame is one small control at the top-right to leave it.
+    let full = found.manifest.as_ref().is_some_and(|m| m.is_fullscreen());
+    if full
+        && s.shown_running()
+        && let Some(frame) = s.shown_run().and_then(|run| run.frame.as_ref())
+    {
+        let w = t.m.w.max(1);
+        let h = t.m.h.max(1);
+        let mut canvas = Canvas::new(w, h);
+        let mut picture = Canvas::new(frame.width, frame.height);
+        picture.data = frame.rgba.as_slice().to_vec();
+        canvas.lay(&picture, 0, 0, 1.0);
+        let side = m.dp(44.0);
+        let close = Rect::new(t.m.w as f32 - m.margin - side, m.card_gap, side, side);
+        let hits = vec![Hit { rect: close, action: Action::StopModuleShown }];
+        return Frame {
+            header: false,
+            back: false,
+            content_top: 0.0,
+            ..Frame::new(t, canvas, hits, "", 0.0)
+        };
+    }
     // A page a module declares holds its own fields, so the form Skyward
     // would draw stands aside for it — but only once the module has said
     // what its page holds, since before that there is nothing to stand in

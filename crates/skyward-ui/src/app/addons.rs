@@ -241,6 +241,10 @@ impl App {
     pub fn module_ended(&mut self, id: &str, code: Option<i32>) {
         let Some(run) = self.state.run_of_mut(id) else { return };
         run.ended = Some(code.map_or(Ended::Stopped, Ended::Code));
+        // A fullscreen module's last frame must not keep covering its own
+        // settings: the owner needs the fields (e.g. a URL) back to run it
+        // again, and a stale frame would leave the page stuck full-screen.
+        run.frame = None;
         self.refresh();
     }
 
@@ -248,6 +252,7 @@ impl App {
     /// page says so at once rather than waiting for the signal to land.
     pub fn module_stopping(&mut self, id: &str) {
         let Some(run) = self.state.run_of_mut(id) else { return };
+        run.frame = None;
         if run.ended.is_none() {
             run.ended = Some(Ended::Stopped);
         }

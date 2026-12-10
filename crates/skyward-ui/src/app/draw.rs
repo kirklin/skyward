@@ -248,7 +248,7 @@ impl App {
             }
             let full_t = self.full_theme();
             self.draw_back_cue(out, &full_t, now);
-            widgets::status_bar(out, &full_t, f, &self.bar(clock, info), full_t.pal.status);
+            widgets::status_bar(out, &full_t, f, &self.bar(clock, info), self.status_ink(&full_t));
             if let Some((text, _)) = &self.toast {
                 widgets::toast(out, &full_t, f, text);
             }
@@ -277,10 +277,19 @@ impl App {
         self.compose_detail(out, f, info, now);
         let t = self.theme();
         self.draw_back_cue(out, &t, now);
-        widgets::status_bar(out, &t, f, &self.bar(clock, info), t.pal.status);
+        widgets::status_bar(out, &t, f, &self.bar(clock, info), self.status_ink(&t));
         if let Some((text, _)) = &self.toast {
             widgets::toast(out, &t, f, text);
         }
+    }
+
+    /// The ink for the status bar. A module filling the whole screen owns
+    /// the space under the bar too, so the bar is drawn fully transparent
+    /// there and the module's pixels show through untouched.
+    fn status_ink(&self, t: &Theme) -> Rgba {
+        let full = self.screen() == Screen::Module
+            && self.state.addon_shown().is_some_and(|f| f.manifest.as_ref().is_some_and(|m| m.is_fullscreen()));
+        if full { Rgba::rgb(0, 0, 0).with_alpha(0) } else { t.pal.status }
     }
 
     /// Compose the active content pane onto `out` (width `pane_w()`), including
@@ -684,7 +693,7 @@ impl App {
         draw_faded(out, disc, 0.0, 0.0, t.pal.search, shown, blur);
         draw_faded(out, cross, 0.0, 0.0, t.pal.text, shown, blur);
         self.morph = Some(morph);
-        widgets::status_bar(out, &t, f, &self.bar(clock, info), t.pal.status);
+        widgets::status_bar(out, &t, f, &self.bar(clock, info), self.status_ink(&t));
         if let Some((text, _)) = &self.toast {
             widgets::toast(out, &t, f, text);
         }

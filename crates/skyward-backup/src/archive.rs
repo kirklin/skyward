@@ -17,6 +17,7 @@ use tar::{Archive, Builder, EntryType, Header};
 
 /// How the archive's extended headers name what a tar header leaves out.
 const XATTR: &str = "SCHILY.xattr.";
+const XATTR_HEX: &str = "SKYWARD.xattr-hex.";
 const PROJECT: &str = "SKYWARD.project";
 const INHERITS: &str = "SKYWARD.project-inherit";
 const KEY_ROOT: &str = "SKYWARD.key-root";
@@ -473,6 +474,9 @@ fn records(entry: &mut tar::Entry<impl Read>) -> Result<Records> {
         let value = ext.value_bytes();
         if let Some(name) = key.strip_prefix(XATTR) {
             r.xattrs.push((name.to_string(), value.to_vec()));
+        } else if let Some(name) = key.strip_prefix(XATTR_HEX) {
+            let decoded = hex::decode(value).with_context(|| format!("decode hex xattr {name}"))?;
+            r.xattrs.push((name.to_string(), decoded));
         } else if key == PROJECT {
             r.project = Some(std::str::from_utf8(value)?.parse()?);
         } else if key == INHERITS {
@@ -586,7 +590,12 @@ fn beyond(path: &Path, meta: &fs::Metadata) -> Result<Vec<(String, Vec<u8>)>> {
             return Err(io::Error::last_os_error()).with_context(|| format!("read its attribute {name:?}"));
         }
         value.truncate(len as usize);
-        out.push((format!("{XATTR}{}", String::from_utf8_lossy(raw)), value));
+        let attr_name = String::from_utf8_lossy(raw);
+        if value.contains(&b'\n') {
+            out.push((format!("{XATTR_HEX}{attr_name}"), hex::encode(&value).into_bytes()));
+        } else {
+            out.push((format!("{XATTR}{attr_name}"), value));
+        }
     }
     if meta.is_file() || meta.is_dir() {
         let fsx = fs_attributes(path)?;

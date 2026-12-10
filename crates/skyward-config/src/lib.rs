@@ -323,6 +323,8 @@ pub struct Display {
     /// sliding over another rounds its leading corners to it.
     #[serde(default)]
     pub corner_radius: u32,
+    #[serde(default)]
+    pub status_inset: Option<f32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

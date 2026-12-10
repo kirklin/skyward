@@ -5,7 +5,13 @@ use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 
 /// Where the phone's own partitions keep the table.
-pub const FILES: [&str; 2] = ["/vendor/etc/fstab.qcom", "/odm/etc/fstab.qcom"];
+pub const FILES: [&str; 5] = [
+    "/vendor/etc/fstab.qcom",
+    "/odm/etc/fstab.qcom",
+    "/vendor/etc/fstab.default",
+    "/odm/etc/fstab.default",
+    "/first_stage_ramdisk/fstab.default",
+];
 
 /// One filesystem the phone knows about.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,10 +99,13 @@ pub fn device(entry: &Entry) -> Result<String> {
         return Ok(path);
     }
     let name = Path::new(&path).file_name().with_context(|| format!("{path} names no partition"))?;
-    let by_name = Path::new(crate::BY_NAME).join(name);
-    if by_name.exists() {
-        return Ok(by_name.to_string_lossy().into_owned());
+    for base in [crate::BY_NAME, "/dev/block/bootdevice/by-name", "/dev/block/platform/soc/1d84000.ufshc/by-name"] {
+        let candidate = Path::new(base).join(name);
+        if candidate.exists() {
+            return Ok(candidate.to_string_lossy().into_owned());
+        }
     }
+    let by_name = Path::new(crate::BY_NAME).join(name);
     anyhow::bail!("neither {path} nor {} is here", by_name.display())
 }
 

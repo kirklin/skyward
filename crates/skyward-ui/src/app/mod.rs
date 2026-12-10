@@ -1206,6 +1206,7 @@ pub struct App {
     split: Option<split::Split>,
     /// How round the screen's corners are, in pixels.
     corners: f32,
+    status_inset: Option<f32>,
     dirty: bool,
     w: u32,
     h: u32,
@@ -1280,6 +1281,7 @@ impl App {
             backdrop: None,
             split,
             corners: 0.0,
+            status_inset: None,
             dirty: true,
             w,
             h,
@@ -1362,13 +1364,18 @@ impl App {
         self.corners = radius;
     }
 
+    pub fn set_status_inset(&mut self, inset_dp: Option<f32>) {
+        self.status_inset = inset_dp;
+    }
+
     pub fn theme(&self) -> Theme {
         let w = self.pane_w();
-        if self.state.dark {
+        let t = if self.state.dark {
             Theme::dark(w, self.h, self.px_per_dp)
         } else {
             Theme::light(w, self.h, self.px_per_dp)
-        }
+        };
+        t.with_status_inset(self.status_inset)
     }
 
     pub fn screen(&self) -> Screen {

@@ -13,6 +13,7 @@ use std::path::Path;
 /// The key service, and the packages whose services it serves besides: it
 /// is one program behind them all.
 const KEYS: &str = "android.hardware.security.keymint.IKeyMintDevice/default";
+const OLDER_KEYS: (&str, &str) = ("android.hardware.keymaster", "IKeymasterDevice");
 const KEY_PACKAGES: [&str; 3] = ["android.hardware.security.keymint", "android.hardware.security.secureclock", "android.hardware.security.sharedsecret"];
 
 /// The credential service and the boot control, each by its package and
@@ -179,25 +180,68 @@ pub fn steps(phone: &Phone) -> Result<Vec<Step>> {
         }
     }
 
-    ensure!(described(phone, Kind::Aidl, KEYS).is_some(), "the phone describes no {KEYS}");
-    let keys = behind(phone, "the key service", KEYS, |file| file.contains("keymint") && !file.contains("strongbox"))?;
-    let with_keys = |d: &Described| d.instance == INSTANCE && KEY_PACKAGES.contains(&d.package.as_str());
-    start(&mut out, started(phone, keys, Ready::Service(KEYS.into()), besides(phone, keys, KEYS, with_keys)));
-
+    let (keys_name, keys_kind) = if described(phone, Kind::Aidl, KEYS).is_some() {
+        (KEYS.to_string(), Kind::Aidl)
+    } else if let Some(older) = offered(phone, OLDER_KEYS) {
+        older
+    } else {
+        bail!("the phone describes no {KEYS}");
+    };
     let (credentials, credentials_kind) = offered(phone, CREDENTIALS).context("the phone describes no credential service")?;
     let (boot, boot_kind) = offered(phone, BOOT).context("the phone describes no boot control")?;
-    if credentials_kind == Kind::Hidl || boot_kind == Kind::Hidl {
-        let directory = phone
-            .programs
-            .iter()
-            .find(|p| p.name == HARDWARE_DIRECTORY && phone.carries(p))
-            .context("the phone has hardware services of the older kind, and no directory for them among the programs its scripts name")?;
-        start(&mut out, started(phone, directory, Ready::Property(HARDWARE_DIRECTORY_READY), Vec::new()));
+    let start_hardware_directory = |out: &mut Vec<Step>| -> Result<()> {
+        if let Some(directory) = phone.programs.iter().find(|p| p.name == HARDWARE_DIRECTORY && phone.carries(p)) {
+            start(out, started(phone, directory, Ready::Property(HARDWARE_DIRECTORY_READY), Vec::new()));
+        } else if let Some(bin) = [
+            "/mnt/system/system/bin/hwservicemanager",
+            "/mnt/system_ext/bin/hwservicemanager",
+            "/mnt/system/system/system_ext/bin/hwservicemanager",
+            "/mnt/system/bin/hwservicemanager",
+            "/system/bin/hwservicemanager",
+        ]
+        .into_iter()
+        .find(|p| Path::new(p).is_file())
+        {
+            let service = Service {
+                path: bin.to_string(),
+                args: Vec::new(),
+                libraries: libraries_of("/system/bin/hwservicemanager", phone.bundle.as_deref()),
+                oneshot: false,
+                ready_property: Some(HARDWARE_DIRECTORY_READY.to_string()),
+                ready_service: None,
+                registers: Vec::new(),
+                ready_hardware_service: None,
+                when: None,
+                user: Some("system".to_string()),
+                groups: vec!["system".to_string(), "readproc".to_string()],
+                capabilities: Vec::new(),
+            };
+            start(out, Started::from(service));
+        } else {
+            bail!("the phone has hardware services of the older kind, and no directory for them among the programs its scripts name");
+        }
+        Ok(())
+    };
+    if keys_kind == Kind::Hidl {
+        start_hardware_directory(&mut out)?;
     }
     let ready = |name: String, kind: Kind| match kind {
         Kind::Aidl => Ready::Service(name),
         Kind::Hidl => Ready::HardwareService(name),
     };
+    let keys = behind(phone, "the key service", &keys_name, |file| {
+        (file.contains("keymint") || (file.contains("keymaster") && file != "keymasterd")) && !file.contains("strongbox")
+    })?;
+    let with_keys = |d: &Described| d.instance == INSTANCE && KEY_PACKAGES.contains(&d.package.as_str());
+    let registers = match keys_kind {
+        Kind::Aidl => besides(phone, keys, &keys_name, with_keys),
+        Kind::Hidl => Vec::new(),
+    };
+    start(&mut out, started(phone, keys, ready(keys_name, keys_kind), registers));
+
+    if keys_kind != Kind::Hidl && (credentials_kind == Kind::Hidl || boot_kind == Kind::Hidl) {
+        start_hardware_directory(&mut out)?;
+    }
     let alone = |_: &Described| false;
     let program = behind(phone, "the credential service", &credentials, |file| file.contains("gatekeeper"))?;
     let registers = besides(phone, program, &credentials, alone);

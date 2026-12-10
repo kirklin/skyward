@@ -48,6 +48,37 @@ fn bytes_of<T>(v: &T) -> &[u8] {
     unsafe { std::slice::from_raw_parts((v as *const T).cast::<u8>(), size_of::<T>()) }
 }
 
+pub fn ensure_binderfs() {
+    use std::os::unix::fs::PermissionsExt;
+    if Path::new(DEVICE).exists() && Path::new(HARDWARE[0]).exists() {
+        return;
+    }
+    let dir = Path::new("/dev/binderfs");
+    if !dir.join("binder").exists() {
+        let _ = std::fs::create_dir_all(dir);
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755));
+        let src = c"binder";
+        let target = c"/dev/binderfs";
+        let fstype = c"binder";
+        unsafe {
+            libc::mount(src.as_ptr(), target.as_ptr(), fstype.as_ptr(), 0, std::ptr::null());
+        }
+    }
+    for name in ["binder", "hwbinder", "vndbinder", "binder-control"] {
+        let node = dir.join(name);
+        if node.exists() {
+            let _ = std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o666));
+        }
+    }
+    for name in ["binder", "hwbinder", "vndbinder"] {
+        let link = Path::new("/dev").join(name);
+        let node = dir.join(name);
+        if !link.exists() && node.exists() {
+            let _ = std::os::unix::fs::symlink(&node, &link);
+        }
+    }
+}
+
 /// This program's end of the driver.
 pub struct Binder {
     file: File,
@@ -80,12 +111,14 @@ impl Waiting {
 
 impl Binder {
     pub fn open() -> Result<Binder> {
+        ensure_binderfs();
         Binder::on(Path::new(DEVICE), None)
     }
 
     /// The driver the phone's hardware services talk over, which is a
     /// second one of the same kind.
     pub fn hardware() -> Result<Binder> {
+        ensure_binderfs();
         let node = HARDWARE
             .iter()
             .map(Path::new)
@@ -99,6 +132,7 @@ impl Binder {
     /// these, by its number, and the calls made on them come to the
     /// threads that [`Binder::serve`] it.
     pub fn serving(objects: Arc<Objects<Binder>>) -> Result<Binder> {
+        ensure_binderfs();
         Binder::on(Path::new(DEVICE), Some(objects))
     }
 

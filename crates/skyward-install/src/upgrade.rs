@@ -5,12 +5,23 @@
 
 use crate::image;
 use anyhow::{ensure, Context, Result};
+use skyward_bootimg::BootImage;
 use skyward_vab::Slot;
 use std::fs::File;
 use std::io::{Cursor, Read};
+use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 
 const PARTITION: &str = "recovery";
+const BOOT_PARTITION: &str = "boot";
+
+fn target_partition(dir: &Path) -> (&'static str, bool) {
+    if image::device(dir, PARTITION, Slot::A).exists() {
+        (PARTITION, false)
+    } else {
+        (BOOT_PARTITION, true)
+    }
+}
 
 /// The image the zip at `path` holds, its only entry, read whole.
 pub fn unzip(path: &Path) -> Result<Vec<u8>> {
@@ -37,9 +48,10 @@ pub fn check(image: &[u8], codename: &str) -> Result<()> {
 /// build goes into, slot A first: `next`, the slot that starts next, and
 /// any other whose partition holds Skyward now, any build of it.
 pub fn slots(dir: &Path, next: Slot) -> Result<Vec<Slot>> {
+    let (part, _) = target_partition(dir);
     let mut slots = Vec::new();
     for slot in [Slot::A, Slot::B] {
-        let path = image::device(dir, PARTITION, slot);
+        let path = image::device(dir, part, slot);
         let mut file = File::open(&path).with_context(|| format!("open {}", path.display()))?;
         image::drop_cache(&file).with_context(|| format!("drop the cached pages of {}", path.display()))?;
         if slot == next || image::is_skyward(&mut file).with_context(|| format!("look into {}", path.display()))? {
@@ -52,8 +64,37 @@ pub fn slots(dir: &Path, next: Slot) -> Result<Vec<Slot>> {
 /// Write `image` into the recovery partitions of `slots`, among the links
 /// in `dir`, and read each back; `progress` hears the bytes so far, of all.
 pub fn write(dir: &Path, image: &[u8], slots: &[Slot], progress: &mut dyn FnMut(u64, u64)) -> Result<()> {
-    let devices: Vec<PathBuf> = slots.iter().map(|&slot| image::device(dir, PARTITION, slot)).collect();
-    image::flash(&mut Cursor::new(image), image.len() as u64, &devices, progress)
+    let (part, in_boot) = target_partition(dir);
+    if !in_boot {
+        let devices: Vec<PathBuf> = slots.iter().map(|&slot| image::device(dir, part, slot)).collect();
+        return image::flash(&mut Cursor::new(image), image.len() as u64, &devices, progress);
+    }
+    let count = slots.len() as u64;
+    for (idx, &slot) in slots.iter().enumerate() {
+        let dev = image::device(dir, BOOT_PARTITION, slot);
+        let mut file = File::open(&dev).with_context(|| format!("open {}", dev.display()))?;
+        image::drop_cache(&file).with_context(|| format!("drop the cached pages of {}", dev.display()))?;
+        let mut target_bytes = Vec::new();
+        file.read_to_end(&mut target_bytes).with_context(|| format!("read {}", dev.display()))?;
+        let patched = BootImage::patch_skyward_from(&target_bytes, image)
+            .with_context(|| format!("patch Skyward into {}", dev.display()))?;
+        let len = patched.len() as u64;
+        let step = idx as u64;
+        {
+            use std::os::unix::fs::FileTypeExt;
+            const BLKROSET: u64 = 0x125d;
+            if file.metadata().with_context(|| format!("stat {}", dev.display()))?.file_type().is_block_device() {
+                let mut writable: libc::c_int = 0;
+                if unsafe { libc::ioctl(file.as_raw_fd(), BLKROSET as _, &mut writable) } != 0 {
+                    return Err(std::io::Error::last_os_error()).with_context(|| format!("let {} be written", dev.display()));
+                }
+            }
+        }
+        image::flash(&mut Cursor::new(&patched), len, std::slice::from_ref(&dev), &mut |done, total| {
+            progress(step * total + done, count * total);
+        })?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -1334,12 +1334,22 @@ fn serve(id: &str, ask: &str, caller: &Found, config: &std::collections::BTreeMa
     }
 }
 
+/// Where a package is taken apart before it is put beside the recovery.
+///
+/// This is the recovery's own storage, not the shell's temporary folder:
+/// unpacking a browser package writes more than fourteen thousand files,
+/// and the recovery's domain is not welcome to write under
+/// `shell_data_file`. Staging and modules also share one filesystem here,
+/// so putting a package in place is a rename rather than a copy.
+#[cfg(target_os = "android")]
+const STAGING: &str = "/data/media/0/Skyward/.staging";
+
 /// Put the package at `path` beside the recovery as a module, named by what
 /// it calls itself: taken apart in a folder of its own first, looked at
 /// there, and moved into place only once it says what it is.
 #[cfg(target_os = "android")]
 pub fn import(path: &Path) -> Result<(String, Imported)> {
-    let staging = Path::new("/data/local/tmp/skyward-addon");
+    let staging = Path::new(STAGING);
     let _ = std::fs::remove_dir_all(staging);
     std::fs::create_dir_all(staging).with_context(|| format!("make {}", staging.display()))?;
     let zipped = path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("zip"));
@@ -1348,9 +1358,28 @@ pub fn import(path: &Path) -> Result<(String, Imported)> {
     } else {
         ("tar", vec!["xzf".as_ref(), path.as_os_str(), "-C".as_ref(), staging.as_os_str()])
     };
-    let ended = Command::new(tool).args(&args).status().with_context(|| format!("take {tool} to {}", path.display()))?;
-    if !ended.success() {
-        bail!("{tool} ended with {ended}");
+    // Keep what the unpacker said: an exit status alone leaves no way to
+    // tell a broken archive from a file it could not write. A package that
+    // fails here has already been refused, so nothing is left behind but
+    // the staging folder, which is cleared on the next attempt.
+    let done = Command::new(tool)
+        .args(&args)
+        .output()
+        .with_context(|| format!("take {tool} to {}", path.display()))?;
+    if !done.status.success() {
+        let mut said = String::from_utf8_lossy(&done.stderr).trim().to_string();
+        if said.is_empty() {
+            said = String::from_utf8_lossy(&done.stdout).trim().to_string();
+        }
+        if said.len() > 600 {
+            said = format!("...{}", &said[said.len() - 600..]);
+        }
+        bail!(
+            "{} ended with {}: {}",
+            tool,
+            done.status,
+            if said.is_empty() { "no reason given" } else { &said }
+        );
     }
     // A package may hold its module at the top or wrap it in one folder.
     let mut at = staging.to_path_buf();

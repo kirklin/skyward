@@ -3098,6 +3098,35 @@ impl Pages<'_> {
             // A package put beside the recovery: taken apart in a folder of
             // its own, looked at, and moved into place under the name it
             // calls itself.
+            Effect::OpenZip(path) => {
+                // A zip from a folder may be a module or an update. Decide
+                // from what it holds, rather than reading a module as an
+                // update and reporting only that a file is missing.
+                match addon::package_is_module(Path::new(&path)) {
+                    Ok(true) => {
+                        let name = Path::new(&path).file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());
+                        match crate::addon::import(Path::new(&path)) {
+                            Ok((_, crate::addon::Imported::Kept)) => self.app.addon_kept(name),
+                            Ok(_) => {
+                                self.app.addon_placed(name);
+                                self.app.set_addons(skyward_addon::all());
+                            }
+                            Err(e) => {
+                                skyward_sys::kmsg(&format!("import {path}: {e:#}"))?;
+                                self.app.addon_failed(name, format!("{e:#}"));
+                            }
+                        }
+                    }
+                    Ok(false) => {
+                        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                        return self.act(Effect::InstallFile(Place::Storage, path, size), now);
+                    }
+                    Err(why) => {
+                        let name = Path::new(&path).file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());
+                        self.app.addon_failed(name, format!("{why:#}"));
+                    }
+                }
+            }
             Effect::ImportAddon(path) => {
                 let name = Path::new(&path).file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());
                 match crate::addon::import(Path::new(&path)) {

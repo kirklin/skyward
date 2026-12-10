@@ -563,6 +563,9 @@ pub enum Effect {
     /// recovery as a module, telling how it went with
     /// [`App::addon_imported`].
     ImportAddon(String),
+    /// A zip was opened from a folder: ask the runtime whether it holds a
+    /// module before treating an unknown zip as an update to install.
+    OpenZip(String),
     /// Take the module with this name away, whole folder and all, telling
     /// how it went with [`App::addon_removed`].
     RemoveAddon(String),

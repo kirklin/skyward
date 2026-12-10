@@ -633,6 +633,9 @@ impl App {
                         if self.state.importing {
                             return self.import_addon(entry.name.clone(), path);
                         }
+                        if path.to_ascii_lowercase().ends_with(".zip") {
+                            return vec![Effect::OpenZip(path)];
+                        }
                         return self.install_file(place, path, entry.size, now);
                     }
                     FileKind::Special => unreachable!("a place lists no special files"),

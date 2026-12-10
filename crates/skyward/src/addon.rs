@@ -1344,6 +1344,35 @@ fn serve(id: &str, ask: &str, caller: &Found, config: &std::collections::BTreeMa
 #[cfg(target_os = "android")]
 const STAGING: &str = "/data/media/0/Skyward/.staging";
 
+/// Whether a zip holds a module rather than an update for the phone.
+///
+/// A module says so in a `main.json` at the top of its archive, or in the
+/// one folder inside it. An update holds `payload.bin` or an updater script
+/// instead, and is left to the installer. A zip that holds neither is left
+/// to the installer too, so the page may say what it found there.
+#[cfg(target_os = "android")]
+pub fn package_is_module(path: &Path) -> Result<bool> {
+    let file = fs::File::open(path).with_context(|| format!("open {}", path.display()))?;
+    let mut archive = zip::ZipArchive::new(file).with_context(|| format!("read {}", path.display()))?;
+    for index in 0..archive.len() {
+        let name = archive.name_for_index(index).unwrap_or_default().to_string();
+        if name.ends_with("main.json")
+            && !name.contains("chromium-arm64/etc")
+        {
+            let mut entry = archive.by_index(index)?;
+            let mut text = String::new();
+            let _ = entry.read_to_string(&mut text);
+            if serde_json::from_str::<skyward_addon::Manifest>(&text).is_ok() {
+                return Ok(true);
+            }
+        }
+        if name == "payload.bin" || name.ends_with("updater-script") || name.ends_with("update-binary") {
+            return Ok(false);
+        }
+    }
+    Ok(false)
+}
+
 /// Take a zip apart in `staging`, in this process.
 ///
 /// A browser package carries more than fourteen thousand files, many of

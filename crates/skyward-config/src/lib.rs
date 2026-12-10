@@ -98,6 +98,8 @@ pub struct DeviceConfig {
 pub struct Stock {
     /// The build's version, such as OS4.0.4.0.XPACNXM.
     pub version: String,
+    #[serde(default = "default_stock_partition")]
+    pub partition: String,
     /// Where the package is downloaded from, over HTTPS.
     pub package: String,
     /// The recovery partition's SHA-256, in lowercase hex.
@@ -505,6 +507,10 @@ fn default_os_version_prop() -> String {
     "ro.build.display.id".into()
 }
 
+fn default_stock_partition() -> String {
+    "recovery".into()
+}
+
 fn default_module_sources() -> Vec<String> {
     vec!["vendor_boot".into(), "vendor_dlkm".into(), "vendor".into()]
 }
@@ -611,6 +617,11 @@ impl DeviceConfig {
             }
         }
         if let Some(stock) = &cfg.stock {
+            ensure!(
+                !stock.partition.is_empty() && !stock.partition.contains('/'),
+                "[stock] partition: {} is not a partition name",
+                stock.partition
+            );
             let name = stock.package.rsplit('/').next().unwrap_or_default();
             ensure!(
                 stock.package.starts_with("https://") && name.ends_with(".zip") && name.contains(&stock.version) && !stock.version.is_empty(),

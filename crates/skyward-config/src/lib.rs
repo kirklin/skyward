@@ -1057,4 +1057,18 @@ mod tests {
         let nezha = DeviceConfig::parse(include_str!("../../../devices/nezha.toml")).unwrap();
         assert!(nezha.services[0].uses(Path::new("/vendor")), "its shell and its libraries are the vendor partition's");
     }
+
+    #[test]
+    fn parses_spacewar() {
+        let cfg = DeviceConfig::parse(include_str!("../../../devices/spacewar.toml")).unwrap();
+        assert_eq!(cfg.device.codename, "spacewar");
+        assert_eq!(cfg.device.brand, "Nothing");
+        assert_eq!(cfg.device.model, "Nothing Phone (1)");
+        assert!(cfg.device.ab);
+        assert_eq!((cfg.display.width, cfg.display.height, cfg.display.density), (1080, 2400, 420));
+        assert_eq!(cfg.display.status_inset, Some(56.0));
+        let stock = cfg.stock.expect("spacewar names its stock build");
+        assert_eq!(stock.partition, "boot");
+        assert_eq!(stock.version, "Spacewar_V3.2-250926-1631");
+    }
 }

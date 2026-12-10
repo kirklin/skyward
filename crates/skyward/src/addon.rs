@@ -1344,6 +1344,11 @@ fn serve(id: &str, ask: &str, caller: &Found, config: &std::collections::BTreeMa
 #[cfg(target_os = "android")]
 const STAGING: &str = "/data/media/0/Skyward/.staging";
 
+/// The most of a manifest that is read to see whether a package is a
+/// module: a file claiming to be one and holding more than this is not.
+#[cfg(target_os = "android")]
+const MANIFEST_CAP: u64 = 256 * 1024;
+
 /// What a zip is, so that opening one from a folder does the right thing.
 #[cfg(target_os = "android")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1367,7 +1372,10 @@ pub fn package_kind(path: &Path) -> Result<PackageKind> {
     for index in 0..archive.len() {
         let name = archive.name_for_index(index).unwrap_or_default().to_string();
         if name == "main.json" || (name.ends_with("/main.json") && name.matches('/').count() == 1) {
-            let mut entry = archive.by_index(index)?;
+            // A manifest is a few kilobytes. One claiming to be a manifest
+            // and holding more is not read into memory whole: a zip is not
+            // trusted with the recovery's memory.
+            let mut entry = archive.by_index(index)?.take(MANIFEST_CAP);
             let mut text = String::new();
             let _ = entry.read_to_string(&mut text);
             if serde_json::from_str::<skyward_addon::Manifest>(&text).is_ok() {
@@ -1406,7 +1414,10 @@ pub fn archive_entries(path: &Path) -> Result<Vec<ArchiveEntry>> {
     for index in 0..archive.len() {
         let name = archive.name_for_index(index).unwrap_or_default().to_string();
         let folder = name.ends_with('/');
-        let size = if folder { 0 } else { archive.by_index(index).map(|entry| entry.size()).unwrap_or(0) };
+        // The size is in the central directory already read; the raw entry
+        // is taken so that no local header is sought for, one file at a
+        // time, over an archive of thousands.
+        let size = if folder { 0 } else { archive.by_index_raw(index).map(|entry| entry.size()).unwrap_or(0) };
         entries.push(ArchiveEntry { name, size, folder });
     }
     Ok(entries)

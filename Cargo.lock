@@ -2532,8 +2532,11 @@ dependencies = [
  "abootimg-oxide",
  "anyhow",
  "cpio",
+ "flate2",
  "libc",
  "lz4_flex 0.14.0",
+ "sha2 0.10.9",
+ "skyward-config",
  "tempfile",
 ]
 

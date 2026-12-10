@@ -55,8 +55,21 @@ fn read(slot: skyward_vab::Slot, libraries: Option<&Path>) -> Result<Phone> {
     let mut partitions = Vec::new();
     for name in PARTITIONS {
         let named = format!("{name}{}", slot.suffix());
-        let partition = mounted.iter().find(|m| m.partition == named).with_context(|| format!("{named} is not mounted"))?;
-        partitions.push(Partition::mounted(name, &partition.mount_point));
+        let mount_point = match mounted.iter().find(|m| m.partition == named) {
+            Some(partition) => partition.mount_point.clone(),
+            None => {
+                let merged = [Path::new("/mnt/system/system").join(name), Path::new("/mnt/system").join(name)]
+                    .into_iter()
+                    .find(|p| p.is_dir())
+                    .with_context(|| format!("{named} is not mounted"))?;
+                let link = Path::new("/mnt").join(name);
+                if !link.exists() {
+                    let _ = std::os::unix::fs::symlink(&merged, &link);
+                }
+                merged
+            }
+        };
+        partitions.push(Partition::mounted(name, mount_point));
     }
     Phone::read(partitions, properties, libraries)
 }

@@ -56,6 +56,10 @@ impl Message {
         m
     }
 
+    pub fn i32(&mut self, v: i32) {
+        self.u32(v as u32);
+    }
+
     pub fn u32(&mut self, v: u32) {
         self.data.extend_from_slice(&v.to_le_bytes());
     }
@@ -81,39 +85,45 @@ impl Message {
     }
 
     /// Hold on to bytes the driver will read, and say where they are.
-    fn keep(&mut self, bytes: Vec<u8>) -> u64 {
+    pub fn keep(&mut self, bytes: Vec<u8>) -> u64 {
         let bytes = bytes.into_boxed_slice();
         let at = bytes.as_ptr() as u64;
         self.held.push(bytes);
         at
     }
 
+    pub fn framed_vec(&mut self, elements: Vec<u8>, count: usize) -> usize {
+        let len = elements.len();
+        let at = self.keep(elements);
+        self.framed(at, count, len)
+    }
+
     /// The pair of addresses a run of bytes is written as: the frame, and
     /// then the bytes it points at.
-    fn framed(&mut self, at: u64, count: usize, length: usize) {
+    fn framed(&mut self, at: u64, count: usize, length: usize) -> usize {
         let mut frame = Vec::with_capacity(FRAME_BYTES);
         frame.extend_from_slice(&at.to_le_bytes());
         frame.extend_from_slice(&(count as u32).to_le_bytes());
         // Whoever reads the frame does not free what it points at.
         frame.extend_from_slice(&[0; 4]);
         let frame_at = self.keep(frame);
-        let parent = self.address(frame_at, FRAME_BYTES, None);
-        self.address(at, length, Some(parent));
+        let parent = self.address_at(frame_at, FRAME_BYTES, None);
+        self.address_at(at, length, Some((parent, 0)))
     }
 
     /// Write an address among the values and say where it sits, which is
     /// how the driver finds it. The answer is which address this is, for
     /// the one pointing inside it to name.
-    fn address(&mut self, at: u64, length: usize, inside: Option<usize>) -> usize {
+    pub fn address_at(&mut self, at: u64, length: usize, inside: Option<(usize, usize)>) -> usize {
         let which = self.addresses.len();
         self.addresses.push(self.data.len() as u64);
         self.data.extend_from_slice(&ADDRESS.to_le_bytes());
         self.data.extend_from_slice(&inside.map_or(0, |_| INSIDE_ANOTHER).to_le_bytes());
         self.data.extend_from_slice(&at.to_le_bytes());
         self.data.extend_from_slice(&(length as u64).to_le_bytes());
-        self.data.extend_from_slice(&(inside.unwrap_or(0) as u64).to_le_bytes());
+        self.data.extend_from_slice(&(inside.map_or(0, |(p, _)| p) as u64).to_le_bytes());
         // The address inside the frame is the frame's first field.
-        self.data.extend_from_slice(&0u64.to_le_bytes());
+        self.data.extend_from_slice(&(inside.map_or(0, |(_, o)| o) as u64).to_le_bytes());
         self.pointed += (length as u64).next_multiple_of(WORD);
         which
     }
@@ -161,6 +171,14 @@ impl<'a> Answer<'a> {
         Ok(i32::from_le_bytes(self.take(4)?.try_into().expect("four bytes")))
     }
 
+    pub fn u32(&mut self) -> Result<u32> {
+        Ok(u32::from_le_bytes(self.take(4)?.try_into().expect("four bytes")))
+    }
+
+    pub fn u64(&mut self) -> Result<u64> {
+        Ok(u64::from_le_bytes(self.take(8)?.try_into().expect("eight bytes")))
+    }
+
     /// A truth value: a byte, padded to four as everything is.
     pub fn bool(&mut self) -> Result<bool> {
         Ok(self.take(4)?[0] != 0)
@@ -181,6 +199,38 @@ impl<'a> Answer<'a> {
             bail!("the service left out something the call asked for");
         }
         Ok(unsafe { std::slice::from_raw_parts(at as *const u8, length as usize) })
+    }
+
+    pub fn pointed_slice(&mut self) -> Result<&'a [u8]> {
+        let raw = self.take(ADDRESS_BYTES)?;
+        let kind = u32::from_le_bytes(raw[0..4].try_into().expect("four bytes"));
+        if kind != ADDRESS {
+            bail!("the reply holds {kind:#x} where an address was expected");
+        }
+        let at = u64::from_le_bytes(raw[8..16].try_into().expect("eight bytes"));
+        let length = u64::from_le_bytes(raw[16..24].try_into().expect("eight bytes"));
+        if length == 0 {
+            return Ok(&[]);
+        }
+        if at == 0 {
+            bail!("the service left out something the call asked for");
+        }
+        Ok(unsafe { std::slice::from_raw_parts(at as *const u8, length as usize) })
+    }
+
+    pub fn vec_bytes(&mut self) -> Result<&'a [u8]> {
+        let frame = self.pointed()?;
+        if frame.len() < FRAME_BYTES {
+            bail!("the service answered a frame of {} bytes", frame.len());
+        }
+        let count = u32::from_le_bytes(frame[8..12].try_into().expect("four bytes")) as usize;
+        let bytes = self.pointed_slice()?;
+        Ok(&bytes[..count.min(bytes.len())])
+    }
+
+    pub fn vec_string(&mut self) -> Result<String> {
+        let bytes = self.vec_bytes()?;
+        Ok(String::from_utf8_lossy(bytes.strip_suffix(&[0]).unwrap_or(bytes)).into_owned())
     }
 
     /// Text the far side wrote as its own value rather than as a frame.

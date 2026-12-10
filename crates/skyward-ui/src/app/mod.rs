@@ -381,6 +381,8 @@ pub enum Action {
     CloseSearch,
     /// Do nothing: a row that is there to be read, not touched.
     Nothing,
+    /// Open a folder inside the zip being looked at. Files stay read-only.
+    ArchiveEntry(usize),
     /// Open the file manager's entry at this place in the folder: a folder
     /// to look in, a text file to edit, or what can be done with any other.
     OpenEntry(usize),
@@ -1277,7 +1279,7 @@ pub struct App {
     /// The current page's large and bar titles, for their words and the
     /// theme, with their blurred versions as they are needed. A page can
     /// change its title in place, as work on files does once it ends.
-    titles: Option<((&'static str, bool), Blurs, Blurs)>,
+    titles: Option<((String, bool), Blurs, Blurs)>,
     /// The icon and words of the current page's folding search bar, for
     /// its words and the theme.
     search_words: Option<((&'static str, bool), Canvas)>,

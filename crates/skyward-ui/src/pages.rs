@@ -2116,8 +2116,8 @@ pub fn filesystem(cx: &Ctx) -> Frame {
     let mut c = long_page(cx);
     let mut out = Vec::new();
     let top = t.m.content_top;
-    let Some(Ok(rows)) = &s.filesystems else { unreachable!("a partition's page opens from the list read") };
-    let row = &rows[s.fs_chosen];
+    let Some(Ok(rows)) = &s.filesystems else { return filesystems(cx) };
+    let Some(row) = rows.get(s.fs_chosen) else { return filesystems(cx) };
     let data = row.name == DATA_PARTITION;
     let facts = [
         (l.pick(texts::filesystems::MOUNT_POINT), row.mount_point.clone()),
@@ -2769,15 +2769,21 @@ pub fn files(cx: &Ctx) -> Frame {
 /// so a row here is only a name and a size to look at.
 pub fn archive(cx: &Ctx) -> Frame {
     let l = cx.state.lang;
+    let name = &cx.state.archive_name;
+    let path = if cx.state.archive_dir.is_empty() {
+        name.clone()
+    } else {
+        format!("{name}/{}", cx.state.archive_dir)
+    };
     listing(
         cx,
         &cx.state.archive,
-        l.pick(texts::files::ROOT),
+        &path,
         None,
         l.pick(texts::files::NONE),
-        |_| Action::Nothing,
+        Action::ArchiveEntry,
         true,
-        l.pick(texts::page::FILES),
+        name,
     )
 }
 
@@ -2813,7 +2819,7 @@ fn listing(
     empty: &str,
     action: fn(usize) -> Action,
     flat: bool,
-    title: &'static str,
+    title: &str,
 ) -> Frame {
     let (t, f) = (cx.t, cx.f);
     let bg = files::page(t);

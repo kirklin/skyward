@@ -66,7 +66,13 @@ impl App {
                     self.go_home();
                 }
             }
-            Action::Back | Action::CloseSearch => return self.back(now),
+            Action::Back | Action::CloseSearch => {
+                if self.screen() == Screen::Archive && !self.state.archive_dir.is_empty() {
+                    let parent = self.state.archive_dir.rsplit_once('/').map_or(String::new(), |(p, _)| p.to_string());
+                    return self.archive_to(&parent);
+                }
+                return self.back(now);
+            }
             Action::Theme { dark } => {
                 if self.state.dark != dark {
                     self.state.dark = dark;
@@ -528,6 +534,18 @@ impl App {
                 }
             }
             Action::Nothing => {}
+            Action::ArchiveEntry(i) => {
+                let Some(items) = self.state.archive_tree.get(&self.state.archive_dir) else { return Vec::new() };
+                let Some((name, _, folder)) = items.get(i).cloned() else { return Vec::new() };
+                if folder {
+                    let into = if self.state.archive_dir.is_empty() {
+                        name
+                    } else {
+                        format!("{}/{}", self.state.archive_dir, name)
+                    };
+                    return self.archive_to(&into);
+                }
+            }
             Action::ClearSearch => {
                 self.state.search.clear();
                 self.edits += 1;
@@ -650,10 +668,21 @@ impl App {
             }
             Action::OpenAncestor(depth) => {
                 let screen = self.screen();
-                // What a zip holds has no folders to climb out of: the path
-                // over it leads back to the folder it was opened from.
                 if screen == Screen::Archive {
-                    return self.back(now);
+                    let root_parts = std::path::Path::new(&self.state.archive_root)
+                        .components()
+                        .filter(|c| matches!(c, std::path::Component::Normal(_)))
+                        .count();
+                    let all: Vec<String> = std::path::Path::new(&self.state.archive.path)
+                        .components()
+                        .filter(|c| matches!(c, std::path::Component::Normal(_)))
+                        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                        .collect();
+                    if depth < root_parts {
+                        return self.back(now);
+                    }
+                    let into = all[root_parts..all.len().min(depth)].join("/");
+                    return self.archive_to(&into);
                 }
                 if let Some(path) = self.state.folder(screen).ancestor(depth) {
                     return vec![match screen {

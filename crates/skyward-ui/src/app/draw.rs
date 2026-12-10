@@ -311,10 +311,10 @@ impl App {
         if let Some((which, track)) = self.knob.take() {
             self.paint_knob(&t, f, which, track);
         }
-        let title = self.frame.as_ref().expect("rendered above").title;
-        let key = (title, self.state.dark);
-        if self.titles.as_ref().is_none_or(|(k, _, _)| *k != key) {
-            self.titles = Some((key, Blurs::new(widgets::big_title(&t, f, title)), Blurs::new(widgets::small_title(&t, f, title))));
+        let title = &self.frame.as_ref().expect("rendered above").title;
+        let key = (title.clone(), self.state.dark);
+        if self.titles.as_ref().is_none_or(|(k, _, _)| k != &key) {
+            self.titles = Some((key.clone(), Blurs::new(widgets::big_title(&t, f, title)), Blurs::new(widgets::small_title(&t, f, title))));
         }
         if let Some(fold) = self.frame.as_ref().and_then(|fr| fr.fold) {
             let key = (fold.hint, self.state.dark);

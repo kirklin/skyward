@@ -198,6 +198,13 @@ pub struct State {
     /// The entries of a zip being looked at, shown like a folder but held
     /// in the archive until someone asks for one of them.
     pub archive: Folder,
+    /// The zip whose entries `archive` shows, by its whole path and name.
+    pub archive_root: String,
+    pub archive_name: String,
+    /// The directory inside the zip being shown; empty at its top.
+    pub archive_dir: String,
+    /// Every directory of the zip and the entries directly inside it.
+    pub archive_tree: std::collections::BTreeMap<String, Vec<(String, u64, bool)>>,
     /// The folder of internal storage a file to install is chosen in, its
     /// path from the top of the storage.
     pub storage: Folder,
@@ -352,6 +359,10 @@ impl Default for State {
             held: None,
             files: Folder::new("/"),
             archive: Folder::new("/"),
+            archive_root: String::new(),
+            archive_name: String::new(),
+            archive_dir: String::new(),
+            archive_tree: std::collections::BTreeMap::new(),
             storage: Folder::new(""),
             usb_drive: None,
             drive: Folder::new(""),

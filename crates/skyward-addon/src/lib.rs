@@ -11,6 +11,7 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 pub mod wire;
@@ -31,6 +32,10 @@ pub const BUILT_IN: &str = "/system/skyward/module";
 
 /// The file each module's folder carries, saying what the module is.
 pub const MANIFEST: &str = "main.json";
+
+/// The most of a manifest Skyward reads. A file claiming more than this is
+/// not a module, and no import reads past it either.
+pub const MANIFEST_CAP: u64 = 256 * 1024;
 
 /// The interface this build of Skyward offers. A module written against
 /// another number is listed but not run: it would wait for words that never
@@ -712,10 +717,12 @@ pub fn inspect(at: &Path) -> Found {
 }
 
 fn read(at: PathBuf, builtin: bool) -> Found {
-    let text = match fs::read_to_string(at.join(MANIFEST)) {
-        Ok(text) => text,
-        Err(e) => return broken(at, format!("{MANIFEST} cannot be read: {e}"), builtin),
-    };
+    let mut text = String::new();
+    let read = fs::File::open(at.join(MANIFEST))
+        .and_then(|file| file.take(MANIFEST_CAP).read_to_string(&mut text));
+    if let Err(e) = read {
+        return broken(at, format!("{MANIFEST} cannot be read: {e}"), builtin);
+    }
     let manifest: Manifest = match serde_json::from_str(&text) {
         Ok(manifest) => manifest,
         Err(e) => return broken(at, format!("{MANIFEST} is not what a manifest is: {e}"), builtin),
@@ -1638,6 +1645,22 @@ mod tests {
         assert_eq!(quiet.wait(), 1_000, "a module saying nothing waits a second");
         assert!(quiet.topics.is_empty());
         assert!(quiet.requires().is_empty());
+    }
+
+    #[test]
+    fn a_manifest_is_read_only_as_far_as_it_may_be() {
+        let root = tempfile::tempdir().unwrap();
+        let at = root.path().join("huge");
+        fs::create_dir_all(&at).unwrap();
+        // The whole file is valid JSON, but its closing brace is past the
+        // cap: reading it whole would hide the limit this module relies on.
+        let text = format!(
+            "{{\"id\":\"huge\",\"name\":\"Huge\",\"api_version\":2,\"entry\":\"run.sh\"{}}}",
+            " ".repeat(MANIFEST_CAP as usize + 1)
+        );
+        fs::write(at.join(MANIFEST), text).unwrap();
+        fs::write(at.join("run.sh"), "#!/bin/sh\n").unwrap();
+        assert!(matches!(inspect(&at).state, State::Broken(_)), "a manifest past the cap is not a module");
     }
 
 }

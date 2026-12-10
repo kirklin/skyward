@@ -1078,6 +1078,9 @@ fn drawn(run: &Run, canvas: &mut Vec<u8>, seq: u64, rect: skyward_addon::wire::R
     use std::os::unix::fs::FileExt;
 
     let (file, shape) = run.channel.frames()?;
+    if !rect.fits(shape.width, shape.height) {
+        return None;
+    }
     let stride = shape.stride();
     let whole = stride * shape.height as usize;
     let base = skyward_addon::wire::FRAME_HEAD + skyward_addon::wire::slot_of(seq) * shape.slot();
@@ -1344,10 +1347,10 @@ fn serve(id: &str, ask: &str, caller: &Found, config: &std::collections::BTreeMa
 #[cfg(target_os = "android")]
 const STAGING: &str = "/data/media/0/Skyward/.staging";
 
-/// The most of a manifest that is read to see whether a package is a
-/// module: a file claiming to be one and holding more than this is not.
+/// The most of a manifest Skyward reads, whether it is looking at a zip or
+/// importing one. A file claiming more than this is not a module.
 #[cfg(target_os = "android")]
-const MANIFEST_CAP: u64 = 256 * 1024;
+const MANIFEST_CAP: u64 = skyward_addon::MANIFEST_CAP;
 
 /// What a zip is, so that opening one from a folder does the right thing.
 #[cfg(target_os = "android")]
@@ -1389,18 +1392,19 @@ pub fn package(path: &Path) -> Result<(PackageKind, Vec<ArchiveEntry>)> {
         .with_context(|| format!("read {}", path.display()))?;
     let mut entries = Vec::with_capacity(archive.len());
     let mut update = false;
+    let mut module = false;
     for index in 0..archive.len() {
         let name = archive.name_for_index(index).unwrap_or_default().to_string();
         let folder = name.ends_with('/');
-        // A module is what its manifest says. It is read within bounds,
-        // since a zip is not trusted with the recovery's memory, and it
-        // answers at once, since nothing else about the archive is needed.
+        // A module is what its manifest says, read within bounds. The whole
+        // directory is still walked, so a package holding both a manifest
+        // and an updater is named one way whatever order its entries have.
         if name == "main.json" || (name.ends_with("/main.json") && name.matches('/').count() == 1) {
             let mut entry = archive.by_index(index)?.take(MANIFEST_CAP);
             let mut text = String::new();
             let _ = entry.read_to_string(&mut text);
             if serde_json::from_str::<skyward_addon::Manifest>(&text).is_ok() {
-                return Ok((PackageKind::Module, Vec::new()));
+                module = true;
             }
         }
         if name == "payload.bin" || name.ends_with("updater-script") || name.ends_with("update-binary") {
@@ -1411,7 +1415,30 @@ pub fn package(path: &Path) -> Result<(PackageKind, Vec<ArchiveEntry>)> {
         let size = if folder { 0 } else { archive.by_index_raw(index).map(|entry| entry.size()).unwrap_or(0) };
         entries.push(ArchiveEntry { name, size, folder });
     }
+    if module {
+        return Ok((PackageKind::Module, Vec::new()));
+    }
     Ok((if update { PackageKind::Update } else { PackageKind::Archive }, entries))
+}
+
+/// Refuse a path that runs through a link already in `root`: a file must
+/// never be written through a link an earlier entry put down.
+#[cfg(target_os = "android")]
+fn refuse_links(root: &Path, at: &Path) -> Result<()> {
+    let rest = at.strip_prefix(root).unwrap_or(at);
+    let mut walk = root.to_path_buf();
+    for part in rest.components() {
+        walk.push(part);
+        match fs::symlink_metadata(&walk) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                bail!("{} is a link and cannot be written through", walk.display())
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e).with_context(|| format!("look at {}", walk.display())),
+        }
+    }
+    Ok(())
 }
 
 /// Take a zip apart in `staging`, in this process.
@@ -1428,6 +1455,9 @@ fn unpack_zip(path: &Path, staging: &Path) -> Result<()> {
 
     let file = fs::File::open(path).with_context(|| format!("open {}", path.display()))?;
     let mut archive = zip::ZipArchive::new(BufReader::new(file)).with_context(|| format!("read {}", path.display()))?;
+    // Links are put down only after every file has been written, so no
+    // later entry can follow one out of the staging folder.
+    let mut links: Vec<(PathBuf, String)> = Vec::new();
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index).with_context(|| format!("read file {index} of {}", path.display()))?;
         let name = entry.name().to_string();
@@ -1440,6 +1470,7 @@ fn unpack_zip(path: &Path, staging: &Path) -> Result<()> {
             "bad filename {name}"
         );
         let out = staging.join(&name);
+        refuse_links(staging, &out)?;
         if name.ends_with('/') {
             fs::create_dir_all(&out).with_context(|| format!("make {}", out.display()))?;
             continue;
@@ -1451,14 +1482,20 @@ fn unpack_zip(path: &Path, staging: &Path) -> Result<()> {
         if entry.unix_mode().is_some_and(|had| had & 0o170000 == 0o120000) {
             let mut target = String::new();
             entry.read_to_string(&mut target).with_context(|| format!("read link {name}"))?;
-            let _ = fs::remove_file(&out);
-            symlink(&target, &out).with_context(|| format!("link {} to {target}", out.display()))?;
-        } else {
-            let mut made = fs::File::create(&out).with_context(|| format!("make {}", out.display()))?;
-            io::copy(&mut entry, &mut made).with_context(|| format!("write {}", out.display()))?;
-            fs::set_permissions(&out, fs::Permissions::from_mode(mode))
-                .with_context(|| format!("set the mode of {}", out.display()))?;
+            links.push((out, target));
+            continue;
         }
+        let mut made = fs::File::create(&out).with_context(|| format!("make {}", out.display()))?;
+        io::copy(&mut entry, &mut made).with_context(|| format!("write {}", out.display()))?;
+        fs::set_permissions(&out, fs::Permissions::from_mode(mode))
+            .with_context(|| format!("set the mode of {}", out.display()))?;
+    }
+    for (out, target) in links {
+        if let Some(parent) = out.parent() {
+            fs::create_dir_all(parent).with_context(|| format!("make {}", parent.display()))?;
+        }
+        refuse_links(staging, &out)?;
+        symlink(&target, &out).with_context(|| format!("link {} to {target}", out.display()))?;
     }
     Ok(())
 }

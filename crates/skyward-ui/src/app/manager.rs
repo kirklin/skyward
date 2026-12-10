@@ -288,27 +288,87 @@ impl App {
         self.show_folder(Screen::Files, folder, files, listed);
     }
 
-    /// Show what a zip holds. The entries are rows like a folder's, but no
-    /// file was taken out: picking one shows its name, not its contents.
+    /// Show what a zip holds. The entries become a tree of the directories
+    /// they name, so a folder inside it can be opened without taking a
+    /// single file out of the archive.
     pub fn set_archive(&mut self, path: String, entries: Vec<(String, u64, bool)>, listed: i64) {
-        let rows = entries
-            .into_iter()
-            .map(|(full, size, folder)| {
-                let name = full.trim_end_matches('/').rsplit('/').next().unwrap_or(&full).to_string();
-                FileRow {
-                    name,
-                    kind: if folder { FileKind::Folder { items: None } } else { FileKind::File },
-                    size,
-                    modified: listed,
-                    mode: 0,
-                    uid: 0,
-                    gid: 0,
+        use std::collections::BTreeMap;
+
+        let split = |full: &str| match full.rsplit_once('/') {
+            Some((parent, name)) => (parent.to_string(), name.to_string()),
+            None => (String::new(), full.to_string()),
+        };
+        let mut tree: BTreeMap<String, Vec<(String, u64, bool)>> = BTreeMap::new();
+        tree.insert(String::new(), Vec::new());
+        for (full, size, folder) in entries {
+            let clean = full.trim_end_matches('/').to_string();
+            let (parent, name) = split(&clean);
+            tree.entry(parent).or_default().push((name, size, folder || full.ends_with('/')));
+            let mut walked = String::new();
+            for part in clean.split('/') {
+                if part.is_empty() {
+                    continue;
                 }
-            })
-            .collect();
-        self.show_folder(Screen::Archive, path, Ok(rows), listed);
+                walked = if walked.is_empty() { part.to_string() } else { format!("{walked}/{part}") };
+                tree.entry(walked.clone()).or_default();
+            }
+        }
+        // A directory named only by the files inside it still has a row.
+        let dirs: Vec<String> = tree.keys().filter(|dir| !dir.is_empty()).cloned().collect();
+        for dir in dirs {
+            let (parent, name) = split(&dir);
+            let items = tree.entry(parent).or_default();
+            if !items.iter().any(|(named, _, folder)| *folder && named == &name) {
+                items.push((name, 0, true));
+            }
+        }
+        for items in tree.values_mut() {
+            items.sort_by(|a, b| a.0.cmp(&b.0));
+        }
+        self.state.archive_root = path.clone();
+        self.state.archive_name = crate::app::file_name(&path).unwrap_or(path);
+        self.state.archive.listed = listed;
+        self.state.archive_dir = String::new();
+        self.state.archive_tree = tree;
+        self.show_archive_dir();
         self.open(Screen::Archive);
         self.refresh();
+    }
+
+    /// Put the directory `dir` of the zip on the archive page, keeping how
+    /// far the directory left was scrolled for the way back.
+    pub(super) fn archive_to(&mut self, dir: &str) -> Vec<Effect> {
+        if !self.state.archive_tree.contains_key(dir) {
+            return Vec::new();
+        }
+        let scroll = self.top().1;
+        self.state.archive.leave(scroll);
+        self.state.archive_dir = dir.to_string();
+        self.show_archive_dir();
+        Vec::new()
+    }
+
+    /// Build the folder the archive page shows from the tree and directory
+    /// it now holds.
+    fn show_archive_dir(&mut self) {
+        let dir = self.state.archive_dir.clone();
+        let listed = self.state.archive.listed;
+        let root = self.state.archive_root.clone();
+        let rows = self.state.archive_tree.get(&dir).cloned().unwrap_or_default();
+        let rows = rows
+            .into_iter()
+            .map(|(name, size, folder)| FileRow {
+                name,
+                kind: if folder { FileKind::Folder { items: None } } else { FileKind::File },
+                size,
+                modified: listed,
+                mode: 0,
+                uid: 0,
+                gid: 0,
+            })
+            .collect();
+        let path = if dir.is_empty() { root } else { format!("{root}/{dir}") };
+        self.show_folder(Screen::Archive, path, Ok(rows), listed);
     }
 
     /// The runtime listed a folder of `place` at `listed`, its path from
@@ -829,9 +889,15 @@ mod tests {
         app.set_archive("/sdcard/a.zip".into(), vec![("res/".into(), 0, true), ("res/a.txt".into(), 12, false)], LISTED);
         assert_eq!(app.screen(), Screen::Archive);
         assert_eq!(app.state.archive.path, "/sdcard/a.zip");
-        assert_eq!(app.state.archive.entries.as_ref().map(|e| e.len()), Ok(2));
+        assert_eq!(app.frame(&f, &i).title, "a.zip");
+        assert_eq!(app.state.archive.entries.as_ref().map(|e| e.len()), Ok(1));
+        assert_eq!(tap(&mut app, &f, &i, Action::ArchiveEntry(0)), Vec::new());
+        assert_eq!(app.state.archive_dir, "res");
+        assert_eq!(app.state.archive.entries.as_ref().map(|e| e[0].name.as_str()), Ok("a.txt"));
         app.key(Key::Back, 1000);
-        assert_eq!(app.screen(), Screen::Files, "the folder it was opened from is back");
+        assert_eq!(app.state.archive_dir, "", "back from a folder inside the zip stays in it");
+        app.key(Key::Back, 1000);
+        assert_eq!(app.screen(), Screen::Files, "back from the zip's top is the folder it was opened from");
     }
 
     #[test]
@@ -882,7 +948,7 @@ mod tests {
         app.compose(&mut c, &f, &i, "12:00", 0);
         app.file_job_ended(JobEnd::Stopped, 0);
         app.compose(&mut c, &f, &i, "12:00", 16);
-        assert_eq!(app.titles.as_ref().map(|((title, _), _, _)| *title), Some("复制未完成"));
+        assert_eq!(app.titles.as_ref().map(|((title, _), _, _)| title.as_str()), Some("复制未完成"));
     }
 
     #[test]

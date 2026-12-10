@@ -830,8 +830,15 @@ fn flash_image(ctx: &mut Context, image: &Image, file_name: Option<&str>) -> Res
             if [skyward_systems::store::BOOT, skyward_systems::store::INIT_BOOT].contains(&partition.as_str()) {
                 installed_boot_set()?;
             }
+            let kept = match partition == skyward_systems::store::BOOT && !image::device(dir, "recovery", Slot::A).exists() {
+                true => hold(ctx, slot)?,
+                false => None,
+            };
             let devices: Vec<_> = slots.iter().map(|&slot| image::device(dir, &partition, slot)).collect();
             write_unmounted(ctx, &mut file, layout, &devices)?;
+            if let Some(kept) = &kept {
+                reflash(ctx, kept, skyward_vab::boot::next_slot().context("ask which slot starts next"));
+            }
         }
         Place::Single => {
             ensure!(slots.is_empty(), "{partition} is in no slot, and was sent to {slots:?}");

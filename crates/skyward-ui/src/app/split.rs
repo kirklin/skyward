@@ -243,20 +243,22 @@ impl App {
     /// Theme formatted for the left navigation sidebar width.
     pub(super) fn sidebar_theme(&self) -> Theme {
         let sw = self.split.as_ref().map_or(self.w, |sp| sp.sidebar_w);
-        if self.state.dark {
+        let t = if self.state.dark {
             Theme::dark(sw, self.h, self.px_per_dp)
         } else {
             Theme::light(sw, self.h, self.px_per_dp)
-        }
+        };
+        t.with_status_inset(self.status_inset)
     }
 
     /// Theme formatted for the full display width (status bar, toast, charging).
     pub(super) fn full_theme(&self) -> Theme {
-        if self.state.dark {
+        let t = if self.state.dark {
             Theme::dark(self.w, self.h, self.px_per_dp)
         } else {
             Theme::light(self.w, self.h, self.px_per_dp)
-        }
+        };
+        t.with_status_inset(self.status_inset)
     }
 
     /// Which home sidebar item corresponds to the currently active detail tree.

@@ -48,6 +48,8 @@ mod waveform;
 mod wipe;
 #[cfg(target_os = "android")]
 mod wlan;
+#[cfg(target_os = "android")]
+mod watchdog;
 
 #[derive(Parser)]
 #[command(name = "skyward", version, about = "Skyward recovery")]

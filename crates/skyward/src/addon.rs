@@ -725,6 +725,27 @@ pub struct Session {
     socket: Arc<AtomicI32>,
 }
 
+/// Whether the process group leader is still the process we started. A
+/// pidfd keeps a reused PID from being mistaken for the old module.
+#[cfg(target_os = "android")]
+fn module_alive(pid: i32) -> bool {
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0) };
+    if fd >= 0 {
+        unsafe { libc::close(fd as libc::c_int) };
+        return true;
+    }
+    matches!(io::Error::last_os_error().raw_os_error(), Some(libc::ENOSYS) | Some(libc::EINVAL))
+        && unsafe { libc::kill(pid, 0) == 0 }
+}
+
+/// Stop the group a module ran in, and only that group.
+#[cfg(target_os = "android")]
+pub(crate) fn kill_module_group(pid: i32) {
+    if pid > 0 && module_alive(pid) {
+        unsafe { libc::kill(-pid, libc::SIGKILL) };
+    }
+}
+
 #[cfg(target_os = "android")]
 impl Session {
     /// Run the module called `id`, telling the page what it prints.
@@ -781,19 +802,19 @@ impl Session {
         if pid <= 0 {
             return;
         }
+        let live = Arc::clone(&self.pid);
         std::thread::spawn(move || {
             std::thread::sleep(STOP_GRACE);
-            unsafe { libc::kill(-pid, libc::SIGKILL) };
+            if live.load(Ordering::SeqCst) == pid {
+                kill_module_group(pid);
+            }
         });
     }
 
     /// Stop it where it stands, with no time to finish: for a page that is
     /// being left, where nothing waits for it.
     fn kill(&self) {
-        let pid = self.pid.load(Ordering::SeqCst);
-        if pid > 0 {
-            let _ = unsafe { libc::kill(-pid, libc::SIGKILL) };
-        }
+        kill_module_group(self.pid.load(Ordering::SeqCst));
     }
 }
 
@@ -804,6 +825,12 @@ impl Drop for Session {
         // now: what is dropped is not waited for.
         self.stopping.store(true, Ordering::SeqCst);
         self.kill();
+        // The page held a duplicate of the socket: close it here, after
+        // every send is done, so its number cannot be reused underneath one.
+        let socket = self.socket.swap(0, Ordering::SeqCst);
+        if socket > 0 {
+            unsafe { libc::close(socket) };
+        }
     }
 }
 
@@ -939,11 +966,18 @@ fn telling(
         }
     };
     pid.store(started.pid() as i32, Ordering::SeqCst);
-    socket.store(started.channel.socket, Ordering::SeqCst);
-    if stopping.load(Ordering::SeqCst) {
-        let _ = unsafe { libc::kill(-(started.pid() as i32), libc::SIGKILL) };
-    }
+    // Let the watchdog know this group is live, so a module that starves the
+    // main loop can still be stopped from outside it.
+    crate::watchdog::guard(started.pid() as i32);
     let talk = started.channel.socket;
+    // The run closes its own descriptor when it ends. The page keeps a
+    // duplicate pointing at the same socket, so a late send fails harmlessly
+    // instead of going to an unrelated file that reused the number.
+    let held = unsafe { libc::dup(talk) };
+    socket.store(if held >= 0 { held } else { 0 }, Ordering::SeqCst);
+    if stopping.load(Ordering::SeqCst) {
+        kill_module_group(started.pid() as i32);
+    }
     let topics = found.manifest.as_ref().map(|manifest| manifest.topics.clone()).unwrap_or_default();
     talkers().push((found.name().to_string(), talk, topics));
     let mut canvas: Vec<u8> = Vec::new();
@@ -1029,7 +1063,11 @@ fn telling(
             }
         }
     }
+    // Remember the pid before wait() consumes `started`, so the watchdog
+    // can be told this group is no longer live.
+    let ended_pid = started.pid() as i32;
     let status = started.wait();
+    crate::watchdog::unguard(ended_pid);
     let left = if picture.is_file() {
         Some(fs::read(&picture).map_err(|e| format!("{e}")))
     } else if kept.is_file() {
@@ -1045,7 +1083,7 @@ fn telling(
         tell.tell(Telling::Line(format!("{e:#}")));
     }
     talkers().retain(|(who, _, _)| who != found.name());
-    socket.store(0, Ordering::SeqCst);
+    pid.store(0, Ordering::SeqCst);
     tell.tell(Telling::Ended(code));
 }
 

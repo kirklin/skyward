@@ -1356,8 +1356,15 @@ pub fn run(cfg: &DeviceConfig, programs: &[Service], font: &Path, mono: &Path, r
     // A uevent may be a charger or a computer attached or taken away: the
     // battery is read at once, and the phone stays awake until it is.
     let uevents = uevent::Listener::open()?;
+    // Last resort: if a module starves this loop, a thread outside it kills
+    // the module groups so the recovery comes back. Normal stops still go
+    // through the page and give the module time to close what it opened.
+    #[cfg(target_os = "android")]
+    crate::watchdog::start(monotonic_ms, addon::kill_module_group);
     loop {
         pages.turn(&sleeper, &uevents)?;
+        #[cfg(target_os = "android")]
+        crate::watchdog::beat(monotonic_ms());
     }
 }
 

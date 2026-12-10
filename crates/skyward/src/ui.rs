@@ -1349,6 +1349,11 @@ fn job_end(end: filework::End) -> JobEnd {
 /// are the phone's own that the recovery keeps running: the
 /// configuration's, and those the phone's partitions name for its keys.
 pub fn run(cfg: &DeviceConfig, programs: &[Service], font: &Path, mono: &Path, request: bcb::Request, start: Screen, dump: Option<&Path>) -> Result<()> {
+    // The gallery walks shared storage and would index the icons inside every
+    // module's rootfs as the owner's photos. Mark the module folder once, at
+    // startup, so no module author has to think about this.
+    #[cfg(target_os = "android")]
+    crate::addon::hide_modules_from_media();
     let mut pages = Pages::open(cfg, programs, font, mono, request, start, dump)?;
     pages.begin()?;
     // The phone sleeps while its screen is off and nothing needs it awake.

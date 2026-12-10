@@ -1627,6 +1627,23 @@ pub fn import(path: &Path) -> Result<(String, Imported)> {
     Ok((id, outcome))
 }
 
+/// Keep modules out of the phone's media scanner. A module rootfs can carry
+/// thousands of icons and wallpapers, which the gallery otherwise indexes as
+/// the owner's pictures. One marker at the top of the module folder hides the
+/// whole tree. Only Skyward's own module folder is touched: the owner's
+/// downloads, photos and packages elsewhere stay exactly as they were.
+#[cfg(target_os = "android")]
+pub(crate) fn hide_modules_from_media() {
+    use std::fs;
+    let at = std::path::Path::new(skyward_addon::AT);
+    if at.is_dir() {
+        let marker = at.join(".nomedia");
+        if !marker.exists() {
+            let _ = fs::write(&marker, b"");
+        }
+    }
+}
+
 /// Where a module put aside by an import waits until the new one is in
 /// place: below the recovery's own temporary folder, so that it is not found
 /// as a module while it waits.

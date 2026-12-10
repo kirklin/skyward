@@ -91,6 +91,8 @@ pub use wlan::*;
 /// The pages of the recovery.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
+    /// What a zip holds, listed without taking any of it out.
+    Archive,
     Decrypt,
     Home,
     Settings,
@@ -377,6 +379,8 @@ pub enum Action {
     ClearSearch,
     /// Leave the search, by the round button beside its field.
     CloseSearch,
+    /// Do nothing: a row that is there to be read, not touched.
+    Nothing,
     /// Open the file manager's entry at this place in the folder: a folder
     /// to look in, a text file to edit, or what can be done with any other.
     OpenEntry(usize),

@@ -527,6 +527,7 @@ impl App {
                     return vec![Effect::TermInput(bytes)];
                 }
             }
+            Action::Nothing => {}
             Action::ClearSearch => {
                 self.state.search.clear();
                 self.edits += 1;

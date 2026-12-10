@@ -3125,18 +3125,18 @@ impl Pages<'_> {
                         self.installer = Some(Installer::open(in_place(Place::Storage, &path), detach(self.programs.to_vec()), install_options(&self.app))?);
                     }
                     Ok(addon::PackageKind::Archive) => {
-                        let at = Path::new(&path);
-                        let stem = at.file_stem().map_or_else(|| "archive".to_string(), |s| s.to_string_lossy().into_owned());
-                        let into = at.with_file_name(&stem);
-                        match addon::unpack_to(at, &into) {
-                            Ok(()) => {
-                                let shown = into.to_string_lossy().into_owned();
-                                self.app.take_settings(None, None);
-                                return Ok(vec![Effect::ReadDir(shown)]);
+                        // Show what the archive holds, without taking any of
+                        // it out: an ordinary zip is looked at here, not
+                        // installed or unpacked onto the storage.
+                        match addon::archive_entries(Path::new(&path)) {
+                            Ok(entries) => {
+                                let rows = entries.into_iter().map(|entry| (entry.name, entry.size, entry.folder)).collect();
+                                self.app.set_archive(path.clone(), rows);
                             }
                             Err(e) => {
-                                skyward_sys::kmsg(&format!("unpack {path}: {e:#}"))?;
-                                self.app.addon_failed(stem, format!("unzip: {e:#}"));
+                                skyward_sys::kmsg(&format!("read {path}: {e:#}"))?;
+                                let name = Path::new(&path).file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());
+                                self.app.addon_failed(name, format!("unzip: {e:#}"));
                             }
                         }
                     }

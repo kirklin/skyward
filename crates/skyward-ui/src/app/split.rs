@@ -20,6 +20,7 @@ pub(super) fn sidebar_section(screen: Screen, restore_job: bool) -> Option<Scree
         Screen::Wipe | Screen::Erase => Some(Screen::Wipe),
         Screen::Advanced
         | Screen::Files
+        | Screen::Archive
         | Screen::FileInfo
         | Screen::Picture
         | Screen::Permissions

@@ -195,6 +195,9 @@ pub struct State {
     pub held: Option<Action>,
     /// The folder the file manager shows.
     pub files: Folder,
+    /// The entries of a zip being looked at, shown like a folder but held
+    /// in the archive until someone asks for one of them.
+    pub archive: Folder,
     /// The folder of internal storage a file to install is chosen in, its
     /// path from the top of the storage.
     pub storage: Folder,
@@ -348,6 +351,7 @@ impl Default for State {
             layer: Layer::Letters,
             held: None,
             files: Folder::new("/"),
+            archive: Folder::new("/"),
             storage: Folder::new(""),
             usb_drive: None,
             drive: Folder::new(""),
@@ -405,6 +409,7 @@ impl State {
     pub fn folder(&self, screen: Screen) -> &Folder {
         match screen {
             Screen::Files => &self.files,
+            Screen::Archive => &self.archive,
             Screen::Choose(Place::Storage) => &self.storage,
             Screen::Choose(Place::UsbDrive) => &self.drive,
             other => unreachable!("{other:?} lists no folder"),
@@ -414,6 +419,7 @@ impl State {
     pub(super) fn folder_mut(&mut self, screen: Screen) -> &mut Folder {
         match screen {
             Screen::Files => &mut self.files,
+            Screen::Archive => &mut self.archive,
             Screen::Choose(Place::Storage) => &mut self.storage,
             Screen::Choose(Place::UsbDrive) => &mut self.drive,
             other => unreachable!("{other:?} lists no folder"),

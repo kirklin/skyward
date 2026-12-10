@@ -288,6 +288,29 @@ impl App {
         self.show_folder(Screen::Files, folder, files, listed);
     }
 
+    /// Show what a zip holds. The entries are rows like a folder's, but no
+    /// file was taken out: picking one shows its name, not its contents.
+    pub fn set_archive(&mut self, path: String, entries: Vec<(String, u64, bool)>) {
+        let rows = entries
+            .into_iter()
+            .map(|(full, size, folder)| {
+                let name = full.trim_end_matches('/').rsplit('/').next().unwrap_or(&full).to_string();
+                FileRow {
+                    name,
+                    kind: if folder { FileKind::Folder { items: None } } else { FileKind::File },
+                    size,
+                    modified: 0,
+                    mode: 0,
+                    uid: 0,
+                    gid: 0,
+                }
+            })
+            .collect();
+        self.show_folder(Screen::Archive, path, Ok(rows), 0);
+        self.open(Screen::Archive);
+        self.refresh();
+    }
+
     /// The runtime listed a folder of `place` at `listed`, its path from
     /// the place's top, or could not: it becomes the folder shown to choose
     /// a file to install in, with what it holds that may be installed.
@@ -772,15 +795,11 @@ mod tests {
     }
 
     #[test]
-    fn a_package_or_an_image_opened_in_the_file_manager_installs_and_another_is_chosen_there() {
+    fn a_zip_opened_in_the_file_manager_is_listed_and_an_image_installs() {
         let (f, i) = (fonts(), info());
         let mut app = in_sdcard(&f, &i);
-        assert_eq!(tap(&mut app, &f, &i, Action::OpenEntry(1)), vec![Effect::InstallPath("/sdcard/a.zip".into())]);
-        assert_eq!((app.screen(), app.state.source), (Screen::Installing, Source::Opened { drive: false }));
-        assert_eq!(app.state.package_name.as_deref(), Some("a.zip"), "the page names the file");
-        app.install(Event::Finished(Outcome::Refused(Refusal::Unknown)), 0);
-        tap_at(&mut app, &f, &i, Action::Back, 1000);
-        assert_eq!((app.screen(), &app.state.install), (Screen::Files, &Install::Idle), "another file is chosen where this one was");
+        assert_eq!(tap(&mut app, &f, &i, Action::OpenEntry(1)), vec![Effect::OpenZip("/sdcard/a.zip".into())], "a zip is listed, not taken out");
+        assert_eq!(app.screen(), Screen::Files, "the page of what it holds is drawn once the runtime lists it");
         let drive = format!("{USB_DRIVE}/ROMs");
         app.set_files(drive.clone(), Ok(vec![entry("boot.img", FileKind::File)]), LISTED);
         assert_eq!(tap_at(&mut app, &f, &i, Action::OpenEntry(0), 2000), vec![Effect::InstallPath(format!("{drive}/boot.img"))]);
@@ -791,12 +810,25 @@ mod tests {
     fn a_file_opened_as_an_install_ends_waits_for_it() {
         let (f, i) = (fonts(), info());
         let mut app = in_sdcard(&f, &i);
+        app.set_files("/sdcard".into(), Ok(vec![entry("DCIM", folder(2)), entry("boot.img", FileKind::File)]), LISTED);
         tap(&mut app, &f, &i, Action::OpenEntry(1));
         app.install(Event::Image { kind: ImageKind::Dtbo, size: 1 << 20, partitions: slotted(&["dtbo"]) }, 0);
         assert_eq!(app.key(Key::Back, 1000), vec![Effect::Cancel]);
         assert_eq!(app.screen(), Screen::Files);
         assert!(tap_at(&mut app, &f, &i, Action::OpenEntry(1), 2000).is_empty());
         assert_eq!(toast(&app), Some("上一次安装尚未结束，请稍后再试"));
+    }
+
+    #[test]
+    fn a_zip_listed_for_preview_keeps_its_entries_and_back_returns_to_the_folder() {
+        let (f, i) = (fonts(), info());
+        let mut app = in_sdcard(&f, &i);
+        app.set_archive("/sdcard/a.zip".into(), vec![("res/".into(), 0, true), ("res/a.txt".into(), 12, false)]);
+        assert_eq!(app.screen(), Screen::Archive);
+        assert_eq!(app.state.archive.path, "/sdcard/a.zip");
+        assert_eq!(app.state.archive.entries.as_ref().map(|e| e.len()), Ok(2));
+        app.key(Key::Back, 1000);
+        assert_eq!(app.screen(), Screen::Files, "the folder it was opened from is back");
     }
 
     #[test]

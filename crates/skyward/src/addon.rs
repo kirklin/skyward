@@ -1381,15 +1381,35 @@ pub fn package_kind(path: &Path) -> Result<PackageKind> {
     Ok(if update { PackageKind::Update } else { PackageKind::Archive })
 }
 
-/// Take every file of a zip out into `into` where the owner found it.
-///
-/// A plain archive is neither a module nor an update: the files in it are
-/// wanted as files. They go into a folder named for the zip, beside it, and
-/// the file manager opens that folder so what came out can be seen.
+/// One entry of a zip, as the page shows it.
 #[cfg(target_os = "android")]
-pub fn unpack_to(path: &Path, into: &Path) -> Result<()> {
-    fs::create_dir_all(into).with_context(|| format!("make {}", into.display()))?;
-    unpack_zip(path, into)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArchiveEntry {
+    /// The name as the archive keeps it, with its folders.
+    pub name: String,
+    /// Bytes the file holds when it is taken out.
+    pub size: u64,
+    /// A folder, which holds no data of its own.
+    pub folder: bool,
+}
+
+/// What a zip holds, read from its central directory alone.
+///
+/// Nothing is taken out: the names and sizes live in the directory at the
+/// end of the archive, so even one holding a whole browser is read in a
+/// moment without touching a single file's data.
+#[cfg(target_os = "android")]
+pub fn archive_entries(path: &Path) -> Result<Vec<ArchiveEntry>> {
+    let file = fs::File::open(path).with_context(|| format!("open {}", path.display()))?;
+    let mut archive = zip::ZipArchive::new(file).with_context(|| format!("read {}", path.display()))?;
+    let mut entries = Vec::with_capacity(archive.len());
+    for index in 0..archive.len() {
+        let name = archive.name_for_index(index).unwrap_or_default().to_string();
+        let folder = name.ends_with('/');
+        let size = if folder { 0 } else { archive.by_index(index).map(|entry| entry.size()).unwrap_or(0) };
+        entries.push(ArchiveEntry { name, size, folder });
+    }
+    Ok(entries)
 }
 
 /// Take a zip apart in `staging`, in this process.

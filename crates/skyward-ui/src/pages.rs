@@ -85,6 +85,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::BackupJob => backup_job(cx),
         Screen::Advanced => advanced(cx),
         Screen::Files => files(cx),
+        Screen::Archive => archive(cx),
         Screen::FileInfo => file_info(cx),
         Screen::Permissions => permissions(cx),
         Screen::Editor => editor(cx),
@@ -2762,6 +2763,21 @@ pub fn files(cx: &Ctx) -> Frame {
     let button = Some((widgets::Glyph::Terminal, Action::TerminalHere));
     let root = l.pick(texts::files::ROOT);
     Frame { dock, button, ..listing(cx, &s.files, root, None, l.pick(texts::files::NONE), Action::OpenEntry, l.pick(texts::page::FILES)) }
+}
+
+/// What a zip holds, listed as a folder is: no file has been taken out,
+/// so a row here is only a name and a size to look at.
+pub fn archive(cx: &Ctx) -> Frame {
+    let l = cx.state.lang;
+    listing(
+        cx,
+        &cx.state.archive,
+        l.pick(texts::files::ROOT),
+        None,
+        l.pick(texts::files::NONE),
+        |_| Action::Nothing,
+        l.pick(texts::page::FILES),
+    )
 }
 
 /// A place's folders and the files in them that can be installed, to

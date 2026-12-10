@@ -1344,6 +1344,55 @@ fn serve(id: &str, ask: &str, caller: &Found, config: &std::collections::BTreeMa
 #[cfg(target_os = "android")]
 const STAGING: &str = "/data/media/0/Skyward/.staging";
 
+/// Take a zip apart in `staging`, in this process.
+///
+/// A browser package carries more than fourteen thousand files, many of
+/// them links. Starting another program to unpack it depends on that
+/// program's name being found and its domain being able to write here;
+/// doing it here needs neither. A link is made as a link, which a rootfs
+/// needs to run, rather than as a file holding the link's target.
+#[cfg(target_os = "android")]
+fn unpack_zip(path: &Path, staging: &Path) -> Result<()> {
+    use std::io::Read;
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    let file = fs::File::open(path).with_context(|| format!("open {}", path.display()))?;
+    let mut archive = zip::ZipArchive::new(BufReader::new(file)).with_context(|| format!("read {}", path.display()))?;
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).with_context(|| format!("read file {index} of {}", path.display()))?;
+        let name = entry.name().to_string();
+        // Names out of an archive are never paths to trust.
+        anyhow::ensure!(
+            !name.is_empty()
+                && !name.starts_with('/')
+                && !name.contains('\\')
+                && !name.split('/').any(|part| part == ".."),
+            "bad filename {name}"
+        );
+        let out = staging.join(&name);
+        if name.ends_with('/') {
+            fs::create_dir_all(&out).with_context(|| format!("make {}", out.display()))?;
+            continue;
+        }
+        if let Some(parent) = out.parent() {
+            fs::create_dir_all(parent).with_context(|| format!("make {}", parent.display()))?;
+        }
+        let mode = entry.unix_mode().unwrap_or(0o644) & 0o777;
+        if entry.unix_mode().is_some_and(|had| had & 0o170000 == 0o120000) {
+            let mut target = String::new();
+            entry.read_to_string(&mut target).with_context(|| format!("read link {name}"))?;
+            let _ = fs::remove_file(&out);
+            symlink(&target, &out).with_context(|| format!("link {} to {target}", out.display()))?;
+        } else {
+            let mut made = fs::File::create(&out).with_context(|| format!("make {}", out.display()))?;
+            io::copy(&mut entry, &mut made).with_context(|| format!("write {}", out.display()))?;
+            fs::set_permissions(&out, fs::Permissions::from_mode(mode))
+                .with_context(|| format!("set the mode of {}", out.display()))?;
+        }
+    }
+    Ok(())
+}
+
 /// Put the package at `path` beside the recovery as a module, named by what
 /// it calls itself: taken apart in a folder of its own first, looked at
 /// there, and moved into place only once it says what it is.
@@ -1353,33 +1402,23 @@ pub fn import(path: &Path) -> Result<(String, Imported)> {
     let _ = std::fs::remove_dir_all(staging);
     std::fs::create_dir_all(staging).with_context(|| format!("make {}", staging.display()))?;
     let zipped = path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("zip"));
-    let (tool, args): (&str, Vec<&std::ffi::OsStr>) = if zipped {
-        ("unzip", vec!["-o".as_ref(), "-q".as_ref(), path.as_os_str(), "-d".as_ref(), staging.as_os_str()])
+    if zipped {
+        unpack_zip(path, staging)?;
     } else {
-        ("tar", vec!["xzf".as_ref(), path.as_os_str(), "-C".as_ref(), staging.as_os_str()])
-    };
-    // Keep what the unpacker said: an exit status alone leaves no way to
-    // tell a broken archive from a file it could not write. A package that
-    // fails here has already been refused, so nothing is left behind but
-    // the staging folder, which is cleared on the next attempt.
-    let done = Command::new(tool)
-        .args(&args)
-        .output()
-        .with_context(|| format!("take {tool} to {}", path.display()))?;
-    if !done.status.success() {
-        let mut said = String::from_utf8_lossy(&done.stderr).trim().to_string();
-        if said.is_empty() {
-            said = String::from_utf8_lossy(&done.stdout).trim().to_string();
+        // Keep what the unpacker said: an exit status alone leaves no way
+        // to tell a broken archive from a file it could not write.
+        let args: Vec<&std::ffi::OsStr> = vec!["xzf".as_ref(), path.as_os_str(), "-C".as_ref(), staging.as_os_str()];
+        let done = Command::new("tar")
+            .args(&args)
+            .output()
+            .with_context(|| format!("take tar to {}", path.display()))?;
+        if !done.status.success() {
+            let mut said = String::from_utf8_lossy(&done.stderr).trim().to_string();
+            if said.is_empty() {
+                said = String::from_utf8_lossy(&done.stdout).trim().to_string();
+            }
+            bail!("tar ended with {}: {}", done.status, if said.is_empty() { "no reason given" } else { &said });
         }
-        if said.len() > 600 {
-            said = format!("...{}", &said[said.len() - 600..]);
-        }
-        bail!(
-            "{} ended with {}: {}",
-            tool,
-            done.status,
-            if said.is_empty() { "no reason given" } else { &said }
-        );
     }
     // A package may hold its module at the top or wrap it in one folder.
     let mut at = staging.to_path_buf();
@@ -1396,11 +1435,15 @@ pub fn import(path: &Path) -> Result<(String, Imported)> {
     // recovery: an archive may carry a link that leads out of the module's
     // folder, or a path that climbs above it, and neither is put where a
     // module's whole world is its own folder.
-    safe_tree(&at)?;
     let found = skyward_addon::inspect(&at);
     if let skyward_addon::State::Broken(why) = &found.state {
         bail!("{why}");
     }
+    // A module carrying a rootfs is a whole filesystem: links are how one
+    // names its programs, and they stay inside that world once entered.
+    // Anywhere else a module still may not carry a link.
+    let rootfs = found.manifest.as_ref().is_some_and(|manifest| manifest.rootfs_dir().is_some());
+    safe_tree(&at, rootfs)?;
     let id = found.name().to_string();
     let brought = found.manifest.as_ref().map_or_else(String::new, |manifest| manifest.version.clone());
     let into = Path::new(skyward_addon::AT).join(&id);
@@ -1463,22 +1506,45 @@ pub enum Imported {
 /// archive that reaches outside the folder it is unpacked into is refused
 /// before any of it is moved beside the recovery.
 #[cfg(target_os = "android")]
-fn safe_tree(root: &Path) -> Result<()> {
-    let entries = fs::read_dir(root).with_context(|| format!("read {}", root.display()))?;
-    for entry in entries.filter_map(|entry| entry.ok()) {
-        let at = entry.path();
-        let kind = entry.file_type().with_context(|| format!("know {}", at.display()))?;
-        anyhow::ensure!(!kind.is_symlink(), "{} is a link, which a module may not carry", at.display());
-        anyhow::ensure!(
-            kind.is_dir() || kind.is_file(),
-            "{} is neither a file nor a folder",
-            at.display()
-        );
-        if kind.is_dir() {
-            safe_tree(&at)?;
+fn safe_tree(root: &Path, links_ok: bool) -> Result<()> {
+    fn walk(root: &Path, at: &Path, links_ok: bool) -> Result<()> {
+        let entries = fs::read_dir(at).with_context(|| format!("read {}", at.display()))?;
+        for entry in entries.filter_map(|entry| entry.ok()) {
+            let at = entry.path();
+            let kind = entry.file_type().with_context(|| format!("know {}", at.display()))?;
+            if kind.is_symlink() {
+                anyhow::ensure!(links_ok, "{} is a link, which a module may not carry", at.display());
+                // An absolute target is inside the rootfs once it is
+                // entered; a relative one is followed from here and must
+                // not climb above the root it lives in.
+                let target = fs::read_link(&at).with_context(|| format!("read link {}", at.display()))?;
+                if !target.is_absolute() {
+                    let below = at.strip_prefix(root).unwrap_or(&at);
+                    let mut level = below.components().count() as i32 - 1;
+                    for part in target.components() {
+                        match part {
+                            std::path::Component::CurDir => {}
+                            std::path::Component::ParentDir => level -= 1,
+                            std::path::Component::Normal(_) => level += 1,
+                            _ => bail!("{} leads out of the module", at.display()),
+                        }
+                    }
+                    anyhow::ensure!(level >= 0, "{} leads out of the module", at.display());
+                }
+                continue;
+            }
+            anyhow::ensure!(
+                kind.is_dir() || kind.is_file(),
+                "{} is neither a file nor a folder",
+                at.display()
+            );
+            if kind.is_dir() {
+                walk(root, &at, links_ok)?;
+            }
         }
+        Ok(())
     }
-    Ok(())
+    walk(root, root, links_ok)
 }
 
 /// Take the module called `id` away, whole folder and all.

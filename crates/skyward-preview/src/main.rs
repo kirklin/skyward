@@ -465,7 +465,7 @@ fn main() -> Result<()> {
     let adding = |app: &mut App, name: &str, security: Security, field: Field, choosing: bool| {
         app.state.adding = Some(Adding { name: name.into(), security, field, choosing });
     };
-    let pages: [PageShot; 189] = [
+    let pages: [PageShot; 190] = [
         ("11-install-light-locked", Screen::Install, false, &|app| {
             app.state.data = Data::Locked { user: 0, keys: Keys::Digits, checking: false };
         }),
@@ -1072,6 +1072,12 @@ fn main() -> Result<()> {
             app.data_failed("android.hardware.security.keymint.IKeyMintDevice/default is not running".into())
         }),
         ("91-wipe-light-all", Screen::Wipe, false, &|app| app.state.wipe[0] = true),
+        ("91-wipe-light-backups-second-system", Screen::Wipe, false, &|app| {
+            app.state.dual_boot = true;
+            app.set_systems(Ok(two_systems()));
+            app.set_backups(backups.clone());
+            app.state.wipe[2] = true;
+        }),
         ("92-wipe-dark-parts-cache", Screen::Wipe, true, &|app| {
             app.state.cache_partition = true;
             app.state.phone_logs = 7;

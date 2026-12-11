@@ -847,11 +847,22 @@ reset = "Fabrika ayarlarına sıfırla"
 all = "Tüm veriler"
 everything = "Her şey"
 stays = "Sistem ve yüklü güncellemeler kalır. Sonrasında telefonun yeniden kurulması gerekir."
+second_system = "İkinci sistem {name} data bölümünde tutulur ve o da kaldırılır."
+keep_backups = "Yedekleri koru"
 note = "Uygulama verilerini veya uygulama önbelleklerini temizlemek için önce data bölümünün şifresi çözülmelidir. Temizlenenler geri getirilemez."
+
+[wipe.backups_go]
+one = "Dahili depolamadaki {n} yedek de ({size}) temizlenir. Onu korumak için önce Skyward/backups klasörünü bir bilgisayara veya USB belleğe kopyalayın."
+other = "Dahili depolamadaki {n} yedek de ({size}) temizlenir. Onları korumak için önce Skyward/backups klasörünü bir bilgisayara veya USB belleğe kopyalayın."
+
+[wipe.backups_kept]
+one = "Skyward/backups içinde {n} yedek, {size}"
+other = "Skyward/backups içinde {n} yedek, {size}"
 
 [wipe.what]
 app_data = "/data/data, /data/user, /data/user_de ile dahili depolamadaki Android/data ve Android/media. Uygulamalar ilk yüklendikleri duruma döner"
-media = "/data/media: /sdcard içindeki fotoğraflar, videolar ve dosyalar"
+media = "/data/media: /sdcard içindeki fotoğraflar, videolar ve dosyalar; Skyward/backups içindeki yedekler dahil"
+media_keeping = "/data/media: /sdcard içindeki fotoğraflar, videolar ve dosyalar; Skyward/backups hariç"
 app_caches = "Her uygulamanın verilerindeki cache ve code_cache ile Android/data içindeki cache. Uygulamalar gerektikçe bunları yeniden oluşturur"
 system_caches = "/data/system/package_cache, /data/resource-cache ve /data/cache; sonraki açılışta yeniden oluşturulur"
 art = "/data/dalvik-cache, /data/misc/apexdata/com.android.art/dalvik-cache ve /data/ota; sonraki açılışta yeniden derlenir ve o açılış daha uzun sürer"

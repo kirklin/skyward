@@ -852,11 +852,24 @@ reset = "Restablecer de fábrica"
 all = "Todos los datos"
 everything = "Todo"
 stays = "El sistema y las actualizaciones instaladas se conservan. Después habrá que configurar el teléfono de nuevo."
+second_system = "El segundo sistema, {name}, está en la partición data y también se quita."
+keep_backups = "Conservar copias de seguridad"
 note = "Para borrar los datos o la caché de aplicaciones, antes hay que descifrar la partición data. Lo que se borra no se puede recuperar."
+
+[wipe.backups_go]
+one = "También se borra {n} copia de seguridad del almacenamiento interno ({size}). Para conservarla, primero copia Skyward/backups a una computadora o a una unidad USB."
+many = "También se borran {n} copias de seguridad del almacenamiento interno ({size}). Para conservarlas, primero copia Skyward/backups a una computadora o a una unidad USB."
+other = "También se borran {n} copias de seguridad del almacenamiento interno ({size}). Para conservarlas, primero copia Skyward/backups a una computadora o a una unidad USB."
+
+[wipe.backups_kept]
+one = "{n} copia de seguridad en Skyward/backups, {size}"
+many = "{n} copias de seguridad en Skyward/backups, {size}"
+other = "{n} copias de seguridad en Skyward/backups, {size}"
 
 [wipe.what]
 app_data = "/data/data, /data/user, /data/user_de, y Android/data y Android/media del almacenamiento interno. Las aplicaciones vuelven a estar como recién instaladas"
-media = "/data/media: las fotos, los videos y los archivos de /sdcard"
+media = "/data/media: las fotos, los videos y los archivos de /sdcard, incluidas las copias de seguridad de Skyward/backups"
+media_keeping = "/data/media: las fotos, los videos y los archivos de /sdcard, excepto Skyward/backups"
 app_caches = "cache y code_cache en los datos de cada aplicación, y cache en Android/data. Las aplicaciones los crean de nuevo cuando los necesitan"
 system_caches = "/data/system/package_cache, /data/resource-cache y /data/cache, que se crean de nuevo en el próximo arranque"
 art = "/data/dalvik-cache, /data/misc/apexdata/com.android.art/dalvik-cache y /data/ota, que se compilan de nuevo en el próximo arranque, que entonces tarda más"

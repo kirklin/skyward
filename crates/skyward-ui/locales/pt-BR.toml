@@ -852,11 +852,24 @@ reset = "Redefinição de fábrica"
 all = "Todos os dados"
 everything = "Tudo"
 stays = "O sistema e as atualizações instaladas permanecem. Depois, o telefone precisa ser configurado de novo."
+second_system = "O segundo sistema, {name}, fica na partição data e também é removido."
+keep_backups = "Manter backups"
 note = "Limpar dados de apps ou caches de apps exige que a partição data seja descriptografada antes. O que for limpo não pode ser recuperado."
+
+[wipe.backups_go]
+one = "A limpeza também apaga {n} backup do armazenamento interno ({size}). Para mantê-lo, copie antes Skyward/backups para um computador ou um drive USB."
+many = "A limpeza também apaga {n} backups do armazenamento interno ({size}). Para mantê-los, copie antes Skyward/backups para um computador ou um drive USB."
+other = "A limpeza também apaga {n} backups do armazenamento interno ({size}). Para mantê-los, copie antes Skyward/backups para um computador ou um drive USB."
+
+[wipe.backups_kept]
+one = "{n} backup em Skyward/backups, {size}"
+many = "{n} backups em Skyward/backups, {size}"
+other = "{n} backups em Skyward/backups, {size}"
 
 [wipe.what]
 app_data = "/data/data, /data/user, /data/user_de, e Android/data e Android/media no armazenamento interno. Os apps voltam ao estado em que foram instalados"
-media = "/data/media: as fotos, os vídeos e os arquivos em /sdcard"
+media = "/data/media: as fotos, os vídeos e os arquivos em /sdcard, inclusive os backups em Skyward/backups"
+media_keeping = "/data/media: as fotos, os vídeos e os arquivos em /sdcard, exceto Skyward/backups"
 app_caches = "cache e code_cache nos dados de cada app, e cache em Android/data. Os apps os recriam conforme precisam"
 system_caches = "/data/system/package_cache, /data/resource-cache e /data/cache, recriados na próxima inicialização"
 art = "/data/dalvik-cache, /data/misc/apexdata/com.android.art/dalvik-cache e /data/ota, recompilados na próxima inicialização, que então demora mais"

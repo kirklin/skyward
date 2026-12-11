@@ -847,11 +847,22 @@ reset = "Werksreset"
 all = "Alle Daten"
 everything = "Alles"
 stays = "Das System und installierte Updates bleiben erhalten. Das Telefon muss danach neu eingerichtet werden."
+second_system = "Das Zweitsystem {name} liegt in der data-Partition und wird ebenfalls entfernt."
+keep_backups = "Sicherungen behalten"
 note = "Zum Löschen von App-Daten oder App-Caches muss die data-Partition zuerst entschlüsselt sein. Gelöschtes lässt sich nicht zurückholen."
+
+[wipe.backups_go]
+one = "{n} Sicherung im internen Speicher ({size}) wird ebenfalls gelöscht. Um sie zu behalten, kopiere Skyward/backups zuerst auf einen Computer oder einen USB-Stick."
+other = "{n} Sicherungen im internen Speicher ({size}) werden ebenfalls gelöscht. Um sie zu behalten, kopiere Skyward/backups zuerst auf einen Computer oder einen USB-Stick."
+
+[wipe.backups_kept]
+one = "{n} Sicherung in Skyward/backups, {size}"
+other = "{n} Sicherungen in Skyward/backups, {size}"
 
 [wipe.what]
 app_data = "/data/data, /data/user, /data/user_de sowie Android/data und Android/media im internen Speicher. Apps sind danach wieder wie frisch installiert"
-media = "/data/media: die Fotos, Videos und Dateien in /sdcard"
+media = "/data/media: die Fotos, Videos und Dateien in /sdcard, darunter die Sicherungen in Skyward/backups"
+media_keeping = "/data/media: die Fotos, Videos und Dateien in /sdcard, außer Skyward/backups"
 app_caches = "cache und code_cache in den Daten jeder App sowie cache in Android/data. Apps legen sie bei Bedarf neu an"
 system_caches = "/data/system/package_cache, /data/resource-cache und /data/cache, beim nächsten Start neu angelegt"
 art = "/data/dalvik-cache, /data/misc/apexdata/com.android.art/dalvik-cache und /data/ota, beim nächsten Start neu kompiliert, der dann länger dauert"

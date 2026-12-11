@@ -258,13 +258,17 @@ pub struct Parts {
     /// The filesystem the cache partition is made afresh as, where the
     /// system asked for one.
     reformat: Option<String>,
+    /// The backups each user keeps in shared storage stay when it is
+    /// erased.
+    keep_backups: bool,
 }
 
 /// Find the parts to erase on their own, in the order given: the cache
 /// partition only where the phone has one, made afresh as `reformat` where
 /// the system asked for that filesystem. `logs` are the phone's own log
-/// folders in the data partition.
-pub fn parts(steps: Vec<Step>, logs: &[String], reformat: Option<String>) -> Result<Parts, Stop> {
+/// folders in the data partition. With `keep_backups`, erasing shared
+/// storage leaves the backups kept in it.
+pub fn parts(steps: Vec<Step>, logs: &[String], reformat: Option<String>, keep_backups: bool) -> Result<Parts, Stop> {
     assert!(
         steps.iter().all(|s| !matches!(s, Step::Data | Step::Metadata)),
         "the data partition and /metadata are erased whole only by a factory reset, not {steps:?}"
@@ -273,7 +277,7 @@ pub fn parts(steps: Vec<Step>, logs: &[String], reformat: Option<String>) -> Res
         false => None,
         true => Some(cache().map_err(failed(Step::Cache))?.ok_or(Stop::Refused(Refusal::NoCache))?),
     };
-    Ok(Parts { steps, cache, logs: logs.iter().map(PathBuf::from).collect(), reformat })
+    Ok(Parts { steps, cache, logs: logs.iter().map(PathBuf::from).collect(), reformat, keep_backups })
 }
 
 impl Parts {
@@ -287,7 +291,9 @@ impl Parts {
     /// far as it opens without any user's credential. What users keep to
     /// themselves is deleted under the names it shows without their keys;
     /// the parts found only by name in users' own files wait for every
-    /// user's files to be open, and until they are, nothing is erased.
+    /// user's files to be open, and until they are, nothing is erased. So
+    /// does shared storage whose backups are to stay, which are told from
+    /// the rest by their folder's name.
     pub fn carry_out(self, tell: &mut dyn FnMut(Event)) -> Result<(), Stop> {
         let in_data = self.steps.iter().any(|&s| s != Step::Cache);
         if in_data && !mount::is_mount_point(Path::new(DATA)).map_err(|e| Stop::Closed(format!("{e:#}")))? {
@@ -295,7 +301,8 @@ impl Parts {
             tell(Event::Opened(opening));
         }
         let users = Users::of_the_phone();
-        if self.steps.iter().any(|s| s.needs_users()) {
+        let keeping = self.keep_backups && self.steps.contains(&Step::Media);
+        if keeping || self.steps.iter().any(|s| s.needs_users()) {
             let locked = users.locked().map_err(|e| Stop::Closed(format!("{e:#}")))?;
             if !locked.is_empty() {
                 return Err(Stop::Locked(locked));
@@ -308,7 +315,7 @@ impl Parts {
                     clear(&paths, tell)?;
                     forget_cache_inodes(&folders)
                 }),
-                Step::Media => shared_storage(&users.storage).and_then(|paths| clear(&paths, tell)),
+                Step::Media => shared_storage(&users.storage, self.keep_backups).and_then(|paths| clear(&paths, tell)),
                 Step::AppCaches => users.app_caches().and_then(|paths| clear(&paths, tell)),
                 Step::SystemCaches => clear_files(&SYSTEM_CACHES.map(PathBuf::from), tell),
                 Step::Art => clear_files(&ART_CACHES.map(PathBuf::from), tell),
@@ -573,12 +580,15 @@ fn contents(folder: &Path) -> Result<Vec<PathBuf>> {
 /// What erasing the shared storage at `root` deletes: all that each user's
 /// folder in it holds, and the folder apps share their large files in, the
 /// folders themselves staying as the system made them, with their owners,
-/// labels and encryption.
-fn shared_storage(root: &Path) -> Result<Vec<PathBuf>> {
+/// labels and encryption. With `keep_backups`, the folder a user keeps
+/// backups in stays with all it holds, and so do the folders on the way to
+/// it, emptied of all else.
+fn shared_storage(root: &Path, keep_backups: bool) -> Result<Vec<PathBuf>> {
     let mut out = Vec::new();
     for entry in contents(root)? {
         let meta = fs::symlink_metadata(&entry).with_context(|| format!("look at {}", entry.display()))?;
         match meta.is_dir() {
+            true if keep_backups => out.extend(skyward_files::all_but(&entry, Path::new(skyward_backup::FOLDER))?),
             true => out.extend(contents(&entry)?),
             false => out.push(entry),
         }

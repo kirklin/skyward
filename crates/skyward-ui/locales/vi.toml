@@ -847,11 +847,22 @@ reset = "Đặt lại dữ liệu gốc"
 all = "Toàn bộ dữ liệu"
 everything = "Toàn bộ nội dung"
 stays = "Hệ thống và các bản cập nhật đã cài được giữ lại. Sau đó phải thiết lập lại điện thoại."
+second_system = "Hệ thống thứ hai, {name}, nằm trong phân vùng data nên cũng bị gỡ."
+keep_backups = "Giữ lại bản sao lưu"
 note = "Muốn xóa dữ liệu ứng dụng hoặc bộ nhớ đệm ứng dụng thì phải giải mã phân vùng data trước. Dữ liệu đã xóa không thể lấy lại."
+
+[wipe.backups_go]
+one = "{n} bản sao lưu trong bộ nhớ trong ({size}) cũng bị xóa. Muốn giữ lại, hãy sao chép Skyward/backups sang máy tính hoặc ổ USB trước."
+other = "{n} bản sao lưu trong bộ nhớ trong ({size}) cũng bị xóa. Muốn giữ lại, hãy sao chép Skyward/backups sang máy tính hoặc ổ USB trước."
+
+[wipe.backups_kept]
+one = "{n} bản sao lưu trong Skyward/backups, {size}"
+other = "{n} bản sao lưu trong Skyward/backups, {size}"
 
 [wipe.what]
 app_data = "/data/data, /data/user, /data/user_de, cùng Android/data và Android/media trong bộ nhớ trong. Ứng dụng trở về trạng thái như lúc mới cài"
-media = "/data/media: ảnh, video và tệp trong /sdcard"
+media = "/data/media: ảnh, video và tệp trong /sdcard, gồm cả các bản sao lưu trong Skyward/backups"
+media_keeping = "/data/media: ảnh, video và tệp trong /sdcard, trừ Skyward/backups"
 app_caches = "cache và code_cache trong dữ liệu của từng ứng dụng, cùng cache trong Android/data. Ứng dụng sẽ tạo lại khi cần"
 system_caches = "/data/system/package_cache, /data/resource-cache và /data/cache, được tạo lại ở lần khởi động tới"
 art = "/data/dalvik-cache, /data/misc/apexdata/com.android.art/dalvik-cache và /data/ota, được biên dịch lại ở lần khởi động tới nên lần đó sẽ lâu hơn"

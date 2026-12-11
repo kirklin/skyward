@@ -842,11 +842,20 @@ reset = "恢復原廠設定"
 all = "全部資料"
 everything = "全部內容"
 stays = "系統和已安裝的更新不受影響，清除後需重新設定手機。"
+second_system = "第二系統 {name} 儲存在 data 分割區中，將一併移除。"
+keep_backups = "保留備份"
 note = "清除應用程式資料和應用程式快取前，需先完成「解密」。清除後無法復原。"
+
+[wipe.backups_go]
+other = "內部儲存空間中的 {n} 個備份（{size}）將一併清除。如需保留，請先將 Skyward/backups 複製到電腦或 USB 隨身碟。"
+
+[wipe.backups_kept]
+other = "Skyward/backups 中的 {n} 個備份，共 {size}"
 
 [wipe.what]
 app_data = "/data/data、/data/user、/data/user_de，以及內部儲存空間中的 Android/data、Android/media，應用程式將恢復到初始狀態"
-media = "/data/media，即 /sdcard 中的相片、影片和檔案"
+media = "/data/media，即 /sdcard 中的相片、影片和檔案，包括 Skyward/backups 中的備份"
+media_keeping = "/data/media，即 /sdcard 中的相片、影片和檔案，Skyward/backups 除外"
 app_caches = "各應用程式資料中的 cache、code_cache，以及 Android/data 中的 cache，應用程式將視需要重新產生"
 system_caches = "/data/system/package_cache、/data/resource-cache、/data/cache，下次開機時重新產生"
 art = "/data/dalvik-cache、/data/misc/apexdata/com.android.art/dalvik-cache、/data/ota，下次開機時重新編譯，啟動時間較長"

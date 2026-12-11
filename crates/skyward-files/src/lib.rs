@@ -725,6 +725,29 @@ fn walk_labeled(
     Ok(())
 }
 
+/// What `folder` holds, each entry by its full path, but for the folder at
+/// `kept` from it and the folders on the way there, of which what else
+/// they hold is given in their place: what deleting all of `folder` but
+/// `kept` deletes. All it holds where no folder is at `kept`.
+pub fn all_but(folder: &Path, kept: &Path) -> Result<Vec<PathBuf>> {
+    let mut names = kept.components();
+    let first = names.next().context("the folder kept has no name")?;
+    if !looked_at(&folder.join(kept))?.is_some_and(|meta| meta.is_dir()) {
+        return held(folder);
+    }
+    let on_the_way = folder.join(first);
+    let rest = names.as_path();
+    let mut out = Vec::new();
+    for entry in held(folder)? {
+        match (entry == on_the_way, rest.as_os_str().is_empty()) {
+            (true, true) => {}
+            (true, false) => out.extend(all_but(&entry, rest)?),
+            (false, _) => out.push(entry),
+        }
+    }
+    Ok(out)
+}
+
 /// Delete each of `paths`, folders with all they hold. A folder that has a
 /// filesystem mounted on or inside it is refused before anything goes.
 pub fn delete(paths: &[PathBuf], cancel: &AtomicBool, progress: &mut dyn FnMut(Progress)) -> Result<()> {
@@ -1129,6 +1152,32 @@ mod tests {
         fs::write(at.join("notes.txt"), b"rewritten").unwrap();
         copy(&[at.join("notes.txt")], &old, Clash::Merge, Ownership::Kept, &AtomicBool::new(false), &mut quiet()).unwrap();
         assert_eq!(fs::read(old.join("notes.txt")).unwrap(), b"rewritten");
+        fs::remove_dir_all(&at).unwrap();
+    }
+
+    #[test]
+    fn all_but_a_folder_kept_is_what_is_beside_it_and_beside_the_folders_on_the_way() {
+        let at = scratch("all-but");
+        let kept = Path::new("Skyward/backups");
+        fs::create_dir_all(at.join("DCIM/Camera")).unwrap();
+        fs::write(at.join("DCIM/Camera/IMG_0001.jpg"), b"a photo").unwrap();
+        fs::write(at.join("notes.txt"), b"a note").unwrap();
+        assert_eq!(all_but(&at, kept).unwrap(), [at.join("DCIM"), at.join("notes.txt")], "with no folder kept, all of it");
+        // A file where the folder would be is not one to keep.
+        fs::create_dir_all(at.join("Skyward")).unwrap();
+        fs::write(at.join("Skyward/backups"), b"not a folder").unwrap();
+        assert_eq!(all_but(&at, kept).unwrap(), [at.join("DCIM"), at.join("Skyward"), at.join("notes.txt")]);
+        fs::remove_file(at.join("Skyward/backups")).unwrap();
+        fs::create_dir_all(at.join("Skyward/backups/20261021-200110")).unwrap();
+        fs::write(at.join("Skyward/backups/20261021-200110/backup.toml"), b"format = 2").unwrap();
+        fs::create_dir_all(at.join("Skyward/screenshots")).unwrap();
+        fs::write(at.join("Skyward/screenshots/1.png"), b"png").unwrap();
+        let rest = all_but(&at, kept).unwrap();
+        assert_eq!(rest, [at.join("DCIM"), at.join("Skyward/screenshots"), at.join("notes.txt")]);
+        delete(&rest, &AtomicBool::new(false), &mut quiet()).unwrap();
+        assert_eq!(names_in(&at), ["Skyward"]);
+        assert_eq!(names_in(&at.join("Skyward")), ["backups"]);
+        assert_eq!(fs::read(at.join("Skyward/backups/20261021-200110/backup.toml")).unwrap(), b"format = 2", "the backups stay whole");
         fs::remove_dir_all(&at).unwrap();
     }
 

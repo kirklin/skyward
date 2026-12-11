@@ -705,9 +705,10 @@ fn rescue_wipe(app: &mut App) -> Result<Eraser> {
 /// Start erasing parts on their own, its page following it: parts of the
 /// data partition, and the cache partition, made afresh as `reformat`
 /// where the system asked for that filesystem; `logs` are the phone's own
-/// log folders. `asked` when the system asked for it.
-fn parts_wipe(app: &mut App, steps: Vec<Step>, logs: &[String], asked: bool, reformat: Option<String>) -> Result<Eraser> {
-    match wipe::parts(steps, logs, reformat) {
+/// log folders. `asked` when the system asked for it. With `keep_backups`,
+/// internal storage keeps the backups in it.
+fn parts_wipe(app: &mut App, steps: Vec<Step>, logs: &[String], asked: bool, reformat: Option<String>, keep_backups: bool) -> Result<Eraser> {
+    match wipe::parts(steps, logs, reformat, keep_backups) {
         Ok(parts) => {
             app.erase_started(false, asked, parts.steps().into_iter().map(part).collect());
             Eraser::start(move |tell| parts.carry_out(tell))
@@ -1484,7 +1485,7 @@ impl<'a> Pages<'a> {
                 self.erase_leaves = true;
             }
             Work::WipeCache { reformat } => {
-                self.eraser = Some(parts_wipe(&mut self.app, vec![Step::Cache], &cfg.wipe.logs, true, reformat.clone())?);
+                self.eraser = Some(parts_wipe(&mut self.app, vec![Step::Cache], &cfg.wipe.logs, true, reformat.clone(), false)?);
                 self.erase_leaves = true;
             }
             Work::Sideload { .. } => {
@@ -1973,7 +1974,7 @@ impl Pages<'_> {
                     self.erase_leaves = leaves;
                 } else if cache_after && self.app.state.cache_partition {
                     ensure!(self.eraser.is_none(), "erasing is under way already");
-                    self.eraser = Some(parts_wipe(&mut self.app, vec![Step::Cache], &self.cfg.wipe.logs, false, None)?);
+                    self.eraser = Some(parts_wipe(&mut self.app, vec![Step::Cache], &self.cfg.wipe.logs, false, None, false)?);
                     self.erase_leaves = leaves;
                 } else if leaves {
                     self.leave_at = Some(now + LEAVE_AFTER_MS);
@@ -2794,7 +2795,8 @@ impl Pages<'_> {
             self.app.erase_ended(Err(EraseStop::Erased), now);
         } else {
             let steps = chosen.into_iter().map(step).collect();
-            self.eraser = Some(parts_wipe(&mut self.app, steps, &self.cfg.wipe.logs, false, None)?);
+            let keep_backups = self.app.state.keeps_backups();
+            self.eraser = Some(parts_wipe(&mut self.app, steps, &self.cfg.wipe.logs, false, None, keep_backups)?);
         }
         Ok(())
     }

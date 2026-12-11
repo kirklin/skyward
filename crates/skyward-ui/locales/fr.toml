@@ -852,11 +852,24 @@ reset = "Réinitialisation d’usine"
 all = "Toutes les données"
 everything = "Tout le contenu"
 stays = "Le système et les mises à jour installées sont conservés. Le téléphone devra ensuite être configuré à nouveau."
+second_system = "Le second système, {name}, se trouve dans la partition data et est supprimé lui aussi."
+keep_backups = "Conserver les sauvegardes"
 note = "L’effacement des données ou des caches des applications nécessite d’abord le déchiffrement de la partition data. Ce qui est effacé est irrécupérable."
+
+[wipe.backups_go]
+one = "{n} sauvegarde du stockage interne ({size}) est effacée elle aussi. Pour la conserver, copiez d’abord Skyward/backups sur un ordinateur ou une clé USB."
+many = "{n} sauvegardes du stockage interne ({size}) sont effacées elles aussi. Pour les conserver, copiez d’abord Skyward/backups sur un ordinateur ou une clé USB."
+other = "{n} sauvegardes du stockage interne ({size}) sont effacées elles aussi. Pour les conserver, copiez d’abord Skyward/backups sur un ordinateur ou une clé USB."
+
+[wipe.backups_kept]
+one = "{n} sauvegarde dans Skyward/backups, {size}"
+many = "{n} sauvegardes dans Skyward/backups, {size}"
+other = "{n} sauvegardes dans Skyward/backups, {size}"
 
 [wipe.what]
 app_data = "/data/data, /data/user, /data/user_de, ainsi que Android/data et Android/media dans le stockage interne. Les applications reviennent à l’état de leur première installation"
-media = "/data/media\u00A0: les photos, les vidéos et les fichiers de /sdcard"
+media = "/data/media\u00A0: les photos, les vidéos et les fichiers de /sdcard, dont les sauvegardes de Skyward/backups"
+media_keeping = "/data/media, soit les photos, les vidéos et les fichiers de /sdcard, sauf Skyward/backups"
 app_caches = "cache et code_cache dans les données de chaque application, et cache dans Android/data. Les applications les recréent selon leurs besoins"
 system_caches = "/data/system/package_cache, /data/resource-cache et /data/cache, recréés au prochain démarrage"
 art = "/data/dalvik-cache, /data/misc/apexdata/com.android.art/dalvik-cache et /data/ota, recompilés au prochain démarrage, qui sera alors plus long"

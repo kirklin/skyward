@@ -956,12 +956,26 @@ all = "All data"
 # All that the cache partition holds.
 everything = "Everything"
 stays = "The system and installed updates stay. The phone has to be set up again afterwards."
+second_system = "The second system, {name}, is kept on the data partition and is removed too."
+# The switch under internal storage, where it holds backups.
+keep_backups = "Keep backups"
 note = "Wiping app data or app caches needs the data partition decrypted first. What is wiped can't be brought back."
+
+# What a factory reset takes of the `n` backups in internal storage.
+[wipe.backups_go]
+one = "{n} backup in internal storage ({size}) is wiped too. To keep it, copy Skyward/backups to a computer or a USB drive first."
+other = "{n} backups in internal storage ({size}) are wiped too. To keep them, copy Skyward/backups to a computer or a USB drive first."
+
+# Under the switch that keeps them: the `n` backups in internal storage.
+[wipe.backups_kept]
+one = "{n} backup in Skyward/backups, {size}"
+other = "{n} backups in Skyward/backups, {size}"
 
 # Exactly what each choice of the wipe page erases.
 [wipe.what]
 app_data = "/data/data, /data/user, /data/user_de, and Android/data and Android/media in internal storage. Apps go back to how they were first installed"
-media = "/data/media: the photos, videos and files in /sdcard"
+media = "/data/media: the photos, videos and files in /sdcard, the backups in Skyward/backups among them"
+media_keeping = "/data/media: the photos, videos and files in /sdcard, except Skyward/backups"
 app_caches = "cache and code_cache in each app's data, and cache in Android/data. Apps make them again as they need them"
 system_caches = "/data/system/package_cache, /data/resource-cache and /data/cache, made again at the next start"
 art = "/data/dalvik-cache, /data/misc/apexdata/com.android.art/dalvik-cache and /data/ota, compiled again at the next start, which then takes longer"

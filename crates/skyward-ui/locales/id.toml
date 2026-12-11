@@ -842,11 +842,20 @@ reset = "Reset pabrik"
 all = "Semua data"
 everything = "Semuanya"
 stays = "Sistem dan update yang terinstal tetap ada. Setelah itu ponsel harus disiapkan lagi."
+second_system = "Sistem kedua, {name}, disimpan di partisi data dan ikut dihapus."
+keep_backups = "Pertahankan cadangan"
 note = "Menghapus data aplikasi atau cache aplikasi memerlukan partisi data yang sudah didekripsi. Yang sudah dihapus tidak dapat dikembalikan."
+
+[wipe.backups_go]
+other = "{n} cadangan di penyimpanan internal ({size}) ikut dihapus. Untuk mempertahankannya, salin dulu Skyward/backups ke komputer atau drive USB."
+
+[wipe.backups_kept]
+other = "{n} cadangan di Skyward/backups, {size}"
 
 [wipe.what]
 app_data = "/data/data, /data/user, /data/user_de, serta Android/data dan Android/media di penyimpanan internal. Aplikasi kembali seperti saat baru diinstal"
-media = "/data/media: foto, video, dan file di /sdcard"
+media = "/data/media: foto, video, dan file di /sdcard, termasuk cadangan di Skyward/backups"
+media_keeping = "/data/media: foto, video, dan file di /sdcard, kecuali Skyward/backups"
 app_caches = "cache dan code_cache di data setiap aplikasi, serta cache di Android/data. Aplikasi membuatnya lagi saat diperlukan"
 system_caches = "/data/system/package_cache, /data/resource-cache, dan /data/cache, dibuat lagi saat booting berikutnya"
 art = "/data/dalvik-cache, /data/misc/apexdata/com.android.art/dalvik-cache, dan /data/ota, dikompilasi lagi saat booting berikutnya, yang akan berlangsung lebih lama"

@@ -207,6 +207,51 @@ mod tests {
         assert_eq!(swipe(&mut app, &f, &i, Confirm::Wipe), vec![Effect::Wipe(vec![Wipe::All])]);
     }
 
+    /// A backup found in `place`, taking `size` bytes.
+    fn backup(place: Place, size: u64) -> BackupEntry {
+        let held = Held {
+            made: 1_792_348_260,
+            size,
+            parts: [true; 5],
+            device: "ishtar".into(),
+            system: None,
+            slot: Some(Slot::B),
+            left_out: Vec::new(),
+        };
+        BackupEntry { place, name: "20261021-200110".into(), held: Ok(held) }
+    }
+
+    #[test]
+    fn the_wipe_page_looks_for_the_backups_and_the_second_system_wiping_takes() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        assert_eq!(tap(&mut app, &f, &i, Action::Open(Screen::Wipe)), vec![Effect::FindBackups { storage: false, usb: false }]);
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.dual_boot = true;
+        app.state.data = Data::Open;
+        let looked = vec![Effect::FindBackups { storage: true, usb: false }, Effect::ReadSystems];
+        assert_eq!(tap(&mut app, &f, &i, Action::Open(Screen::Wipe)), looked, "a phone that can hold a second system is asked of it");
+    }
+
+    #[test]
+    fn backups_in_internal_storage_stay_when_it_is_wiped_unless_the_switch_is_turned_off() {
+        let (f, i) = (fonts(), info());
+        let mut app = opened(Screen::Wipe, &f, &i);
+        let keep = Action::Toggle(Switch::KeepBackups);
+        let offered = |app: &mut App| app.frame(&f, &i).hits.iter().any(|h| h.action == keep);
+        assert!(!offered(&mut app), "with no backups found there is nothing to keep");
+        assert!(!app.state.keeps_backups());
+        app.set_backups(vec![backup(Place::UsbDrive, 141_000_000)]);
+        assert!(!offered(&mut app), "a backup on the USB drive is not in what is wiped");
+        app.set_backups(vec![backup(Place::Storage, 6_200_000_000), backup(Place::Storage, 800_000_000), backup(Place::UsbDrive, 141_000_000)]);
+        assert_eq!(app.state.storage_backups(), (2, 7_000_000_000));
+        assert!(offered(&mut app));
+        assert!(app.state.keeps_backups(), "kept until told otherwise");
+        tap(&mut app, &f, &i, keep);
+        assert!(!app.state.keeps_backups());
+        assert!(offered(&mut app), "the switch stays, to be turned on again");
+    }
+
     #[test]
     fn the_cache_partition_is_offered_only_on_a_phone_that_has_one() {
         let (f, i) = (fonts(), info());

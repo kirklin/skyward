@@ -33,6 +33,8 @@ pub enum Switch {
     ShowPassword,
     /// Keep the time zone the installed system is set to.
     SystemTimeZone,
+    /// Leave the backups in internal storage when it is wiped.
+    KeepBackups,
 }
 
 /// How long the screen stays on with nothing touched, in milliseconds, in

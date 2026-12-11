@@ -329,6 +329,12 @@ impl App {
             Screen::Slot | Screen::Reboot => vec![Effect::ReadSlots],
             Screen::Systems => vec![Effect::ReadSystems],
             Screen::Restore => vec![self.find_backups()],
+            // The wipe page tells what wiping takes of the backups kept in
+            // internal storage, and of a second system.
+            Screen::Wipe => {
+                let systems = self.state.dual_boot.then_some(Effect::ReadSystems);
+                std::iter::once(self.find_backups()).chain(systems).collect()
+            }
             Screen::Files => vec![Effect::ReadDir(self.state.files.path.clone())],
             Screen::Choose(place) if self.state.place_open(place) => vec![Effect::ReadPlace(place, self.state.folder(s).path.clone())],
             Screen::Search => {

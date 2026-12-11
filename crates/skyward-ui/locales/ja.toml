@@ -842,11 +842,20 @@ reset = "出荷時リセット"
 all = "すべてのデータ"
 everything = "すべての内容"
 stays = "システムとインストール済みのアップデートは残ります。消去後はデバイスの再設定が必要です。"
+second_system = "セカンドシステムの {name} は data パーティションに保存されているため、あわせて削除されます。"
+keep_backups = "バックアップを残す"
 note = "アプリのデータやアプリのキャッシュを消去するには、先に data パーティションの復号が必要です。消去した内容は元に戻せません。"
+
+[wipe.backups_go]
+other = "内部ストレージにある {n} 件のバックアップ（{size}）も消去されます。残すには、先に Skyward/backups をパソコンまたは USB ドライブにコピーしてください。"
+
+[wipe.backups_kept]
+other = "Skyward/backups 内のバックアップ {n} 件、{size}"
 
 [wipe.what]
 app_data = "/data/data、/data/user、/data/user_de と、内部ストレージの Android/data、Android/media。アプリは初回インストール時の状態に戻ります"
-media = "/data/media（/sdcard 内の写真、動画、ファイル）"
+media = "/data/media（/sdcard 内の写真、動画、ファイル。Skyward/backups 内のバックアップを含む）"
+media_keeping = "/data/media（/sdcard 内の写真、動画、ファイル。Skyward/backups は除く）"
 app_caches = "各アプリのデータ内の cache と code_cache、Android/data 内の cache。アプリが必要に応じて作り直します"
 system_caches = "/data/system/package_cache、/data/resource-cache、/data/cache。次回の起動時に作り直されます"
 art = "/data/dalvik-cache、/data/misc/apexdata/com.android.art/dalvik-cache、/data/ota。次回の起動時に再コンパイルされるため、起動に時間がかかります"

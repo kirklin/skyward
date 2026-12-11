@@ -40,6 +40,8 @@ pub struct State {
     pub reboot: usize,
     /// What the wipe page has chosen, by place in [`WIPES`].
     pub wipe: [bool; WIPES.len()],
+    /// Wiping internal storage leaves the backups kept in it.
+    pub keep_backups: bool,
     /// The phone has a cache partition, which the wipe page then offers.
     pub cache_partition: bool,
     /// How many folders of its own the phone keeps logs in on the data
@@ -213,6 +215,7 @@ impl Default for State {
             file_transfer: true,
             reboot: 0,
             wipe: [false; WIPES.len()],
+            keep_backups: true,
             cache_partition: false,
             phone_logs: 0,
             pattern: Vec::new(),
@@ -286,6 +289,19 @@ impl Default for State {
 }
 
 impl State {
+    /// The backups found in internal storage: how many, and the bytes
+    /// those that read take.
+    pub fn storage_backups(&self) -> (usize, u64) {
+        let there = self.backups.iter().filter(|b| b.place == Place::Storage);
+        there.fold((0, 0), |(n, bytes), b| (n + 1, bytes + b.held.as_ref().map_or(0, |h| h.size)))
+    }
+
+    /// Whether wiping internal storage leaves its backups: there are some,
+    /// and the wipe page's switch keeps them.
+    pub fn keeps_backups(&self) -> bool {
+        self.keep_backups && self.storage_backups().0 > 0
+    }
+
     /// The key of the on-screen keyboard a finger holds down.
     pub fn key_held(&self) -> Option<Cap> {
         match self.held {

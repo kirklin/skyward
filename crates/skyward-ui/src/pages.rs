@@ -24,7 +24,7 @@ use skyward_install::{Outcome, Place as FlashPlace, Reflash, Refusal, Stage};
 use skyward_net::download::Progress;
 use skyward_net::supplicant::Security;
 use skyward_net::wlan::{Bands, Network, Power, Stage as Joining};
-use skyward_systems::{Held, Who};
+use skyward_systems::{Held, Overview, Who};
 use skyward_vab::{Slot, Standing};
 use std::path::Path;
 
@@ -1414,6 +1414,7 @@ fn wipe_row(w: Wipe, s: &State) -> (&'static str, String) {
     let (title, what): (Text, String) = match w {
         Wipe::All => (texts::wipe::ALL, factory_reset(s).into()),
         Wipe::AppData => (part::APP_DATA, l.pick(what::APP_DATA).into()),
+        Wipe::Media if s.keeps_backups() => (part::MEDIA, l.pick(what::MEDIA_KEEPING).into()),
         Wipe::Media => (part::MEDIA, l.pick(what::MEDIA).into()),
         Wipe::AppCaches => (part::APP_CACHES, l.pick(what::APP_CACHES).into()),
         Wipe::SystemCaches => (part::SYSTEM_CACHES, l.pick(what::SYSTEM_CACHES).into()),
@@ -1442,6 +1443,16 @@ pub fn wipe(cx: &Ctx) -> Frame {
     let all = widgets::list(&mut c, t, f, y, &[Row::new(name).subtitle(&sub).trail(Trail::Check(chosen(Wipe::All)))]);
     out.extend(hits(&all.rows, &[Action::WipeItem(Wipe::All)]));
     let mut y = widgets::footnote(&mut c, t, f, all.bottom, l.pick(texts::wipe::STAYS));
+    // The data partition holds a second system and the backups in internal
+    // storage, which a factory reset takes with all else.
+    if let Some(Ok(Overview { other: Some(other), .. })) = &s.systems {
+        y = widgets::footnote(&mut c, t, f, y, &texts::wipe::second_system(l, &other.name));
+    }
+    let (backups, bytes) = s.storage_backups();
+    if backups > 0 {
+        y = widgets::footnote(&mut c, t, f, y, &texts::wipe::backups_go(l, backups as u64, fmt::bytes(bytes)));
+    }
+    let kept = texts::wipe::backups_kept(l, backups as u64, fmt::bytes(bytes));
     for (title, items) in WIPE_GROUPS {
         let shown: Vec<Wipe> = items.iter().copied().filter(|&w| w != Wipe::Cache || s.cache_partition).collect();
         if shown.is_empty() {
@@ -1449,10 +1460,20 @@ pub fn wipe(cx: &Ctx) -> Frame {
         }
         let below = widgets::section(&mut c, t, f, y, l.pick(title));
         let lines: Vec<(&str, String)> = shown.iter().map(|&w| wipe_row(w, s)).collect();
-        let rows: Vec<Row> =
-            shown.iter().zip(&lines).map(|(&w, (name, sub))| Row::new(name).subtitle(sub).trail(Trail::Check(chosen(w)))).collect();
+        let mut rows = Vec::new();
+        let mut acts = Vec::new();
+        for (&w, (name, sub)) in shown.iter().zip(&lines) {
+            rows.push(Row::new(name).subtitle(sub).trail(Trail::Check(chosen(w))));
+            acts.push(Action::WipeItem(w));
+            // Wiping internal storage leaves the backups found in it, unless
+            // the switch under it is turned off.
+            if w == Wipe::Media && backups > 0 {
+                rows.push(Row::new(l.pick(texts::wipe::KEEP_BACKUPS)).subtitle(&kept).trail(Trail::Switch(s.keep_backups)));
+                acts.push(Action::Toggle(Switch::KeepBackups));
+            }
+        }
         let list = widgets::list(&mut c, t, f, below, &rows);
-        out.extend(hits(&list.rows, &shown.iter().map(|&w| Action::WipeItem(w)).collect::<Vec<_>>()));
+        out.extend(hits(&list.rows, &acts));
         y = list.bottom;
     }
     let y = widgets::footnote(&mut c, t, f, y, l.pick(texts::wipe::NOTE));

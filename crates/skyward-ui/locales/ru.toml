@@ -857,11 +857,26 @@ reset = "Сброс настроек"
 all = "Все данные"
 everything = "Всё содержимое"
 stays = "Система и установленные обновления остаются. После этого телефон нужно будет настроить заново."
+second_system = "Вторая система {name} хранится в разделе data и тоже удаляется."
+keep_backups = "Оставить резервные копии"
 note = "Чтобы очистить данные приложений или кэш приложений, сначала нужно расшифровать раздел data. Очищенное восстановить нельзя."
+
+[wipe.backups_go]
+one = "{n} резервная копия во внутренней памяти ({size}) тоже удаляется. Чтобы сохранить папку Skyward/backups, сначала скопируйте её на компьютер или USB-накопитель."
+few = "{n} резервные копии во внутренней памяти ({size}) тоже удаляются. Чтобы сохранить папку Skyward/backups, сначала скопируйте её на компьютер или USB-накопитель."
+many = "{n} резервных копий во внутренней памяти ({size}) тоже удаляются. Чтобы сохранить папку Skyward/backups, сначала скопируйте её на компьютер или USB-накопитель."
+other = "{n} резервной копии во внутренней памяти ({size}) тоже удаляются. Чтобы сохранить папку Skyward/backups, сначала скопируйте её на компьютер или USB-накопитель."
+
+[wipe.backups_kept]
+one = "{n} резервная копия в Skyward/backups, {size}"
+few = "{n} резервные копии в Skyward/backups, {size}"
+many = "{n} резервных копий в Skyward/backups, {size}"
+other = "{n} резервной копии в Skyward/backups, {size}"
 
 [wipe.what]
 app_data = "/data/data, /data/user, /data/user_de, а также Android/data и Android/media во внутренней памяти. Приложения возвращаются к состоянию сразу после установки"
-media = "/data/media: фото, видео и файлы в /sdcard"
+media = "/data/media: фото, видео и файлы в /sdcard, включая резервные копии в Skyward/backups"
+media_keeping = "/data/media: фото, видео и файлы в /sdcard, кроме Skyward/backups"
 app_caches = "cache и code_cache в данных каждого приложения и cache в Android/data. Приложения создают их заново по мере надобности"
 system_caches = "/data/system/package_cache, /data/resource-cache и /data/cache, создаются заново при следующем запуске"
 art = "/data/dalvik-cache, /data/misc/apexdata/com.android.art/dalvik-cache и /data/ota, компилируются заново при следующем запуске, который из-за этого длится дольше"

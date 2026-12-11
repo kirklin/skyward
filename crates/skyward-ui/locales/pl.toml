@@ -857,11 +857,26 @@ reset = "Ustawienia fabryczne"
 all = "Wszystkie dane"
 everything = "Wszystko"
 stays = "System i zainstalowane aktualizacje pozostają. Potem telefon trzeba skonfigurować od nowa."
+second_system = "Drugi system, {name}, znajduje się na partycji data i też zostanie usunięty."
+keep_backups = "Zachowaj kopie zapasowe"
 note = "Czyszczenie danych aplikacji lub pamięci podręcznej aplikacji wymaga wcześniejszego odszyfrowania partycji data. Wyczyszczonych danych nie da się odzyskać."
+
+[wipe.backups_go]
+one = "{n} kopia zapasowa w pamięci wewnętrznej ({size}) też zostanie usunięta. Aby ją zachować, skopiuj najpierw Skyward/backups na komputer lub dysk USB."
+few = "{n} kopie zapasowe w pamięci wewnętrznej ({size}) też zostaną usunięte. Aby je zachować, skopiuj najpierw Skyward/backups na komputer lub dysk USB."
+many = "{n} kopii zapasowych w pamięci wewnętrznej ({size}) też zostanie usuniętych. Aby je zachować, skopiuj najpierw Skyward/backups na komputer lub dysk USB."
+other = "{n} kopii zapasowej w pamięci wewnętrznej ({size}) też zostanie usunięte. Aby je zachować, skopiuj najpierw Skyward/backups na komputer lub dysk USB."
+
+[wipe.backups_kept]
+one = "{n} kopia zapasowa w Skyward/backups, {size}"
+few = "{n} kopie zapasowe w Skyward/backups, {size}"
+many = "{n} kopii zapasowych w Skyward/backups, {size}"
+other = "{n} kopii zapasowej w Skyward/backups, {size}"
 
 [wipe.what]
 app_data = "/data/data, /data/user, /data/user_de oraz Android/data i Android/media w pamięci wewnętrznej. Aplikacje wracają do stanu jak po pierwszej instalacji"
-media = "/data/media: zdjęcia, filmy i pliki z /sdcard"
+media = "/data/media: zdjęcia, filmy i pliki z /sdcard, w tym kopie zapasowe w Skyward/backups"
+media_keeping = "/data/media: zdjęcia, filmy i pliki z /sdcard, oprócz Skyward/backups"
 app_caches = "cache i code_cache w danych każdej aplikacji oraz cache w Android/data. Aplikacje tworzą je ponownie w miarę potrzeb"
 system_caches = "/data/system/package_cache, /data/resource-cache i /data/cache, tworzone ponownie przy następnym uruchomieniu"
 art = "/data/dalvik-cache, /data/misc/apexdata/com.android.art/dalvik-cache i /data/ota, kompilowane ponownie przy następnym uruchomieniu, które potrwa wtedy dłużej"

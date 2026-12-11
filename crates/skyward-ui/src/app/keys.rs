@@ -214,6 +214,19 @@ impl App {
         let cur = current.and_then(|c| focus::find(&spots, &c));
         let (top, bottom) = self.band_on(pane, scroll);
         let (max, n) = (self.pane_max_scroll(pane), spots.len());
+        // A list open over the page keeps the keys to its choices and the
+        // `<`, round and round, and the page under it where it is.
+        if spots.iter().any(|s| s.group == Group::Menu) {
+            let k = match cur {
+                Some(i) if down => (i + 1) % n,
+                Some(i) => (i + n - 1) % n,
+                None if down => 0,
+                None => n - 1,
+            };
+            *self.pane_focus_mut(pane) = Focus::On(spots[k]);
+            self.dirty = true;
+            return;
+        }
         let page = |k: usize| spots[k].group == Group::Page;
         let held = |k: usize| matches!(spots[k].group, Group::Fixed | Group::Strip);
         let docked = |k: usize| spots[k].group == Group::Dock;
@@ -354,11 +367,13 @@ impl App {
         self.lit_on(self.focus_pane())
     }
 
-    /// The first of `pane`'s own controls in view at `scroll`, or else
-    /// the bottom strip's first, or else the `<` or the top strip's first.
+    /// The first choice of a list open over `pane`, or else the first of
+    /// `pane`'s own controls in view at `scroll`, or else the bottom
+    /// strip's first, or else the `<` or the top strip's first.
     fn first_in_view_on(&self, pane: Pane, spots: &[Spot], scroll: f32) -> Option<usize> {
         let band = self.band_on(pane, scroll);
-        let k = spots.iter().position(|s| s.group == Group::Page && self.place_on(pane, s, scroll).is_some_and(|r| within(r, band)));
+        let in_view = |s: &Spot| s.group == Group::Page && self.place_on(pane, s, scroll).is_some_and(|r| within(r, band));
+        let k = spots.iter().position(|s| s.group == Group::Menu).or_else(|| spots.iter().position(in_view));
         k.or_else(|| spots.iter().position(|s| s.group == Group::Dock))
             .or_else(|| spots.iter().position(|s| matches!(s.group, Group::Fixed | Group::Strip)))
     }
@@ -368,7 +383,7 @@ impl App {
     fn place_on(&self, pane: Pane, s: &Spot, offset: f32) -> Option<Rect> {
         let fr = self.pane_frame(pane).expect("a control is placed on the pane drawn");
         let dy = match s.group {
-            Group::Fixed => 0.0,
+            Group::Fixed | Group::Menu => 0.0,
             Group::Strip => pinned_top(&self.pane_theme(pane), fr.pinned.as_ref().expect("the strip holds its controls"), offset),
             Group::Page => return fr.shown(s.rect, offset),
             Group::Dock => self.h as f32 - fr.dock.as_ref().expect("the dock holds its controls").canvas.h as f32,
@@ -409,7 +424,7 @@ impl App {
     /// fits. A search bar under the large title shows only unfolded, at
     /// the page's top, and a page scrolled down to show any other control
     /// goes on to fold the bar away whole.
-    fn reveal_on(&self, pane: Pane, s: &Spot, scroll: f32) -> f32 {
+    pub(super) fn reveal_on(&self, pane: Pane, s: &Spot, scroll: f32) -> f32 {
         let fr = self.pane_frame(pane).expect("a control is revealed on the pane drawn");
         let fold = fr.fold.filter(|_| s.group == Group::Page);
         if fold.is_some_and(|f| f.bar == s.rect) {
@@ -743,9 +758,12 @@ mod tests {
         tap(&mut app, &f, &i, Action::Open(Screen::Files));
         app.set_files("/".into(), Ok(vec![entry("vendor", folder(12)), entry("init.rc", FileKind::File)]), LISTED);
         app.frame(&f, &i);
-        light_on(&mut app, &f, &i, Stop::Button(Action::TickEntries));
+        light_on(&mut app, &f, &i, Stop::Button(Action::OpenFolderMenu));
         assert!(press(&mut app, Key::Power, 0).is_empty());
-        assert!(app.state.ticked.is_some(), "the power key works the bar's second button");
+        assert!(app.state.folder_menu, "the power key works the bar's second button");
+        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::TickEntries)), "the light goes to the first choice of the list it opens");
+        assert!(press(&mut app, Key::Power, 0).is_empty());
+        assert!(app.state.ticked.is_some() && !app.state.folder_menu);
         assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::TickEntry(0))), "the light goes to the first entry to tick");
         press(&mut app, Key::Power, 0);
         assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::TickEntry(0))), "and stays on an entry it ticked");
@@ -776,6 +794,49 @@ mod tests {
         app.key(Key::Back, 2000);
         assert_eq!(app.state.ticked, None);
         assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::OpenEntry(1))), "the ticking over, the light stays on its entry");
+    }
+
+    #[test]
+    fn the_keys_go_round_the_folders_list_and_name_a_folder_to_make() {
+        let (f, i) = (fonts(), info());
+        let mut app = in_sdcard(&f, &i);
+        let listed: Vec<FileRow> = (0..40).map(|k| entry(&format!("file-{k:02}"), FileKind::File)).collect();
+        app.set_files("/sdcard".into(), Ok(listed), LISTED);
+        app.frame(&f, &i);
+        light_on(&mut app, &f, &i, Stop::Button(Action::OpenFolderMenu));
+        press(&mut app, Key::Power, 0);
+        let choice = |action: Action| Some(Stop::Hit(action));
+        assert_eq!(lit(&mut app, &f, &i), choice(Action::TickEntries));
+        for stop in [choice(Action::NewFolder), Some(Stop::Back), choice(Action::TickEntries)] {
+            press(&mut app, Key::VolumeDown, 0);
+            assert_eq!(lit(&mut app, &f, &i), stop, "down the list, to the `<`, and round");
+        }
+        for stop in [Some(Stop::Back), choice(Action::NewFolder)] {
+            press(&mut app, Key::VolumeUp, 0);
+            assert_eq!(lit(&mut app, &f, &i), stop, "and back up the same way");
+        }
+        assert_eq!(app.top().1, 0.0, "the folder under the list stays where it is");
+        let light = app.light(0.0).expect("the keys light the choice they are on");
+        let at = app.frame(&f, &i).menu.as_ref().expect("the list is open").hits[1].rect;
+        assert_eq!(light.0, Group::Menu);
+        assert!(light.1.x > at.x && light.1.y > at.y && light.1.x + light.1.w < at.x + at.w && light.1.y + light.1.h < at.y + at.h, "within the choice");
+        app.key(Key::Back, 0);
+        assert!(!app.state.folder_menu);
+        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Button(Action::OpenFolderMenu)), "back closes the list, and the light returns to its button");
+        press(&mut app, Key::Power, 0);
+        app.frame(&f, &i);
+        light_on(&mut app, &f, &i, Stop::Hit(Action::NewFolder));
+        assert!(press(&mut app, Key::Power, 0).is_empty());
+        assert_eq!(app.screen(), Screen::NewFolder, "the power key takes the choice lit");
+        app.frame(&f, &i);
+        for ch in ['a', 'b'] {
+            light_on(&mut app, &f, &i, Stop::Hit(Action::Type(Cap::Char(ch))));
+            press(&mut app, Key::Power, 0);
+            app.frame(&f, &i);
+        }
+        light_on(&mut app, &f, &i, Stop::Hit(Action::Type(Cap::Enter)));
+        let make = Effect::MakeFolder { into: "/sdcard".into(), name: "ab".into() };
+        assert_eq!(press(&mut app, Key::Power, 0), vec![make], "the keys type the name and ask for the folder");
     }
 
     #[test]

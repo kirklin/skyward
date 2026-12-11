@@ -76,6 +76,9 @@ impl App {
                     self.finger = Some(finger);
                     sp.touch_sidebar = true;
                     sp.key_pane = Pane::Sidebar;
+                    // A finger on the sidebar closes a list open over the
+                    // page beside it.
+                    self.close_folder_menu();
                     return self.touch_sidebar(ev, now);
                 }
                 Touch::Down(_, x, y) => {
@@ -116,6 +119,22 @@ impl App {
             Touch::Down(_, x, y) => {
                 self.tracker.clear();
                 self.tracker.add(now, y);
+                // Under a list open from a round button nothing answers: a
+                // finger on a choice of it presses that, and one anywhere
+                // else closes the list and does nothing more.
+                if let Some(menu) = self.frame.as_ref().and_then(|fr| fr.menu.as_ref()) {
+                    let choice = menu.hits.iter().find(|h| h.rect.contains(x, y)).map(|h| h.action);
+                    self.finger = Some(finger);
+                    self.drag = match choice {
+                        Some(action) => Drag::Press { x, y, action: Some(action), edge: None, at: now },
+                        None => {
+                            self.close_folder_menu();
+                            Drag::Held
+                        }
+                    };
+                    self.show_held();
+                    return fx;
+                }
                 let side = if !split && x < edge {
                     Some(true)
                 } else if x > m.w as f32 - edge {
@@ -221,6 +240,10 @@ impl App {
                             self.dirty = true;
                             Drag::Edge { start: x0 + sidebar_w, from_left, armed: false, x: x + sidebar_w, cy: y0 - m.dp(CUE_LIFT_DP) }
                         }
+                        // A finger sliding off a choice of a list open
+                        // over the page lets the choice go, and the page
+                        // under the list stays where it is.
+                        _ if dy.abs() > slop && self.state.folder_menu => Drag::Held,
                         _ if dy.abs() > slop => {
                             let history = self.frame.as_ref().and_then(|fr| fr.scrollback).filter(|(r, _)| r.contains(x0, y0 + scroll));
                             if let Some((_, pitch)) = history {

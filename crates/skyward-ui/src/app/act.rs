@@ -172,7 +172,20 @@ impl App {
                 self.state.clip = Some(Clip { op, paths: vec![path] });
                 return self.back(now);
             }
-            Action::TickEntries => self.set_ticking(true),
+            Action::OpenFolderMenu => {
+                self.state.folder_menu = true;
+                self.refresh();
+            }
+            Action::TickEntries => {
+                self.close_folder_menu();
+                self.set_ticking(true);
+            }
+            Action::NewFolder => {
+                self.close_folder_menu();
+                self.state.new_name.clear();
+                self.state.layer = Layer::Letters;
+                self.open(Screen::NewFolder);
+            }
             Action::TickEntry(i) => {
                 let name = self.state.files.entry(i).name.clone();
                 let ticked = self.state.ticked.as_mut().expect("an entry is ticked while the folder has its entries ticked");
@@ -657,7 +670,7 @@ impl App {
         match self.screen() {
             Screen::Search => &mut self.state.search,
             Screen::Decrypt => &mut self.state.code,
-            Screen::Rename => &mut self.state.new_name,
+            Screen::Rename | Screen::NewFolder => &mut self.state.new_name,
             Screen::WlanPassword => &mut self.state.password,
             Screen::WlanAdd => {
                 let a = self.state.adding.as_mut().expect("the page adds a network");
@@ -722,6 +735,19 @@ impl App {
                         _ if name == *current => return self.back(now),
                         _ if taken => self.say_taken(now),
                         _ => return vec![Effect::Rename { path: self.entry_path(), name }],
+                    }
+                }
+                // So is the name of a folder to make, which the folder
+                // shown must not list already.
+                Screen::NewFolder => {
+                    let name = self.state.new_name.clone();
+                    let taken = self.state.files.entries.as_ref().is_ok_and(|entries| entries.iter().any(|e| e.name == name));
+                    match name.as_str() {
+                        "" => self.say(l.pick(texts::toast::ENTER_NAME), now),
+                        "." | ".." => self.say(l.pick(texts::toast::NAME_DOTS), now),
+                        _ if name.contains('/') => self.say(l.pick(texts::toast::NAME_SLASH), now),
+                        _ if taken => self.say_taken(now),
+                        _ => return vec![Effect::MakeFolder { into: self.state.files.path.clone(), name }],
                     }
                 }
                 // A password the network's protection cannot take is turned

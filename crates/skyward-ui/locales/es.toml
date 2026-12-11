@@ -1106,6 +1106,9 @@ ask_delete_ticked = "¿Eliminar los elementos seleccionados, las carpetas con to
 file_info = "Información del archivo"
 folder_info = "Información de la carpeta"
 rename_note = "Un nombre no puede contener “/”. Toca Listo para guardarlo."
+tick = "Seleccionar"
+new_folder = "Nueva carpeta"
+new_folder_note = "Un nombre no puede contener “/”. Toca Listo para crear la carpeta."
 
 [files.ticked]
 one = "{n} seleccionado"
@@ -1359,6 +1362,8 @@ name_dots = "Un nombre no puede ser “.” ni “..”"
 name_slash = "Un nombre no puede contener “/”"
 name_taken = "Esta carpeta ya contiene “{name}”"
 renamed = "Renombrado"
+new_folder_read_only = "Esta ubicación es de solo lectura; no se puede crear una carpeta aquí"
+new_folder_failed = "No se pudo crear la carpeta: {why}"
 inside_itself = "No se puede poner “{name}” en su propio interior"
 already_there = "“{name}” ya está en esta carpeta"
 all_already_there = "Ya están en esta carpeta"

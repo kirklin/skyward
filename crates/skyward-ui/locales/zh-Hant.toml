@@ -1084,6 +1084,9 @@ ask_delete_ticked = "刪除所選的項目？資料夾會連同其中的全部�
 file_info = "檔案資訊"
 folder_info = "資料夾資訊"
 rename_note = "名稱不能包含「/」。點選「完成」儲存。"
+tick = "選擇"
+new_folder = "新增資料夾"
+new_folder_note = "名稱不能包含「/」。點選「完成」新增資料夾。"
 
 [files.ticked]
 other = "已選擇 {n} 項"
@@ -1333,6 +1336,8 @@ name_dots = "名稱不能是「.」或「..」"
 name_slash = "名稱不能包含「/」"
 name_taken = "這個資料夾中已有「{name}」"
 renamed = "已重新命名"
+new_folder_read_only = "此位置為唯讀，無法新增資料夾"
+new_folder_failed = "新增資料夾失敗：{why}"
 inside_itself = "無法將「{name}」放入其本身中"
 already_there = "「{name}」已在這個資料夾中"
 all_already_there = "所選項目已在這個資料夾中"

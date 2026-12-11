@@ -180,6 +180,9 @@ pub enum Screen {
     /// A new name for the entry the file page shows, typed on the screen's
     /// keyboard.
     Rename,
+    /// The name of a folder to make in the folder the file manager shows,
+    /// typed on the screen's keyboard.
+    NewFolder,
     /// The folder an entry is copied or moved to already holds that name;
     /// what to do is the user's to choose.
     Clash,
@@ -329,9 +332,14 @@ pub enum Action {
     /// Pick the entry the file page shows to copy or move, and look for
     /// where it goes.
     PickEntry(FileOp),
+    /// Open the list of what can be done in the folder the file manager
+    /// shows, under the round button that opens it.
+    OpenFolderMenu,
     /// Have the file manager's entries ticked, to copy, move or delete
     /// several at once.
     TickEntries,
+    /// Open the page a folder to make in the folder shown is named on.
+    NewFolder,
     /// Tick the entry at this place in the folder, or take its tick away.
     TickEntry(usize),
     /// Tick every entry of the folder, or none once all are.
@@ -561,6 +569,9 @@ pub enum Effect {
     /// Give an entry a new name; how it went comes back with
     /// [`App::renamed`].
     Rename { path: String, name: String },
+    /// Make a folder of this name in the folder `into`; how it went comes
+    /// back with [`App::folder_made`], after the folder is listed again.
+    MakeFolder { into: String, name: String },
     /// Give an entry these permission bits; how it went comes back with
     /// [`App::mode_set`].
     SetMode { path: String, mode: u32 },
@@ -1241,6 +1252,10 @@ pub struct App {
     /// rendered, the bar and its title stand as its scroll has them,
     /// without easing in or out.
     snap: bool,
+    /// The row of the page's list that touching does this to comes into
+    /// view once the page is rendered: a folder just made, in the folder
+    /// listed again.
+    bring: Option<Action>,
     /// The About page's moving field, while that page shows.
     glow: Option<GlowClock>,
     /// The terminal page's shell, from when it is first opened; it goes on
@@ -1355,6 +1370,7 @@ impl App {
             title: title_fade(hero),
             bar: bar_fade(hero),
             snap: false,
+            bring: None,
             glow: None,
             term: None,
             display_on: true,

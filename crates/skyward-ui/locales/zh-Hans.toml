@@ -1084,6 +1084,9 @@ ask_delete_ticked = "删除所选的项目？文件夹会连同其中的全部�
 file_info = "文件信息"
 folder_info = "文件夹信息"
 rename_note = "名称不能包含\"/\"。点击「完成」保存。"
+tick = "选择"
+new_folder = "新建文件夹"
+new_folder_note = "名称不能包含\"/\"。点击「完成」新建文件夹。"
 
 [files.ticked]
 other = "已选择 {n} 项"
@@ -1333,6 +1336,8 @@ name_dots = "名称不能为\".\"或\"..\""
 name_slash = "名称不能包含\"/\""
 name_taken = "该文件夹中已有\"{name}\""
 renamed = "已重命名"
+new_folder_read_only = "此位置为只读，无法新建文件夹"
+new_folder_failed = "新建文件夹失败：{why}"
 inside_itself = "无法将\"{name}\"放入其自身中"
 already_there = "\"{name}\"已在该文件夹中"
 all_already_there = "所选项目已在该文件夹中"

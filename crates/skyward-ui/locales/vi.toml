@@ -1095,6 +1095,9 @@ ask_delete_ticked = "Xóa các mục đã chọn, thư mục cùng mọi thứ b
 file_info = "Thông tin tệp"
 folder_info = "Thông tin thư mục"
 rename_note = "Tên không được chứa “/”. Nhấn Xong để lưu."
+tick = "Chọn"
+new_folder = "Thư mục mới"
+new_folder_note = "Tên không được chứa “/”. Nhấn Xong để tạo thư mục."
 
 [files.ticked]
 one = "Đã chọn {n} mục"
@@ -1346,6 +1349,8 @@ name_dots = "Tên không được là “.” hoặc “..”"
 name_slash = "Tên không được chứa “/”"
 name_taken = "Thư mục này đã có “{name}”"
 renamed = "Đã đổi tên"
+new_folder_read_only = "Vị trí này chỉ cho phép đọc nên không tạo được thư mục ở đây"
+new_folder_failed = "Không tạo được thư mục: {why}"
 inside_itself = "Không thể đưa “{name}” vào chính nó"
 already_there = "“{name}” đã ở trong thư mục này"
 all_already_there = "Các mục đã ở trong thư mục này"

@@ -173,18 +173,24 @@ impl App {
         self.keep_keys_of_page();
         let typing = self.key_holds.iter().filter(|hold| hold.stage != KeyStage::Spent && matches!(hold.action, Action::Type(_)));
         let mut held: Vec<Action> = typing.map(|hold| hold.action).collect();
-        if let Drag::Press { action: Some(choice @ Action::PickSecurity(_)), .. } = self.drag {
+        if let Drag::Press { action: Some(choice @ (Action::PickSecurity(_) | Action::TickEntries | Action::NewFolder)), .. } = self.drag {
             held.push(choice);
         }
         if held == self.state.held {
             return;
         }
         let was = std::mem::replace(&mut self.state.held, held);
-        // Only the rows of what is let go and what is held change.
+        // Only the rows of what is let go and what is held change. A list
+        // open from a round button stands on the glass, and is drawn again
+        // with the rows of the page under its choice.
+        let scroll = self.top().1;
         let held = &self.state.held;
         let changed = was.iter().filter(|a| !held.contains(a)).chain(held.iter().filter(|a| !was.contains(a)));
-        let rects: Option<Vec<Rect>> =
-            self.frame.as_ref().and_then(|fr| changed.map(|a| fr.hits.iter().find(|h| h.action == *a).map(|h| h.rect)).collect());
+        let rects: Option<Vec<Rect>> = self.frame.as_ref().and_then(|fr| {
+            let of_page = |a: &Action| fr.hits.iter().find(|h| h.action == *a).map(|h| h.rect);
+            let of_list = |a: &Action| fr.menu.as_ref()?.hits.iter().find(|h| h.action == *a).map(|h| Rect { y: h.rect.y + scroll, ..h.rect });
+            changed.map(|a| of_list(a).or_else(|| of_page(a))).collect()
+        });
         match rects {
             Some(rects) => rects.into_iter().for_each(|r| self.refresh_rows(r.y.floor() as u32, (r.y + r.h).ceil() as u32)),
             None => self.refresh(),

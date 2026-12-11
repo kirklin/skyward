@@ -75,6 +75,16 @@ impl App {
             self.height = frame.height(&t);
             self.frame = Some(frame);
             self.clamp_scroll();
+            // A row to bring into view is scrolled to as the keys would
+            // reveal it, there at once.
+            if let Some(action) = self.bring.take() {
+                let frame = self.frame.as_ref().expect("rendered above");
+                let row = focus::spots(&t, frame).into_iter().find(|s| s.stop == Stop::Hit(action) && s.group == Group::Page);
+                if let Some(row) = row {
+                    self.top_mut().1 = self.reveal_on(Pane::Detail, &row, self.top().1);
+                    self.snap = true;
+                }
+            }
             if std::mem::take(&mut self.snap) {
                 let (title, bar) = self.bar_wanted().expect("rendered above");
                 self.title.jump(title);
@@ -250,7 +260,7 @@ impl App {
             self.draw_back_cue(out, &full_t, now);
             widgets::status_bar(out, &full_t, f, &self.bar(clock, info), full_t.pal.status);
             if let Some((text, _)) = &self.toast {
-                widgets::toast(out, &full_t, f, text);
+                widgets::toast(out, &full_t, f, text, self.held_below());
             }
             return;
         }
@@ -279,8 +289,21 @@ impl App {
         self.draw_back_cue(out, &t, now);
         widgets::status_bar(out, &t, f, &self.bar(clock, info), t.pal.status);
         if let Some((text, _)) = &self.toast {
-            widgets::toast(out, &t, f, text);
+            widgets::toast(out, &t, f, text, self.held_below());
         }
+    }
+
+    /// The top of what the page showing holds at the bottom of the screen,
+    /// its strip or its keyboard, which a message over the page stands
+    /// above.
+    fn held_below(&self) -> Option<f32> {
+        let frame = self.frame.as_ref()?;
+        let t = self.theme();
+        let h = t.m.h as f32;
+        if let Some(dock) = &frame.dock {
+            return Some(h - dock.canvas.h as f32);
+        }
+        frame.hits.iter().any(|hit| matches!(hit.action, Action::Type(_))).then(|| h - widgets::keyboard_height(&t))
     }
 
     /// Compose the active content pane onto `out` (width `pane_w()`), including
@@ -589,6 +612,11 @@ impl App {
         let level = view.title;
         let blur = if frame.hero.is_some() { 0.0 } else { (1.0 - level) * m.dp(TITLE_BLUR_DP) };
         draw_faded(out, small, 0.0, 0.0, t.pal.text, level, blur);
+        // A list open from a round button lies over all of it.
+        if let Some(menu) = &frame.menu {
+            out.lay(&menu.canvas, menu.at.0, menu.at.1, 1.0);
+            shine(out, Group::Menu);
+        }
     }
 
     /// Where a page sliding in over the page left, or the page left
@@ -687,7 +715,7 @@ impl App {
         self.morph = Some(morph);
         widgets::status_bar(out, &t, f, &self.bar(clock, info), t.pal.status);
         if let Some((text, _)) = &self.toast {
-            widgets::toast(out, &t, f, text);
+            widgets::toast(out, &t, f, text, self.held_below());
         }
     }
 

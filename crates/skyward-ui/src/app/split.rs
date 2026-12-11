@@ -24,6 +24,7 @@ pub(super) fn sidebar_section(screen: Screen, restore_job: bool) -> Option<Scree
         | Screen::Permissions
         | Screen::Editor
         | Screen::Rename
+        | Screen::NewFolder
         | Screen::Clash
         | Screen::FileJob
         | Screen::DeleteEntries
@@ -607,6 +608,42 @@ mod tests {
         let fr = app.frame(&f, &i);
         assert!(!fr.back);
         assert_eq!(fr.canvas.w, TW - crate::theme::sidebar_width(TW, TPPD));
+    }
+
+    #[test]
+    fn tablet_folder_list_opens_within_the_detail_pane_and_a_touch_on_the_sidebar_closes_it() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, TW, TH, TPPD);
+        let mut out = Canvas::new(TW, TH);
+        app.compose(&mut out, &f, &i, "12:00", 0);
+        let sw = crate::theme::sidebar_width(TW, TPPD) as f32;
+        let tap = |app: &mut App, x: f32, y: f32| {
+            app.touch(Touch::Down(0, x, y), &f, 0);
+            app.touch(Touch::Up(0), &f, 0)
+        };
+        let advanced = app.split.as_ref().unwrap().frame.as_ref().unwrap().hits.iter().find(|h| h.action == Action::Open(Screen::Advanced)).unwrap().rect.centre();
+        tap(&mut app, advanced.0, advanced.1);
+        let files = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::Open(Screen::Files)).unwrap().rect.centre();
+        tap(&mut app, sw + files.0, files.1);
+        assert_eq!(app.screen(), Screen::Files);
+        app.set_files("/sdcard".into(), Ok(vec![entry("DCIM", folder(2)), entry("a.zip", FileKind::File)]), LISTED);
+        app.frame(&f, &i);
+        let more = widgets::button_rect(&app.theme(), 1).centre();
+        tap(&mut app, sw + more.0, more.1);
+        assert!(app.state.folder_menu, "the pane's second round button opens the list");
+        let pane = TW as f32 - sw;
+        let choices: Vec<Hit> = app.frame(&f, &i).menu.as_ref().expect("the list is open").hits.clone();
+        assert_eq!(choices.iter().map(|h| h.action).collect::<Vec<_>>(), [Action::TickEntries, Action::NewFolder]);
+        assert!(choices.iter().all(|h| h.rect.x > 0.0 && h.rect.x + h.rect.w < pane), "within the pane: {choices:?}");
+        let sidebar = (sw / 2.0, TH as f32 - 4.0);
+        app.touch(Touch::Down(0, sidebar.0, sidebar.1), &f, 100);
+        assert!(!app.state.folder_menu, "a finger on the sidebar closes it");
+        app.touch(Touch::Up(0), &f, 100);
+        tap(&mut app, sw + more.0, more.1);
+        app.frame(&f, &i);
+        let new_folder = choices[1].rect.centre();
+        tap(&mut app, sw + new_folder.0, new_folder.1);
+        assert_eq!((app.screen(), app.sidebar_active()), (Screen::NewFolder, Some(Screen::Advanced)), "a choice answers where the pane shows it");
     }
 
     #[test]

@@ -1095,6 +1095,9 @@ ask_delete_ticked = "Seçilen öğeler, klasörler içlerindeki her şeyle birli
 file_info = "Dosya bilgileri"
 folder_info = "Klasör bilgileri"
 rename_note = "Ad “/” içeremez. Kaydetmek için Bitti'ye dokunun."
+tick = "Seç"
+new_folder = "Yeni klasör"
+new_folder_note = "Ad “/” içeremez. Klasörü oluşturmak için Bitti'ye dokunun."
 
 [files.ticked]
 one = "{n} öğe seçildi"
@@ -1346,6 +1349,8 @@ name_dots = "Ad “.” veya “..” olamaz"
 name_slash = "Ad “/” içeremez"
 name_taken = "Bu klasörde “{name}” zaten var"
 renamed = "Yeniden adlandırıldı"
+new_folder_read_only = "Bu konum salt okunur, burada klasör oluşturulamaz"
+new_folder_failed = "Klasör oluşturulamadı: {why}"
 inside_itself = "“{name}” kendi içine konulamaz"
 already_there = "“{name}” zaten bu klasörde"
 all_already_there = "Bunlar zaten bu klasörde"

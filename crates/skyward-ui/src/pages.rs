@@ -1,7 +1,7 @@
 use crate::app::{
     Action, BackupAt, BackupEnd, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
-    FileOp, FileTask, Fold, Folder, Frame, FsAction, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, Keys, LeftOut, LeftOutWhy, Missing,
-    Pick, Place, Region, Rows,
+    FileOp, FileTask, Fold, Folder, Frame, FsAction, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, Keys, LeftOut, LeftOutWhy, Menu,
+    Missing, Pick, Place, Region, Rows,
     Screen, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, Target, UsbDrive, UsbLink, Wipe,
     ADDABLE, BACKUP_PARTS, DATA_PART, DATA_PARTITION, DOWNLOADS, FASTBOOT_CHOICES, MEDIA_PART, SCREEN_OFF, TARGETS, TIME_ZONES, UTC, WIPES, installs, listed, starting,
 };
@@ -106,6 +106,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::CantStart => cant_start(cx),
         Screen::Unhandled => unhandled(cx),
         Screen::Rename => rename(cx),
+        Screen::NewFolder => new_folder(cx),
         Screen::Clash => clash(cx),
         Screen::FileJob => file_job(cx),
         Screen::DeleteEntries => delete_entries(cx),
@@ -2907,11 +2908,11 @@ pub fn files(cx: &Ctx) -> Frame {
         Dock { canvas, hits: hits(&rects, &[Action::Unpick, Action::Paste]) }
     });
     let button = Some((widgets::Glyph::Terminal, Action::TerminalHere));
-    // A folder with entries has them ticked from its second round button,
-    // while none is picked already.
-    let listed = s.files.entries.as_ref().is_ok_and(|entries| !entries.is_empty());
-    let second = (listed && s.clip.is_none()).then_some((widgets::Glyph::Tick, Action::TickEntries));
-    Frame { dock, button, second, ..listing(cx, &s.files, root, None, none, Action::OpenEntry, l.pick(texts::page::FILES).into()) }
+    // A folder that was read has more done in it from its second round
+    // button, which opens a list under itself.
+    let second = s.files.entries.is_ok().then_some((widgets::Glyph::More, Action::OpenFolderMenu));
+    let menu = s.folder_menu.then(|| folder_menu(t, f, s));
+    Frame { dock, button, second, menu, ..listing(cx, &s.files, root, None, none, Action::OpenEntry, l.pick(texts::page::FILES).into()) }
 }
 
 /// A place's folders and the files in them that can be installed, to
@@ -3088,6 +3089,37 @@ pub fn rename(cx: &Ctx) -> Frame {
     widgets::footnote(&mut c, t, f, y, l.pick(texts::files::RENAME_NOTE));
     keyboard_hits(&mut c, t, f, s, l.pick(texts::common::DONE), &mut out);
     Frame { caret: Some(caret), ..Frame::new(t, c, out, l.pick(texts::files::RENAME), top) }
+}
+
+/// The name of a folder to make in the folder the file manager shows,
+/// typed on the keyboard as an entry's new name is.
+pub fn new_folder(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = page(cx);
+    let mut out = Vec::new();
+    let top = t.m.content_top;
+    let (y, caret) = widgets::text_field(&mut c, t, f, top, &s.new_name);
+    widgets::footnote(&mut c, t, f, y, l.pick(texts::files::NEW_FOLDER_NOTE));
+    keyboard_hits(&mut c, t, f, s, l.pick(texts::common::DONE), &mut out);
+    Frame { caret: Some(caret), ..Frame::new(t, c, out, l.pick(texts::files::NEW_FOLDER), top) }
+}
+
+/// The list open under the file manager's second round button: what can
+/// be done in the folder shown, the choice a finger holds darkened.
+pub fn folder_menu(t: &Theme, f: &Fonts, s: &State) -> Menu {
+    let l = s.lang;
+    let items = s.folder_menu_items();
+    let names: Vec<&str> = items
+        .iter()
+        .map(|item| match item {
+            Action::TickEntries => l.pick(texts::files::TICK),
+            Action::NewFolder => l.pick(texts::files::NEW_FOLDER),
+            other => unreachable!("{other:?} is not in the folder's list"),
+        })
+        .collect();
+    let held = items.iter().position(|item| s.held.contains(item));
+    let (canvas, at, rects) = widgets::button_menu(t, f, 1, &names, held);
+    Menu { canvas, at, hits: hits(&rects, &items) }
 }
 
 /// The folder entries go to already holds the names of some: which, and

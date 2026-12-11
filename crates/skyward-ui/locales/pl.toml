@@ -1117,6 +1117,9 @@ ask_delete_ticked = "Usunąć wybrane elementy, a foldery wraz z całą zawarto�
 file_info = "Informacje o pliku"
 folder_info = "Informacje o folderze"
 rename_note = "Nazwa nie może zawierać „/”. Kliknij „Gotowe”, aby ją zapisać."
+tick = "Wybierz"
+new_folder = "Nowy folder"
+new_folder_note = "Nazwa nie może zawierać „/”. Kliknij „Gotowe”, aby utworzyć folder."
 
 [files.ticked]
 one = "Wybrano: {n}"
@@ -1372,6 +1375,8 @@ name_dots = "Nazwą nie może być „.” ani „..”"
 name_slash = "Nazwa nie może zawierać „/”"
 name_taken = "Ten folder zawiera już „{name}”"
 renamed = "Zmieniono nazwę"
+new_folder_read_only = "To miejsce jest tylko do odczytu, nie można tu utworzyć folderu"
+new_folder_failed = "Nie udało się utworzyć folderu: {why}"
 inside_itself = "Nie można umieścić „{name}” w nim samym"
 already_there = "„{name}” już jest w tym folderze"
 all_already_there = "Są już w tym folderze"

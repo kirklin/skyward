@@ -1299,7 +1299,7 @@ fn near_segment(x0: f32, y0: f32, x1: f32, y1: f32, y: f32, reach: f32) -> Optio
 
 /// How many deviations out a shadow reaches: beyond, under a 255th of its
 /// colour is left.
-const SHADOW_REACH: f32 = 3.0;
+pub const SHADOW_REACH: f32 = 3.0;
 
 /// The complementary error function, for `x` from 0 on, by a rational
 /// approximation good to 1.5e-7.

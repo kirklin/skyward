@@ -29,9 +29,13 @@ pub enum Group {
     Page,
     /// On the strip held at the bottom of the screen.
     Dock,
+    /// In the list open over the page from a round button of the bar, held
+    /// where it opened.
+    Menu,
 }
 
-/// A stop and where it is: in screen coordinates for the `<`, and in its
+/// A stop and where it is: in screen coordinates for the `<`, the bar's
+/// round buttons and the choices of a list open from one, and in its
 /// strip's or the page's own coordinates for the others.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spot {
@@ -42,11 +46,17 @@ pub struct Spot {
 
 /// The stops of `frame` in the order the keys go through them: the `<` and
 /// the bar's round button, the strip's from left to right, the page's own
-/// from the top down and left to right, then the bottom strip's.
+/// from the top down and left to right, then the bottom strip's. Under a
+/// list open from a round button nothing answers, so the stops are the `<`
+/// and the list's choices from the top down.
 pub fn spots(t: &Theme, frame: &Frame) -> Vec<Spot> {
     let mut out = Vec::new();
     if frame.back {
         out.push(Spot { stop: Stop::Back, group: Group::Fixed, rect: widgets::back_rect(t) });
+    }
+    if let Some(menu) = &frame.menu {
+        out.extend(menu.hits.iter().map(|h| Spot { stop: Stop::Hit(h.action), group: Group::Menu, rect: h.rect }));
+        return out;
     }
     let mut buttons: Vec<Spot> =
         frame.buttons().map(|(place, _, action)| Spot { stop: Stop::Button(action), group: Group::Fixed, rect: widgets::button_rect(t, place) }).collect();
@@ -162,7 +172,7 @@ const HALO_DP: f32 = 6.0;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::{Dock, Hit, Pinned, Rows};
+    use crate::app::{Dock, Hit, Menu, Pinned, Rows};
     use crate::canvas::Canvas;
     use crate::widgets::Cap;
 
@@ -210,9 +220,17 @@ mod tests {
             (Stop::Button(Action::TerminalHere), Group::Fixed),
             (Stop::Hit(Action::OpenAncestor(0)), Group::Strip),
         ], "the bar's round button comes after the `<`");
-        frame.second = Some((widgets::Glyph::Tick, Action::TickEntries));
+        frame.second = Some((widgets::Glyph::More, Action::OpenFolderMenu));
         let order: Vec<Stop> = spots(&t, &frame).iter().take(3).map(|s| s.stop).collect();
-        assert_eq!(order, [Stop::Back, Stop::Button(Action::TickEntries), Stop::Button(Action::TerminalHere)], "two of them from left to right");
+        assert_eq!(order, [Stop::Back, Stop::Button(Action::OpenFolderMenu), Stop::Button(Action::TerminalHere)], "two of them from left to right");
+        let choice = |y: f32, action: Action| Hit { rect: Rect::new(900.0, y, 500.0, 150.0), action };
+        frame.menu = Some(Menu { canvas: Canvas::new(1, 1), at: (0, 0), hits: vec![choice(400.0, Action::TickEntries), choice(550.0, Action::NewFolder)] });
+        let order: Vec<(Stop, Group)> = spots(&t, &frame).iter().map(|s| (s.stop, s.group)).collect();
+        assert_eq!(order, [
+            (Stop::Back, Group::Fixed),
+            (Stop::Hit(Action::TickEntries), Group::Menu),
+            (Stop::Hit(Action::NewFolder), Group::Menu),
+        ], "under a list open from a round button, only the `<` and its choices");
     }
 
     #[test]
@@ -249,8 +267,12 @@ mod tests {
         assert_eq!((disc.centre(), round), ((bx, by), br), "the bar's round button too");
         assert_eq!((bx + cx, by), (1440.0, cy), "across the screen from the `<`");
         let (sx, sy, sr) = widgets::button_disc(&t, 1);
-        let (disc, round) = lit(&t, Stop::Button(Action::TickEntries), widgets::button_rect(&t, 1), false);
+        let (disc, round) = lit(&t, Stop::Button(Action::OpenFolderMenu), widgets::button_rect(&t, 1), false);
         assert_eq!((disc.centre(), round), ((sx, sy), sr), "and the one to its left, on its own disc");
         assert!(sx + sr < bx - br, "the two discs stand apart");
+        let choice = Rect::new(900.0, 400.0, 500.0, 150.0);
+        let (light, _) = lit(&t, Stop::Hit(Action::NewFolder), choice, false);
+        assert_eq!(light.centre(), choice.centre(), "a choice of the list a button opens, as a row");
+        assert!(light.x > choice.x && light.y > choice.y && light.w < choice.w && light.h < choice.h, "within the choice");
     }
 }

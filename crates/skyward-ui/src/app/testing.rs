@@ -43,6 +43,9 @@ pub(super) fn info() -> DeviceInfo {
 pub(super) fn spot(app: &mut App, f: &Fonts, i: &DeviceInfo, action: Action) -> (f32, f32) {
     let (t, scroll) = (app.theme(), app.top().1);
     let fr = app.frame(f, i);
+    if let Some(h) = fr.menu.as_ref().and_then(|menu| menu.hits.iter().find(|h| h.action == action)) {
+        return h.rect.centre();
+    }
     if let Some((place, _, _)) = fr.buttons().find(|(_, _, a)| *a == action) {
         return widgets::button_rect(&t, place).centre();
     }

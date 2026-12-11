@@ -1084,6 +1084,9 @@ ask_delete_ticked = "Hapus item yang dipilih, folder beserta semua isinya? Yang 
 file_info = "Info file"
 folder_info = "Info folder"
 rename_note = "Nama tidak boleh berisi “/”. Ketuk Selesai untuk menyimpannya."
+tick = "Pilih"
+new_folder = "Folder baru"
+new_folder_note = "Nama tidak boleh berisi “/”. Ketuk Selesai untuk membuat folder."
 
 [files.ticked]
 other = "{n} dipilih"
@@ -1333,6 +1336,8 @@ name_dots = "Nama tidak boleh “.” atau “..”"
 name_slash = "Nama tidak boleh berisi “/”"
 name_taken = "Folder ini sudah berisi “{name}”"
 renamed = "Nama diganti"
+new_folder_read_only = "Lokasi ini hanya-baca, folder tidak dapat dibuat di sini"
+new_folder_failed = "Tidak dapat membuat folder: {why}"
 inside_itself = "“{name}” tidak dapat dimasukkan ke dalam dirinya sendiri"
 already_there = "“{name}” sudah ada di folder ini"
 all_already_there = "Semuanya sudah ada di folder ini"

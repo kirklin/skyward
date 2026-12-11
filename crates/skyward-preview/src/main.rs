@@ -15,9 +15,9 @@ use skyward_net::wlan::{Bands, Joined, Link, Network, Power, Stage as Joining, T
 use skyward_systems::{Named, Other, Overview, Who};
 use skyward_ui::app::{
     Action, Adding, App, Asked, BackupAt, BackupEnd, BackupEntry, BackupJob, BackupRefusal, Choice, Clip, Damage, Data, DownloadEnd,
-    DownloadJob, EraseStop, Field, FileKind, FileOp, FileRow, FileTask, FsAction, FsRow, Have, Held, Install, ItemEnd, JobEnd, Key, Keys,
-    LeftOut, LeftOutWhy, Missing, MountFailure, MountRow, Part, PartKind, PartStop, Pick, Place, Region, Screen, SkywardEnd, SkywardJob,
-    SkywardStage, Source, State,
+    DownloadJob, EraseStop, Field, FileKind, FileOp, FileRow, FileTask, FolderRefused, FsAction, FsRow, Have, Held, Install, ItemEnd, JobEnd,
+    Key, Keys, LeftOut, LeftOutWhy, Missing, MountFailure, MountRow, Part, PartKind, PartStop, Pick, Place, Region, Screen, SkywardEnd,
+    SkywardJob, SkywardStage, Source, State,
     SystemChoice, SystemsWork, TermEnd, Touch, UsbDrive, UsbLink, SCREEN_OFF, listed,
 };
 use skyward_ui::app::NotUnlocked;
@@ -573,7 +573,7 @@ fn main() -> Result<()> {
     let adding = |app: &mut App, name: &str, security: Security, field: Field, choosing: bool| {
         app.state.adding = Some(Adding { name: name.into(), security, field, choosing });
     };
-    let pages: [PageShot; 206] = [
+    let pages: [PageShot; 208] = [
         ("11-install-light-locked", Screen::Install, false, &|app| {
             app.state.data = Data::Locked { user: 0, keys: Keys::Digits, checking: false };
         }),
@@ -1188,6 +1188,13 @@ fn main() -> Result<()> {
             in_download(app, "README.txt");
             app.state.new_name = "README-old.txt".into();
         }),
+        ("229-new-folder-light", Screen::NewFolder, false, &|app| {
+            app.set_files("/sdcard/Download".into(), Ok(sample_download()), LISTED);
+            app.state.new_name = "Backups".into();
+        }),
+        ("230-new-folder-dark-unnamed", Screen::NewFolder, true, &|app| {
+            app.set_files("/sdcard/Download".into(), Ok(sample_download()), LISTED);
+        }),
         ("80-clash-dark", Screen::Clash, true, &|app| {
             app.file_clash(FileOp::Copy, vec!["/sdcard/README.txt".into()], "/sdcard/Download".into(), vec!["README.txt".into()], false)
         }),
@@ -1348,7 +1355,7 @@ fn main() -> Result<()> {
     }
 
     // The panel mid-gesture, to set beside recordings of the same moves.
-    let moments: [Moment; 31] = [
+    let moments: [Moment; 38] = [
         ("08-about-light", Screen::About, false, &|_, _| 2000),
         ("08-about-dark", Screen::About, true, &|_, _| 2000),
         ("08-about-light-later", Screen::About, false, &|_, _| 9000),
@@ -1385,6 +1392,61 @@ fn main() -> Result<()> {
         ("224-files-ticking-bar-dark-none", Screen::Files, true, &|app, _| {
             ticking(app, &[]);
             1000
+        }),
+        // The list the bar's second button opens: its two choices, the
+        // second under a finger, the first lit by the keys, and the one
+        // left while entries are picked.
+        ("225-files-menu-light", Screen::Files, false, &|app, _| {
+            app.state.folder_menu = true;
+            app.set_files("/sdcard/Download".into(), Ok(sample_download()), LISTED);
+            1000
+        }),
+        ("226-files-menu-dark-held", Screen::Files, true, &|app, f| {
+            app.state.folder_menu = true;
+            app.set_files("/sdcard/Download".into(), Ok(sample_download()), LISTED);
+            let (x, y) = app.frame(f, &info).menu.as_ref().expect("the list is open").hits[1].rect.centre();
+            app.touch(Touch::Down(0, x, y), f, 1000);
+            1100
+        }),
+        ("227-files-menu-dark-keys", Screen::Files, true, &|app, f| {
+            app.state.folder_menu = true;
+            app.set_files("/sdcard/Download".into(), Ok(sample_download()), LISTED);
+            keys_down(app, f, &info, 1)
+        }),
+        ("228-files-menu-light-picked", Screen::Files, false, &|app, _| {
+            app.state.folder_menu = true;
+            app.state.clip = Some(Clip { op: FileOp::Move, paths: several_picked() });
+            app.set_files("/sdcard/Download".into(), Ok(sample_download()), LISTED);
+            1000
+        }),
+        // Picked entries turned down in a folder that is one of them, the
+        // reason over the bar that put them there.
+        ("233-files-picked-light-inside-itself", Screen::Files, false, &|app, f| {
+            app.state.clip = Some(Clip { op: FileOp::Move, paths: several_picked() });
+            app.set_files("/sdcard/Download/安装包".into(), Ok(sample_bin()), LISTED);
+            let (x, y) = {
+                let dock = app.frame(f, &info).dock.as_ref().expect("the bar of picked entries");
+                let (x, y) = dock.hits.iter().find(|h| h.action == Action::Paste).expect("the bar pastes").rect.centre();
+                (x, h as f32 - dock.canvas.h as f32 + y)
+            };
+            app.touch(Touch::Down(0, x, y), f, 1000);
+            app.touch(Touch::Up(0), f, 1060);
+            1100
+        }),
+        // A folder's name turned down as it is typed, and the folder turned
+        // down where it would go.
+        ("231-new-folder-light-taken", Screen::NewFolder, false, &|app, f| {
+            app.set_files("/sdcard/Download".into(), Ok(sample_download()), LISTED);
+            app.state.new_name = "Skyward".into();
+            app.refresh();
+            type_keys(app, f, &info, &[Cap::Enter], 1000)
+        }),
+        ("232-new-folder-dark-read-only", Screen::NewFolder, true, &|app, _| {
+            app.set_files("/mnt/usb/DCIM".into(), Ok(sample_download()), LISTED);
+            app.state.new_name = "Backups".into();
+            app.refresh();
+            app.folder_made(Err(FolderRefused::ReadOnly), 1000);
+            1100
         }),
         // The fastboot page starts worked with the keys, its first choice lit.
         ("68-fastboot-light", Screen::Fastboot, false, &|app, _| {
@@ -2227,9 +2289,14 @@ fn render_tablet(out: &Path, cfg: &DeviceConfig, fonts: &Fonts, lang: Lang, pane
         println!("wrote {}", path.display());
     }
 
-    // 10 & 11: The file manager in the detail pane, its bar's two buttons
-    // showing, and then with its entries being ticked.
-    for (name, dark, names) in [("10-tablet-files-light", false, None), ("11-tablet-files-ticking-dark", true, Some(SEVERAL))] {
+    // 10 to 12: The file manager in the detail pane, its bar's two buttons
+    // showing, then with its entries being ticked, and with the list its
+    // second button opens.
+    for (name, dark, names, menu) in [
+        ("10-tablet-files-light", false, None, false),
+        ("11-tablet-files-ticking-dark", true, Some(SEVERAL), false),
+        ("12-tablet-files-menu-light", false, None, true),
+    ] {
         let mut app = make_tablet_app(dark);
         let mut now = 0;
         let mut canvas = Canvas::new(tw, th);
@@ -2249,10 +2316,11 @@ fn render_tablet(out: &Path, cfg: &DeviceConfig, fonts: &Fonts, lang: Lang, pane
         if app.screen() != Screen::Files {
             return Err(anyhow!("expected detail tap to open Files, got {:?}", app.screen()));
         }
-        // The folder is listed, and listed again with its entries ticked,
-        // which draws the page anew.
+        // The folder is listed, and listed again with its entries ticked
+        // or its list open, which draws the page anew.
         app.set_files("/sdcard/Download".into(), Ok(sample_download()), LISTED);
         app.state.ticked = names.map(|names| names.map(String::from).into_iter().collect());
+        app.state.folder_menu = menu;
         app.set_files("/sdcard/Download".into(), Ok(sample_download()), LISTED);
         settle(&mut app, &mut canvas, &mut now);
         let path = out.join(format!("{name}.png"));

@@ -1106,6 +1106,9 @@ ask_delete_ticked = "Excluir os itens selecionados, as pastas com tudo o que há
 file_info = "Informações do arquivo"
 folder_info = "Informações da pasta"
 rename_note = "O nome não pode conter “/”. Toque em “Concluir” para salvar."
+tick = "Selecionar"
+new_folder = "Nova pasta"
+new_folder_note = "O nome não pode conter “/”. Toque em “Concluir” para criar a pasta."
 
 [files.ticked]
 one = "{n} selecionado"
@@ -1359,6 +1362,8 @@ name_dots = "O nome não pode ser “.” nem “..”"
 name_slash = "O nome não pode conter “/”"
 name_taken = "Esta pasta já tem “{name}”"
 renamed = "Renomeado"
+new_folder_read_only = "Este local é somente leitura; não é possível criar uma pasta aqui"
+new_folder_failed = "Falha ao criar a pasta: {why}"
 inside_itself = "“{name}” não pode ir para dentro de si mesmo"
 already_there = "“{name}” já está nesta pasta"
 all_already_there = "Eles já estão nesta pasta"

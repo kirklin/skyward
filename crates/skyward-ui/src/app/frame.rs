@@ -53,6 +53,21 @@ pub struct Frame {
     pub button: Option<(widgets::Glyph, Action)>,
     /// A second round button, to the left of that one.
     pub second: Option<(widgets::Glyph, Action)>,
+    /// A list of what can be done, open over everything else of the page
+    /// under the round button that opens it. While it is open only its
+    /// choices answer, and a touch anywhere else closes it.
+    pub menu: Option<Menu>,
+}
+
+/// A list open over the page from a round button of the bar: a card and
+/// its shadow, held where it opened as the page scrolls.
+pub struct Menu {
+    /// The card and its shadow, see-through round them.
+    pub canvas: Canvas,
+    /// Where the canvas's top-left corner goes on screen.
+    pub at: (i32, i32),
+    /// Its choices, in screen coordinates.
+    pub hits: Vec<Hit>,
 }
 
 /// A strip held at the bottom of the screen over the page, such as the
@@ -215,6 +230,7 @@ impl Frame {
             caret: None,
             button: None,
             second: None,
+            menu: None,
         }
     }
 

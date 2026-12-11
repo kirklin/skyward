@@ -1095,6 +1095,9 @@ ask_delete_ticked = "Die ausgewählten Elemente löschen, Ordner mit ihrem gesam
 file_info = "Dateiinfo"
 folder_info = "Ordnerinfo"
 rename_note = "Ein Name darf kein „/“ enthalten. Tippe zum Speichern auf „Fertig“."
+tick = "Auswählen"
+new_folder = "Neuer Ordner"
+new_folder_note = "Ein Name darf kein „/“ enthalten. Tippe zum Erstellen auf „Fertig“."
 
 [files.ticked]
 one = "{n} ausgewählt"
@@ -1346,6 +1349,8 @@ name_dots = "Ein Name darf nicht „.“ oder „..“ sein"
 name_slash = "Ein Name darf kein „/“ enthalten"
 name_taken = "Dieser Ordner enthält bereits „{name}“"
 renamed = "Umbenannt"
+new_folder_read_only = "Dieser Speicherort ist schreibgeschützt, hier kann kein Ordner erstellt werden"
+new_folder_failed = "Ordner konnte nicht erstellt werden: {why}"
 inside_itself = "„{name}“ kann nicht in sich selbst liegen"
 already_there = "„{name}“ ist bereits in diesem Ordner"
 all_already_there = "Sie sind bereits in diesem Ordner"

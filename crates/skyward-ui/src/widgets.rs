@@ -990,16 +990,26 @@ fn chip(t: &Theme, (cx, cy, r): (f32, f32, f32)) -> (Canvas, i32, i32) {
     (c, x0, y0)
 }
 
+/// How far above a keyboard or a strip at the bottom of the screen a
+/// message over their page ends.
+const TOAST_OVER_DP: f32 = 16.0;
+
 /// A short message in a dark capsule above the bottom edge, on as many
-/// lines as it takes between the screen's margins.
-pub fn toast(c: &mut Canvas, t: &Theme, f: &Fonts, text: &str) {
+/// lines as it takes between the screen's margins. On a page that holds a
+/// keyboard or a strip at the bottom of the screen, whose top is at
+/// `over`, it stands above that.
+pub fn toast(c: &mut Canvas, t: &Theme, f: &Fonts, text: &str, over: Option<f32>) {
     let m = &t.m;
     let px = m.sub_px;
     let (side, line_h) = (m.dp(20.0), m.dp(44.0));
     let lines = wrap(c, &f.heading, text, px, m.w as f32 - m.margin * 2.0 - side * 2.0);
     let widest = lines.iter().map(|line| c.text_width(&f.heading, line, px)).fold(0.0, f32::max);
     let (w, h) = (widest + side * 2.0, line_h + m.sub_pitch * lines.len().saturating_sub(1) as f32);
-    let (x, y) = ((m.w as f32 - w) / 2.0, m.h as f32 - m.dp(120.0));
+    let y = match over {
+        Some(top) => top - m.dp(TOAST_OVER_DP) - h,
+        None => m.h as f32 - m.dp(120.0),
+    };
+    let x = (m.w as f32 - w) / 2.0;
     c.fill_round_rect(x, y, w, h, line_h / 2.0, Rgba::rgb(30, 30, 30).with_alpha(235));
     for (k, line) in lines.iter().enumerate() {
         c.text_center(&f.heading, line, m.w as f32 / 2.0, y + line_h / 2.0 + m.sub_pitch * k as f32, px, Rgba::rgb(255, 255, 255));
@@ -1113,8 +1123,8 @@ pub enum Glyph {
     Terminal,
     /// A tick: keep what was done.
     Done,
-    /// A ring with a tick in it: have the entries listed ticked.
-    Tick,
+    /// Three dots, one under another: more that can be done here.
+    More,
     /// Two ticks, one behind the other: tick every entry listed.
     TickAll,
 }
@@ -1153,37 +1163,32 @@ pub fn button_glyph(c: &mut Canvas, t: &Theme, place: usize, glyph: Glyph, color
     glyph_at(c, t, place, glyph, 0.0, 0.0, color);
 }
 
-/// The glyph moved by (`dx`, `dy`), its strokes spanning the same box about
+/// The radius of each dot of [`Glyph::More`] and how far apart their
+/// centres are, in dp.
+const MORE_DOT: f32 = 1.7;
+const MORE_PITCH: f32 = 6.5;
+
+/// The glyph moved by (`dx`, `dy`), its ink spanning the same box about
 /// the disc's centre either way.
 fn glyph_at(c: &mut Canvas, t: &Theme, place: usize, glyph: Glyph, dx: f32, dy: f32, color: Rgba) {
     let m = &t.m;
     let (cx, cy, _) = button_disc(t, place);
     let (cx, cy, sw) = (cx + dx, cy + dy, m.back_stroke);
-    let at = |x: f32, y: f32| (cx + m.dp(x), cy + m.dp(y));
-    if glyph == Glyph::Tick {
-        c.stroke_circle(cx, cy, m.dp(9.0), sw, color);
-    }
-    let mut stroke = |(x0, y0): (f32, f32), (x1, y1): (f32, f32)| c.line(x0, y0, x1, y1, sw, color);
-    match glyph {
-        Glyph::Terminal => {
-            stroke(at(-8.0, -6.0), at(-2.0, 0.0));
-            stroke(at(-2.0, 0.0), at(-8.0, 6.0));
-            stroke(at(1.0, 6.0), at(8.0, 6.0));
+    // Each stroke from its first two numbers to its last two, in dp from
+    // the disc's centre.
+    let strokes: &[[f32; 4]] = match glyph {
+        Glyph::Terminal => &[[-8.0, -6.0, -2.0, 0.0], [-2.0, 0.0, -8.0, 6.0], [1.0, 6.0, 8.0, 6.0]],
+        Glyph::Done => &[[-8.0, 0.0, -2.5, 5.5], [-2.5, 5.5, 8.0, -5.5]],
+        Glyph::TickAll => &[[-9.5, 0.25, -5.0, 4.75], [-5.0, 4.75, 3.5, -4.75], [0.5, 4.25, 1.0, 4.75], [1.0, 4.75, 9.5, -4.75]],
+        Glyph::More => {
+            for dy in [-MORE_PITCH, 0.0, MORE_PITCH] {
+                c.fill_circle(cx, cy + m.dp(dy), m.dp(MORE_DOT), color);
+            }
+            &[]
         }
-        Glyph::Done => {
-            stroke(at(-8.0, 0.0), at(-2.5, 5.5));
-            stroke(at(-2.5, 5.5), at(8.0, -5.5));
-        }
-        Glyph::Tick => {
-            stroke(at(-4.2, 0.2), at(-1.2, 3.2));
-            stroke(at(-1.2, 3.2), at(4.4, -2.8));
-        }
-        Glyph::TickAll => {
-            stroke(at(-9.5, 0.25), at(-5.0, 4.75));
-            stroke(at(-5.0, 4.75), at(3.5, -4.75));
-            stroke(at(0.5, 4.25), at(1.0, 4.75));
-            stroke(at(1.0, 4.75), at(9.5, -4.75));
-        }
+    };
+    for &[x0, y0, x1, y1] in strokes {
+        c.line(cx + m.dp(x0), cy + m.dp(y0), cx + m.dp(x1), cy + m.dp(y1), sw, color);
     }
 }
 
@@ -1826,9 +1831,49 @@ const CHOICES_SHADOW: f32 = 10.7;
 #[allow(clippy::too_many_arguments)]
 pub fn choices(c: &mut Canvas, t: &Theme, f: &Fonts, row: Rect, names: &[&str], chosen: Option<usize>, held: Option<usize>) -> Vec<Rect> {
     let m = &t.m;
-    let (w, item, pad, r) = (m.dp(CHOICES_W), m.dp(CHOICE_H), m.dp(CHOICES_PAD), m.dp(CHOICES_RADIUS));
+    let w = m.dp(CHOICES_W);
     let (x, y) = (row.x + row.w - m.dp(CHOICES_RIGHT) - w, row.y + m.dp(CHOICES_DROP));
-    let h = pad * 2.0 + item * names.len() as f32;
+    choice_card(c, t, f, Rect::new(x, y, w, choices_height(t, names.len())), names, chosen, held)
+}
+
+// A list open under a round button of the bar, in dp: how far under the
+// button's disc it opens, and the narrowest it is.
+const MENU_DROP: f32 = 6.0;
+const MENU_MIN_W: f32 = 168.0;
+
+/// A list of what can be done, open under the bar's round button at
+/// `place` as the stock one opens from a bar's button: a card as wide as
+/// its longest words take, its right edge at the page's margin, the choice
+/// `held` darkened while a finger holds it. Returns the card and its shadow
+/// on a canvas see-through round them, where that canvas's top-left corner
+/// goes on screen, and each choice's rect there.
+pub fn button_menu(t: &Theme, f: &Fonts, place: usize, names: &[&str], held: Option<usize>) -> (Canvas, (i32, i32), Vec<Rect>) {
+    let m = &t.m;
+    let (_, cy, r) = button_disc(t, place);
+    let measure = Canvas::new(0, 0);
+    let widest = names.iter().map(|name| measure.text_width(&f.heading, name, m.dp(CHOICE_PX))).fold(0.0, f32::max);
+    let w = (widest + m.dp(CHOICE_TEXT_X) * 2.0).max(m.dp(MENU_MIN_W)).min(m.w as f32 - m.margin * 2.0).round();
+    let h = choices_height(t, names.len()).round();
+    let (x, y) = ((m.w as f32 - m.margin - w).round(), (cy + r + m.dp(MENU_DROP)).round());
+    let reach = (m.dp(CHOICES_SHADOW) * crate::canvas::SHADOW_REACH).ceil();
+    let mut c = Canvas::new((w + reach * 2.0) as u32, (h + reach * 2.0) as u32);
+    let rects = choice_card(&mut c, t, f, Rect::new(reach, reach, w, h), names, None, held);
+    let (x0, y0) = (x - reach, y - reach);
+    (c, (x0 as i32, y0 as i32), rects.into_iter().map(|at| Rect::new(at.x + x0, at.y + y0, at.w, at.h)).collect())
+}
+
+/// How tall a list of `n` choices is.
+fn choices_height(t: &Theme, n: usize) -> f32 {
+    t.m.dp(CHOICES_PAD) * 2.0 + t.m.dp(CHOICE_H) * n as f32
+}
+
+/// The card of a list of choices in `at`, lifted off what is under it by
+/// its shadow: its choices one under another, the one `chosen` in the
+/// accent with a tick, the one `held` darkened, and words too long for the
+/// card cut short. Returns each choice's rect.
+fn choice_card(c: &mut Canvas, t: &Theme, f: &Fonts, at: Rect, names: &[&str], chosen: Option<usize>, held: Option<usize>) -> Vec<Rect> {
+    let m = &t.m;
+    let (Rect { x, y, w, h }, item, pad, r) = (at, m.dp(CHOICE_H), m.dp(CHOICES_PAD), m.dp(CHOICES_RADIUS));
     let rects: Vec<Rect> = (0..names.len()).map(|i| Rect::new(x, y + pad + item * i as f32, w, item)).collect();
     c.shadow_round_rect(x, y, w, h, r, m.dp(CHOICES_SHADOW), t.pal.shadow);
     let (popup, darker) = (t.pal.popup, over(t.pal.row_press, t.pal.popup));
@@ -1840,7 +1885,7 @@ pub fn choices(c: &mut Canvas, t: &Theme, f: &Fonts, row: Rect, names: &[&str], 
     for (i, (name, at)) in names.iter().zip(&rects).enumerate() {
         let cy = at.y + at.h / 2.0;
         let ink = if chosen == Some(i) { t.pal.accent } else { t.pal.text };
-        c.text_vc(&f.heading, name, x + m.dp(CHOICE_TEXT_X), cy, m.dp(CHOICE_PX), ink, None);
+        c.text_vc(&f.heading, name, x + m.dp(CHOICE_TEXT_X), cy, m.dp(CHOICE_PX), ink, Some(w - m.dp(CHOICE_TEXT_X) * 2.0));
         if chosen == Some(i) {
             tick(c, t, x + w - m.dp(TICK_RIGHT), cy, t.pal.accent);
         }
@@ -3343,7 +3388,7 @@ mod tests {
         let t = Theme::light(1440, 3200, 3.5);
         let (back, button) = (back_rect(&t), button_rect(&t, 0));
         assert_eq!((button.x + button.w, button.y, button.w, button.h), (1440.0 - back.x, back.y, back.w, back.h));
-        for (place, glyph) in [(0, Glyph::Terminal), (0, Glyph::Done), (0, Glyph::TickAll), (1, Glyph::Tick)] {
+        for (place, glyph) in [(0, Glyph::Terminal), (0, Glyph::Done), (0, Glyph::TickAll), (1, Glyph::More)] {
             let (cx, cy, r) = button_disc(&t, place);
             let disc = Rect::new(cx - r, cy - r, r * 2.0, r * 2.0);
             let mut c = Canvas::new(1440, 400);
@@ -3594,13 +3639,24 @@ mod tests {
         // A message too long for a line of the screen takes more.
         let dark = |c: &Canvas| ink_box(c, Rect::new(0.0, 2000.0, 1200.0, 608.0), |p| p[0] < 80);
         let mut c = Canvas::filled(1200, 2608, t.pal.bg);
-        toast(&mut c, &t, &f, "Saved");
+        let long = "Снимок экрана сохранён во внутренней памяти телефона, в папке Pictures/Screenshots";
+        toast(&mut c, &t, &f, "Saved", None);
         let one = dark(&c);
         let mut c = Canvas::filled(1200, 2608, t.pal.bg);
-        toast(&mut c, &t, &f, "Снимок экрана сохранён во внутренней памяти телефона, в папке Pictures/Screenshots");
+        toast(&mut c, &t, &f, long, None);
         let two = dark(&c);
         assert!(two.0 >= t.m.margin && two.2 <= 1200.0 - t.m.margin, "between the screen's margins: {two:?}");
         assert!(two.3 - two.1 > one.3 - one.1 && two.1 == one.1, "taller, from the same top: {one:?} {two:?}");
+        // Over a keyboard or a strip it ends above that, however many lines
+        // it takes.
+        let above = |text: &str| {
+            let mut c = Canvas::filled(1200, 2608, t.pal.bg);
+            toast(&mut c, &t, &f, text, Some(top));
+            ink_box(&c, Rect::new(0.0, 0.0, 1200.0, 2608.0), |p| p[0] < 80)
+        };
+        let (short, tall) = (above("Saved"), above(long));
+        assert!(short.3 < top && tall.3 < top, "clear of the keys: {short:?} {tall:?} over {top}");
+        assert!((short.3 - tall.3).abs() <= 1.0 && tall.1 < short.1, "taller, to the same bottom: {short:?} {tall:?}");
     }
 
     #[test]

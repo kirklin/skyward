@@ -1084,6 +1084,9 @@ ask_delete_ticked = "選択した項目を削除しますか？フォルダは�
 file_info = "ファイル情報"
 folder_info = "フォルダ情報"
 rename_note = "名前に「/」は使えません。「完了」をタップして保存します。"
+tick = "選択"
+new_folder = "新しいフォルダ"
+new_folder_note = "名前に「/」は使えません。「完了」をタップして作成します。"
 
 [files.ticked]
 other = "{n} 項目を選択中"
@@ -1333,6 +1336,8 @@ name_dots = "名前を「.」や「..」にすることはできません"
 name_slash = "名前に「/」は使えません"
 name_taken = "このフォルダにはすでに「{name}」があります"
 renamed = "名前を変更しました"
+new_folder_read_only = "この場所は読み取り専用のため、フォルダを作成できません"
+new_folder_failed = "フォルダを作成できませんでした：{why}"
 inside_itself = "「{name}」をそれ自身の中には入れられません"
 already_there = "「{name}」はすでにこのフォルダにあります"
 all_already_there = "選択した項目はすでにこのフォルダにあります"

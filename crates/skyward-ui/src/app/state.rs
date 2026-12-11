@@ -163,10 +163,14 @@ pub struct State {
     /// file manager has its entries ticked to copy, move or delete several
     /// at once.
     pub ticked: Option<BTreeSet<String>>,
+    /// The list of what can be done in the folder shown is open under the
+    /// round button that opens it.
+    pub folder_menu: bool,
     /// The entries picked to copy or move, while a folder for them is
     /// looked for.
     pub clip: Option<Clip>,
-    /// What is typed as an entry's new name.
+    /// What is typed as an entry's new name, or as the name of a folder to
+    /// make.
     pub new_name: String,
     /// The text file the editor page shows, as typed so far.
     pub editor: Option<Editor>,
@@ -301,6 +305,7 @@ impl Default for State {
             erase: Erase::default(),
             asked: Asked::default(),
             ticked: None,
+            folder_menu: false,
             clip: None,
             new_name: String::new(),
             editor: None,
@@ -417,6 +422,15 @@ impl State {
     /// Whether Skyward is being updated.
     pub fn updating_skyward(&self) -> bool {
         self.skyward_job.as_ref().is_some_and(|j| j.outcome.is_none())
+    }
+
+    /// What the list open under the file manager's round button offers in
+    /// the folder shown, from the top: having its entries ticked, where it
+    /// lists any and none is picked already, and making a folder in it.
+    pub fn folder_menu_items(&self) -> Vec<Action> {
+        let listed = self.files.entries.as_ref().is_ok_and(|entries| !entries.is_empty());
+        let tick = (listed && self.clip.is_none()).then_some(Action::TickEntries);
+        tick.into_iter().chain([Action::NewFolder]).collect()
     }
 
     /// Whether the phone has the page `screen`: the WLAN page where the

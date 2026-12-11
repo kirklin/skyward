@@ -1106,6 +1106,9 @@ ask_delete_ticked = "Supprimer les éléments sélectionnés, les dossiers avec 
 file_info = "Infos du fichier"
 folder_info = "Infos du dossier"
 rename_note = "Un nom ne peut pas contenir «\u00A0/\u00A0». Appuyez sur «\u00A0Terminé\u00A0» pour l’enregistrer."
+tick = "Sélectionner"
+new_folder = "Nouveau dossier"
+new_folder_note = "Un nom ne peut pas contenir «\u00A0/\u00A0». Appuyez sur «\u00A0Terminé\u00A0» pour créer le dossier."
 
 [files.ticked]
 one = "{n} sélectionné"
@@ -1359,6 +1362,8 @@ name_dots = "Un nom ne peut pas être «\u00A0.\u00A0» ou «\u00A0..\u00A0»"
 name_slash = "Un nom ne peut pas contenir «\u00A0/\u00A0»"
 name_taken = "Ce dossier contient déjà «\u00A0{name}\u00A0»"
 renamed = "Renommé"
+new_folder_read_only = "Cet emplacement est en lecture seule\u00A0: impossible d’y créer un dossier"
+new_folder_failed = "Impossible de créer le dossier\u00A0: {why}"
 inside_itself = "Impossible de placer «\u00A0{name}\u00A0» dans lui-même"
 already_there = "«\u00A0{name}\u00A0» est déjà dans ce dossier"
 all_already_there = "Ils sont déjà dans ce dossier"

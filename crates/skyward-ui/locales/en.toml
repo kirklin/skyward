@@ -1261,6 +1261,13 @@ file_info = "File info"
 folder_info = "Folder info"
 # Under the field a new name is typed in.
 rename_note = "A name can't hold “/”. Tap Done to save it."
+# In the list the file manager's second round button opens: have the
+# entries ticked, and make a folder. The second is also the title of the
+# page the folder is named on.
+tick = "Select"
+new_folder = "New folder"
+# Under the field the new folder's name is typed in.
+new_folder_note = "A name can't hold “/”. Tap Done to make the folder."
 
 # The file manager's title while its entries are ticked: how many are.
 [files.ticked]
@@ -1538,6 +1545,10 @@ name_dots = "A name can't be “.” or “..”"
 name_slash = "A name can't hold “/”"
 name_taken = "This folder already has “{name}”"
 renamed = "Renamed"
+# A folder was not made: where it goes is shown read only, or why, as the
+# system says it.
+new_folder_read_only = "A folder can't be made here: this location is read-only"
+new_folder_failed = "Couldn't make the folder: {why}"
 inside_itself = "“{name}” can't go inside itself"
 already_there = "“{name}” is already in this folder"
 # Several entries picked to move are in the folder shown already.

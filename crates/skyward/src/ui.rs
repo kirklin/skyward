@@ -1666,6 +1666,12 @@ impl<'a> Pages<'a> {
                 other => unreachable!("time passing asks for nothing but the motor, not {other:?}"),
             }
         }
+        self.read_clock()
+    }
+
+    /// Read the system clock for the pages, and have the status bar's
+    /// clock drawn again where it shows another minute.
+    fn read_clock(&mut self) -> Result<()> {
         let unix = unix_now()?;
         self.app.set_now(unix);
         let time = skyward_ui::fmt::clock(unix, self.app.state.zone());
@@ -2232,14 +2238,18 @@ impl Pages<'_> {
     }
 
     /// What the WLAN told; its page scans again now and then while it
-    /// shows, as the stock settings do.
+    /// shows, as the stock settings do. A system clock set to the time a
+    /// server gave shows in the status bar at once.
     fn wlan_told(&mut self) -> Result<()> {
-        if let Some((told, traffic)) = self.wlan.as_ref().map(wlan::Worker::told) {
+        if let Some((told, traffic, clock_set)) = self.wlan.as_ref().map(wlan::Worker::told) {
             if let Some(w) = told {
                 self.app.set_wlan(w);
             }
             if let Some(t) = traffic {
                 self.app.set_traffic(t);
+            }
+            if clock_set {
+                self.read_clock()?;
             }
         }
         let wlan_on = self.app.state.wlan.as_ref().is_some_and(|w| w.power == WlanPower::On);

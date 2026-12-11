@@ -817,7 +817,8 @@ fn recovery() -> Result<()> {
         }
         // The kernel starts the clock from the RTC, days after 1970 on these
         // phones; the screen and the files written still work without the
-        // real time, so a failure goes to the kernel log.
+        // real time, so a failure goes to the kernel log. The WLAN sets it
+        // again from the first network that reaches the internet.
         #[cfg(target_os = "android")]
         match skyward_sys::clock::set_from_rtc() {
             Ok(ms) => skyward_sys::kmsg(&format!("clock set to {} ms from the RTC and persist", ms))?,

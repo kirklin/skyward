@@ -1,7 +1,8 @@
 //! The phone's WLAN inside the recovery, on a thread of its own: the driver
 //! brought up, the phone's own wpa_supplicant joining networks, and an
 //! address asked for over DHCP and kept. The screen is told how things
-//! stand each time that changes.
+//! stand each time that changes. The first network found to reach the
+//! internet is asked the time, which the system clock is set to.
 
 use anyhow::{bail, ensure, Context, Result};
 use skyward_config::{Firmware, Wlan as Config};
@@ -9,6 +10,7 @@ use skyward_net::dhcp::{self, Kept, Lease};
 use skyward_net::http::Servers;
 use skyward_net::iface;
 use skyward_net::reach::{self, Reach};
+use skyward_net::sntp::{self, Sought, Time};
 use skyward_net::supplicant::{self, Bss, Control, Event as Told, Security};
 use skyward_net::wlan::{self, Joined, Link, Next, Power, Stage, Traffic, Wlan};
 use skyward_sys::worker::{self, Teller};
@@ -21,7 +23,7 @@ use std::process::{Child, Command as Process, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The first folder the firmware loader looks in that a recovery can
 /// write.
@@ -71,12 +73,14 @@ pub enum Command {
 }
 
 /// What comes to the thread: a command, how asking for an address went,
-/// how far the network joined reaches, or that the screen has let the
+/// how far the network joined reaches, the time the servers on the
+/// internet gave or why they gave none, or that the screen has let the
 /// thread go.
 enum Inbox {
     Command(Command),
     Address(u64, Result<Asked>),
     Reach(u64, Reach),
+    Time(Result<Time>),
     End,
 }
 
@@ -85,11 +89,13 @@ enum Asked {
     Kept(Kept),
 }
 
-/// What the thread tells the screen: how the WLAN stands, or how fast data
-/// went over it in the last second.
+/// What the thread tells the screen: how the WLAN stands, how fast data
+/// went over it in the last second, or that the system clock was set to
+/// the time a server gave.
 enum Report {
     Wlan(Wlan),
     Traffic(Traffic),
+    Clock,
 }
 
 pub struct Worker {
@@ -109,7 +115,7 @@ impl Worker {
         let (inbox, asked) = worker::telling().context("make the WLAN thread's inbox")?;
         let back = inbox.clone();
         let worker = worker::Worker::start("wlan", move |tell| {
-            let mut s = Station { cfg, modules, libraries, servers, state: Wlan::default(), running: None, back, tell };
+            let mut s = Station { cfg, modules, libraries, servers, state: Wlan::default(), running: None, sought: Sought::default(), back, tell };
             s.run(&asked);
         })?;
         Ok(Worker { inbox, worker })
@@ -125,16 +131,18 @@ impl Worker {
     }
 
     /// How the WLAN stands now, and how fast data went over it in the last
-    /// second, each if told since the last call.
-    pub fn told(&self) -> (Option<Wlan>, Option<Traffic>) {
-        let (mut wlan, mut traffic) = (None, None);
+    /// second, each if told since the last call, and whether the system
+    /// clock was set since then.
+    pub fn told(&self) -> (Option<Wlan>, Option<Traffic>, bool) {
+        let (mut wlan, mut traffic, mut clock) = (None, None, false);
         for report in self.worker.events() {
             match report {
                 Report::Wlan(w) => wlan = Some(w),
                 Report::Traffic(t) => traffic = Some(t),
+                Report::Clock => clock = true,
             }
         }
-        (wlan, traffic)
+        (wlan, traffic, clock)
     }
 }
 
@@ -203,8 +211,11 @@ struct Station {
     servers: Servers,
     state: Wlan,
     running: Option<Running>,
-    /// What a thread asking for an address, or looking how far the
-    /// network reaches, answers to: the thread's own inbox.
+    /// Whether the system clock has been set from the network, which a
+    /// WLAN turned off and on again does not undo.
+    sought: Sought,
+    /// What a thread asking for an address, looking how far the network
+    /// reaches, or asking the time, answers to: the thread's own inbox.
     back: Teller<Inbox>,
     tell: Teller<Report>,
 }
@@ -227,6 +238,7 @@ impl Station {
                     Inbox::Command(c) => self.command(c),
                     Inbox::Address(n, answer) => self.addressed(n, answer),
                     Inbox::Reach(n, reach) => self.reached(n, reach),
+                    Inbox::Time(answer) => self.timed(answer),
                     Inbox::End => return self.off(),
                 }
             }
@@ -524,7 +536,56 @@ impl Station {
         }
         let Some(Joined { stage: Stage::Connected(link), .. }) = &mut self.state.joined else { return };
         let _ = skyward_sys::kmsg(&format!("the network on {} {reach}", self.cfg.interface));
+        let online = reach == Reach::Online;
         link.reach = Some(reach);
+        if online {
+            self.ask_time();
+        }
+    }
+
+    /// Whether the network joined was found to reach the internet.
+    fn online(&self) -> bool {
+        matches!(&self.state.joined, Some(Joined { stage: Stage::Connected(link), .. }) if link.reach == Some(Reach::Online))
+    }
+
+    /// The network joined reaches the internet: unless the system clock
+    /// was set from it already, or the servers are being asked, ask them
+    /// the time on a thread of its own, their names looked up in the
+    /// network's own DNS servers.
+    fn ask_time(&mut self) {
+        let Some(dns) = self.running.as_ref().and_then(|r| r.lease.as_ref()).map(|h| h.lease.dns.clone()) else { return };
+        if !self.sought.online() {
+            return;
+        }
+        let back = self.back.clone();
+        thread::spawn(move || back.tell(Inbox::Time(sntp::query(&dns))));
+    }
+
+    /// The servers gave the time, which the system clock is set to and
+    /// the screen told of, or gave none: they are asked again when a
+    /// network is next found to reach the internet, and at once where one
+    /// was while they were being asked. A time got is the time whatever
+    /// has become of the network since.
+    fn timed(&mut self, answer: Result<Time>) {
+        let set = answer.and_then(|time| {
+            let stood = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+            let now = time.now();
+            skyward_sys::clock::set(now)?;
+            Ok(format!("clock set to {} ms, as {} at stratum {} gave it; it stood at {} ms", now.as_millis(), time.server, time.stratum, stood.as_millis()))
+        });
+        match set {
+            Ok(done) => {
+                let _ = skyward_sys::kmsg(&done);
+                self.sought.set();
+                self.tell.tell(Report::Clock);
+            }
+            Err(e) => {
+                let _ = skyward_sys::kmsg(&format!("clock not set from the network: {e:#}"));
+                if self.sought.failed() && self.online() {
+                    self.ask_time();
+                }
+            }
+        }
     }
 
     /// Give the address back, and stop asking for one or keeping it.

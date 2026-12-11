@@ -113,7 +113,7 @@ impl Backlight {
                 .parse()
                 .with_context(|| format!("parse {name}"))
         };
-        let top = normal_max(read("max_brightness")?)?;
+        let top = normal_max(read("max_brightness")?);
         let level = read("brightness")?;
         Ok(Backlight { path: dir.join("brightness"), top, level })
     }
@@ -139,18 +139,39 @@ impl Backlight {
 /// 14 and the K80 series and one of the K90's give it only as the level
 /// their factory tests drive the panel to, on the backlight's own scale:
 /// the 13 Ultra's panels give that level as well, and it comes to the same
-/// half of their range as the normal maximum they give.
-const NORMAL_MAX: [(&str, &str); 3] = [
+/// half of their range as the normal maximum they give. The OnePlus Pad 2
+/// Pro's panel gives it on the backlight's own scale, and at the top of
+/// that scale: its panel has no brighter range for the system to keep back.
+const NORMAL_MAX: [(&str, &str); 4] = [
     ("mi,normal-max-brightness-clone", "mi,max-brightness-clone"),
     ("mi,max-brightness-normal", "qcom,mdss-dsi-bl-max-level"),
     ("mi,mdss-dsi-fac-bl-max-level", "qcom,mdss-dsi-bl-max-level"),
+    ("qcom,mdss-brightness-max-level", "qcom,mdss-dsi-bl-max-level"),
 ];
 
 /// The raw backlight level, out of `max`, at the panel's normal maximum.
 /// Above it the panel runs in high brightness mode, which the stock system
 /// keeps for strong sunlight and its slider does not reach. The panel the
 /// display driver booted with gives that maximum in the device tree.
-fn normal_max(max: u32) -> Result<u32> {
+///
+/// A panel that does not give it is taken to have no brighter range to keep
+/// back, so the whole of `max` is its normal maximum. Failing here instead
+/// would leave a recovery that cannot light its screen, which the init that
+/// starts it takes as a crash and starts again, for as long as it takes to
+/// be noticed.
+fn normal_max(max: u32) -> u32 {
+    match panel_normal_max(max) {
+        Ok(normal) => normal,
+        Err(e) => {
+            eprintln!("backlight: no normal maximum, the whole range is used: {e:#}");
+            max
+        }
+    }
+}
+
+/// What the panel the display driver booted with says its normal maximum
+/// is, out of `max`; see [`normal_max`].
+fn panel_normal_max(max: u32) -> Result<u32> {
     let param = "/sys/module/msm_drm/parameters/dsi_display0";
     let boot = fs::read_to_string(param).with_context(|| format!("read {param}"))?;
     // The panel's node, then its configuration after a colon, as in

@@ -163,7 +163,9 @@ Install page. With **Flash Skyward again** on, a system update or zip that write
 over the recovery partitions gets Skyward back in them.
 
 adb in Skyward is a root shell that needs no authorization on the phone: anyone
-with the phone and a cable can reach its storage while it is in recovery.
+with the phone and a cable can reach its storage while it is in recovery. **adb
+debugging** in Settings turns it off, and it stays off across restarts until it is
+turned on again; `adb sideload`, file transfer and fastboot work either way.
 
 ## How dual boot works
 

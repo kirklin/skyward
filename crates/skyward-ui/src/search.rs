@@ -70,6 +70,7 @@ pub const ENTRIES: &[Entry] = &[
     entry(texts::settings::VIBRATION_INTENSITY, SETTINGS, Screen::Settings, keys::VIBRATION_INTENSITY),
     entry(texts::settings::TOUCH_VIBRATION, SETTINGS, Screen::Settings, keys::TOUCH_VIBRATION),
     entry(texts::settings::FILE_TRANSFER, SETTINGS, Screen::Settings, keys::FILE_TRANSFER),
+    entry(texts::settings::ADB, SETTINGS, Screen::Settings, keys::ADB),
     entry(page::LANGUAGE, SETTINGS, Screen::Language, keys::LANGUAGE),
     entry(page::TIME_ZONE, SETTINGS, Screen::TimeZone, keys::TIME_ZONE),
     entry(page::REBOOT, HOME, Screen::Reboot, keys::REBOOT),

@@ -56,6 +56,8 @@ pub struct Settings {
     pub vibration: f32,
     /// A computer connected over USB is offered internal storage.
     pub file_transfer: bool,
+    /// A computer connected over USB gets a root shell over adb.
+    pub adb: bool,
     /// The WLAN's switch is on, and the WLAN comes on again with the
     /// recovery.
     pub wlan: bool,
@@ -140,6 +142,7 @@ impl Settings {
             vibrate: state.vibrate,
             vibration: state.vibration,
             file_transfer: state.file_transfer,
+            adb: state.adb,
             wlan: state.wlan_on,
             install: Install { check_signature: state.check_signature, keep_recovery: state.keep_recovery },
             backup: Backup {
@@ -203,6 +206,7 @@ impl Settings {
             state.vibration = self.vibration;
         }
         state.file_transfer = self.file_transfer;
+        state.adb = self.adb;
         state.wlan_on = self.wlan;
         state.check_signature = self.install.check_signature;
         state.keep_recovery = self.install.keep_recovery;
@@ -249,6 +253,15 @@ impl<T> Kept<T> {
             Kept::Held(held) => Some(held),
             Kept::Nothing | Kept::Unreadable => None,
         }
+    }
+}
+
+impl Kept {
+    /// Whether adb is on as the settings file leaves it, which the
+    /// recovery needs before its pages are up: as the settings held say,
+    /// and with none held, as a recovery starts with.
+    pub fn adb(&self) -> bool {
+        self.held().map_or_else(|| Settings::default().adb, |settings| settings.adb)
     }
 }
 
@@ -339,6 +352,7 @@ mod tests {
             vibrate: false,
             vibration: 0.4,
             file_transfer: false,
+            adb: false,
             wlan_on: true,
             check_signature: true,
             keep_recovery: false,
@@ -356,6 +370,7 @@ mod tests {
         assert_eq!(Settings::of(&back), Settings::of(&state));
         assert_eq!((back.lang, back.screen_off, back.time_zone), (Lang::En, 6, zone("America/New_York")));
         assert!(!back.follow_system_zone && back.wlan_on);
+        assert!(!back.adb && !back.file_transfer, "each of the port's switches off");
         assert_eq!(back.system_zone, state.system_zone, "a zone of the system's that the pages do not list");
     }
 
@@ -403,6 +418,24 @@ mod tests {
         assert_eq!(Settings::of(&state), kept, "which the file holds as it was read");
         let place = slider_place(state.brightness);
         assert!((0.49..0.5).contains(&place), "the slider shows it just short of its middle: {place}");
+    }
+
+    #[test]
+    fn adb_is_on_until_its_switch_is_turned_off_and_kept_so() {
+        assert!(State::default().adb && Settings::default().adb, "a recovery starts with adb on");
+        assert!(Kept::Nothing.adb(), "with no settings kept");
+        assert!(Kept::Unreadable.adb(), "and with none that could be read, when a computer may be the only way in");
+        let earlier = Settings::read(r#"{ "file_transfer": false }"#).unwrap();
+        assert!(Kept::Held(Box::new(earlier)).adb(), "a file an earlier version wrote names no adb");
+
+        let off = Settings::of(&State { adb: false, ..State::default() });
+        let json: serde_json::Value = serde_json::from_str(&off.text()).unwrap();
+        assert_eq!((&json["adb"], &json["file_transfer"]), (&serde_json::json!(false), &serde_json::json!(true)), "file transfer keeps its own");
+        let kept = Kept::Held(Box::new(Settings::read(&off.text()).unwrap()));
+        assert!(!kept.adb(), "turned off, it is off at the next start, before the pages are up");
+        let mut state = State::default();
+        kept.held().unwrap().apply(&mut state);
+        assert!(!state.adb && state.file_transfer, "and the switch shows it");
     }
 
     #[test]

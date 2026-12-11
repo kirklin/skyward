@@ -26,7 +26,8 @@ const READY: &str = "sys.usb.ffs.mtp.ready";
 /// How long the phone waits for the thread to give a storage back.
 const GIVE_BACK: Duration = Duration::from_secs(10);
 
-/// How long init may take to hand the port to adb alone.
+/// How long init may take to hand the port to what it offers without file
+/// transfer.
 const PORT_SWITCH: Duration = Duration::from_secs(5);
 
 enum Message {
@@ -85,10 +86,11 @@ impl Service {
                 if let Err(e) = &served {
                     let _ = kmsg(&format!("mtp: file transfer stops: {e:#}"));
                     // The port loses the function with its descriptors, and
-                    // with it adb, unless it offers adb alone first.
+                    // with it adb, unless it goes to what it offers without
+                    // file transfer first.
                     skyward_sys::usb::set_mtp(false);
-                    if skyward_sys::prop("sys.usb.state").as_deref() == Some("mtp,adb")
-                        && let Err(e) = skyward_sys::usb::switch("adb", PORT_SWITCH)
+                    if skyward_sys::prop("sys.usb.state").is_some_and(|state| skyward_sys::usb::offers_mtp(&state))
+                        && let Err(e) = skyward_sys::usb::switch(skyward_sys::usb::resting(), PORT_SWITCH)
                     {
                         let _ = kmsg(&format!("mtp: the port kept file transfer: {e:#}"));
                     }

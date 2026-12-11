@@ -590,7 +590,7 @@ fn main() -> Result<()> {
     let adding = |app: &mut App, name: &str, security: Security, field: Field, choosing: bool| {
         app.state.adding = Some(Adding { name: name.into(), security, field, choosing });
     };
-    let pages: [PageShot; 213] = [
+    let pages: [PageShot; 219] = [
         ("11-install-light-locked", Screen::Install, false, &|app| {
             app.state.data = Data::Locked { user: 0, keys: Keys::Digits, checking: false };
         }),
@@ -1113,6 +1113,32 @@ fn main() -> Result<()> {
         ("198-settings-light-skyward-newer", Screen::Settings, false, &|app| {
             skyward_online(app);
             app.skyward_checked(Ok(skyward_newest()));
+        }),
+        // adb turned off: its switch, alone and with file transfer off
+        // too, and what an install from a computer says of where the port
+        // goes and comes back to.
+        ("234-settings-light-adb-off", Screen::Settings, false, &|app| app.state.adb = false),
+        ("235-settings-dark-usb-off", Screen::Settings, true, &|app| {
+            app.state.adb = false;
+            app.state.file_transfer = false;
+        }),
+        ("236-installing-light-sideload-switching-adb-off", Screen::Home, false, &|app| {
+            app.state.adb = false;
+            app.start_sideload();
+        }),
+        ("237-installing-light-sideload-waiting-adb-off", Screen::Home, false, &|app| {
+            app.state.adb = false;
+            app.start_sideload();
+            app.install(skyward_install::Event::Waiting, 0);
+        }),
+        ("238-installing-dark-rescue-switching-adb-off", Screen::Home, true, &|app| {
+            app.state.adb = false;
+            app.start_rescue();
+        }),
+        ("239-installing-dark-rescue-waiting-adb-off", Screen::Home, true, &|app| {
+            app.state.adb = false;
+            app.start_rescue();
+            app.install(skyward_install::Event::Waiting, 0);
         }),
         ("75-terminal-light-ended", Screen::Terminal, false, &|app| {
             let (rows, cols) = app.term_size(&fonts);

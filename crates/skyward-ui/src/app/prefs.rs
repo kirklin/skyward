@@ -18,6 +18,8 @@ pub enum Switch {
     Vibrate,
     /// Offer internal storage to a computer over USB.
     FileTransfer,
+    /// Give a computer a root shell over adb.
+    Adb,
     /// Compress a backup.
     Compress,
     /// Read a backup back once it is written.
@@ -455,6 +457,57 @@ mod tests {
         assert_eq!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::FileTransfer), 3000), [Effect::FileTransfer(true)]);
         app.file_transfer_failed(false, "无法开启文件传输", 4000);
         assert!(!app.state.file_transfer, "the switch shows how it stands");
+    }
+
+    #[test]
+    fn the_adb_switch_has_the_runtime_follow_it_and_leaves_file_transfer_alone() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Settings, W, H, PPD);
+        assert!(app.state.adb, "on until turned off");
+        let (_, y) = spot(&mut app, &f, &i, Action::Toggle(Switch::Adb));
+        if y > H as f32 * 0.9 {
+            scroll_to(&mut app, &f, y - H as f32 * 0.8, 0);
+        }
+        assert_eq!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::Adb), 2000), [Effect::Adb(false)]);
+        assert!(!app.state.adb && app.state.file_transfer, "file transfer stays as it was");
+        assert!(!app.settings().adb && app.settings().file_transfer, "which is what is kept");
+        assert_eq!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::FileTransfer), 3000), [Effect::FileTransfer(false)]);
+        assert!(!app.state.adb, "and adb stays off as file transfer is turned off");
+        assert_eq!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::Adb), 4000), [Effect::Adb(true)]);
+        assert!(app.state.adb && !app.state.file_transfer);
+    }
+
+    #[test]
+    fn the_pages_of_an_install_from_a_computer_say_where_the_port_goes_back_to() {
+        let (f, i) = (fonts(), info());
+        // Whether the installing page says `text`, however its lines break.
+        let said = |app: &App, text: Text| {
+            let t = app.theme();
+            crate::canvas::watch_texts();
+            pages::render(Screen::Installing, &Ctx { t: &t, f: &f, info: &i, state: &app.state, term: None, band: None });
+            let drawn: String = crate::canvas::take_watched().drawn.iter().map(|drawn| drawn.text.replace(' ', "")).collect();
+            drawn.contains(&app.state.lang.pick(text).replace(' ', ""))
+        };
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.start_sideload();
+        assert!(said(&app, texts::installing::TO_SIDELOAD), "from adb while adb is on");
+        app.install(Event::Waiting, 0);
+        assert!(said(&app, texts::installing::SIDELOAD_NOTE));
+
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.adb = false;
+        app.start_sideload();
+        assert!(said(&app, texts::installing::TO_SIDELOAD_ADB_OFF) && !said(&app, texts::installing::TO_SIDELOAD));
+        app.install(Event::Waiting, 0);
+        assert!(said(&app, texts::installing::SIDELOAD_NOTE_ADB_OFF), "adb stays off once the wait ends");
+        assert!(!said(&app, texts::installing::SIDELOAD_NOTE));
+
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.adb = false;
+        app.start_rescue();
+        assert!(said(&app, texts::installing::TO_RESCUE_ADB_OFF));
+        app.install(Event::Waiting, 0);
+        assert!(said(&app, texts::installing::RESCUE_NOTE_ADB_OFF) && !said(&app, texts::installing::RESCUE_NOTE));
     }
 
     #[test]

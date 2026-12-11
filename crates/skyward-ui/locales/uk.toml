@@ -498,6 +498,7 @@ none_known = "На сервері немає відомостей про оно�
 full_package = "Повний пакет OTA {size}"
 downloading = "Завантаження"
 checking_part = "Перевірка завантаженого"
+waiting_network = "Очікування мережі"
 pause = "Призупинити"
 pausing = "Призупинення"
 paused = "Завантаження призупинено."

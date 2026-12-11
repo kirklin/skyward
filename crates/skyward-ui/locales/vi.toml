@@ -492,6 +492,7 @@ none_known = "Máy chủ không có bản cập nhật hệ thống nào cho đi
 full_package = "Gói OTA đầy đủ {size}"
 downloading = "Đang tải xuống"
 checking_part = "Đang xác minh phần đã tải xuống"
+waiting_network = "Đang chờ mạng"
 pause = "Tạm dừng"
 pausing = "Đang tạm dừng"
 paused = "Đã tạm dừng tải xuống."

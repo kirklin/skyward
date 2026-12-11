@@ -574,6 +574,8 @@ none_known = "The server knows of no system update for this phone."
 full_package = "Full OTA package {size}"
 downloading = "Downloading"
 checking_part = "Verifying what was downloaded"
+# Over how far a download has come, while the network joined reaches nothing or none is joined.
+waiting_network = "Waiting for network"
 pause = "Pause"
 pausing = "Pausing"
 paused = "Download paused."

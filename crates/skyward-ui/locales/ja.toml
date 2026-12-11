@@ -489,6 +489,7 @@ none_known = "このデバイス向けのシステムアップデートは、サ
 full_package = "フル OTA パッケージ {size}"
 downloading = "ダウンロード中"
 checking_part = "ダウンロード済みの部分を検証中"
+waiting_network = "ネットワーク待機中"
 pause = "一時停止"
 pausing = "一時停止しています"
 paused = "ダウンロードを一時停止しました。"

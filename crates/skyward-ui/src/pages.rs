@@ -337,12 +337,12 @@ fn systems_value(cx: &Ctx) -> Option<String> {
 }
 
 /// What the advanced page says beside its system update entry: a download
-/// under way, a newer system found, or where an update the system installed
-/// stands.
+/// under way or waiting for the network, a newer system found, or where an
+/// update the system installed stands.
 fn update_value(cx: &Ctx) -> &'static str {
     let (s, l) = (cx.state, cx.state.lang);
-    if s.downloading() {
-        return l.pick(texts::update::DOWNLOADING);
+    if let Some(job) = s.download.as_ref().filter(|job| job.outcome.is_none()) {
+        return l.pick(if job.waiting { texts::update::WAITING_NETWORK } else { texts::update::DOWNLOADING });
     }
     if s.newest().is_some_and(|r| cx.info.os_version.as_deref() != Some(r.version.as_str())) {
         return l.pick(texts::update::NEW_VERSION);
@@ -2460,6 +2460,7 @@ fn online(c: &mut Canvas, cx: &Ctx, y: f32, out: &mut Vec<Hit>) -> f32 {
     match (&s.download, s.have) {
         (Some(job), _) if job.outcome.is_none() => {
             let (heading, detail, share) = match job.progress {
+                _ if job.waiting => waiting(l, job.progress),
                 None => (l.pick(texts::installing::GETTING_READY), String::new(), None),
                 Some(p) => downloaded(l, p, job.rate),
             };
@@ -2520,6 +2521,16 @@ fn downloaded(l: Lang, progress: Progress, rate: u64) -> (&'static str, String, 
     }
 }
 
+/// What a progress card says of a download that waits for a network that
+/// reaches the internet: how far it had come, where that is known.
+fn waiting(l: Lang, progress: Option<Progress>) -> (&'static str, String, Option<f32>) {
+    let heading = l.pick(texts::update::WAITING_NETWORK);
+    match progress {
+        Some(Progress::Downloading { done, total }) => (heading, format!("{} / {}", fmt::file_size(done), fmt::file_size(total)), Some(share(done, total))),
+        Some(Progress::Checking { .. }) | None => (heading, String::new(), None),
+    }
+}
+
 /// Skyward's own update: the build running now; Skyward's newest release
 /// on GitHub, and updating to it; then what to note before updating.
 pub fn skyward_update(cx: &Ctx) -> Frame {
@@ -2571,6 +2582,8 @@ fn skyward_online(c: &mut Canvas, cx: &Ctx, y: f32, out: &mut Vec<Hit>) -> f32 {
     match &s.skyward_job {
         Some(job) if job.outcome.is_none() => {
             let (heading, detail, share) = match job.stage {
+                None if job.waiting => waiting(l, None),
+                Some(SkywardStage::Download(p)) if job.waiting => waiting(l, Some(p)),
                 None => (l.pick(texts::installing::GETTING_READY), String::new(), None),
                 Some(SkywardStage::Download(p)) => downloaded(l, p, job.rate),
                 Some(SkywardStage::Write { done, total }) => {

@@ -498,6 +498,7 @@ none_known = "На сервере нет обновлений системы д�
 full_package = "Полный пакет OTA: {size}"
 downloading = "Скачивание"
 checking_part = "Проверка скачанного"
+waiting_network = "Ожидание сети"
 pause = "Пауза"
 pausing = "Приостановка"
 paused = "Скачивание приостановлено."

@@ -495,6 +495,7 @@ none_known = "Il server non conosce alcun aggiornamento di sistema per questo te
 full_package = "Pacchetto OTA completo {size}"
 downloading = "Download in corso"
 checking_part = "Verifica dei dati scaricati"
+waiting_network = "In attesa della rete"
 pause = "Pausa"
 pausing = "Messa in pausa"
 paused = "Download in pausa."

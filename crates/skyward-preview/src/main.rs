@@ -579,7 +579,7 @@ fn main() -> Result<()> {
     let adding = |app: &mut App, name: &str, security: Security, field: Field, choosing: bool| {
         app.state.adding = Some(Adding { name: name.into(), security, field, choosing });
     };
-    let pages: [PageShot; 209] = [
+    let pages: [PageShot; 213] = [
         ("11-install-light-locked", Screen::Install, false, &|app| {
             app.state.data = Data::Locked { user: 0, keys: Keys::Digits, checking: false };
         }),
@@ -994,6 +994,7 @@ fn main() -> Result<()> {
             app.state.download = Some(DownloadJob {
                 progress: Some(Progress::Downloading { done: 2_843_210_752, total: 7_572_375_802 }),
                 rate: 23_400_000,
+                waiting: false,
                 outcome: None,
                 stopping: false,
             });
@@ -1002,18 +1003,36 @@ fn main() -> Result<()> {
             online(app);
             app.update_checked(Ok(Some(newest())), Have::Part(2_843_210_752));
             let progress = Some(Progress::Checking { done: 1_022_000_000, total: 2_843_210_752 });
-            app.state.download = Some(DownloadJob { progress, rate: 0, outcome: None, stopping: false });
+            app.state.download = Some(DownloadJob { progress, rate: 0, waiting: false, outcome: None, stopping: false });
+        }),
+        ("234-update-dark-waiting", Screen::Update, true, &|app| {
+            app.state.update_server = true;
+            app.state.wlan = Some(joined(Joining::Joining));
+            app.update_checked(Ok(Some(newest())), Have::Part(2_843_210_752));
+            let progress = Some(Progress::Downloading { done: 2_843_210_752, total: 7_572_375_802 });
+            app.state.download = Some(DownloadJob { progress, rate: 0, waiting: true, outcome: None, stopping: false });
+        }),
+        ("235-update-light-waiting-unstarted", Screen::Update, false, &|app| {
+            online(app);
+            app.update_checked(Ok(Some(newest())), Have::Part(2_843_210_752));
+            app.state.download = Some(DownloadJob { progress: None, rate: 0, waiting: true, outcome: None, stopping: false });
+        }),
+        ("236-advanced-light-waiting", Screen::Advanced, false, &|app| {
+            online(app);
+            app.update_checked(Ok(Some(newest())), Have::Part(2_843_210_752));
+            let progress = Some(Progress::Downloading { done: 2_843_210_752, total: 7_572_375_802 });
+            app.state.download = Some(DownloadJob { progress, rate: 0, waiting: true, outcome: None, stopping: false });
         }),
         ("147-update-light-paused", Screen::Update, false, &|app| {
             online(app);
             app.update_checked(Ok(Some(newest())), Have::Part(2_843_210_752));
-            app.state.download = Some(DownloadJob { progress: None, rate: 0, outcome: Some(DownloadEnd::Stopped), stopping: false });
+            app.state.download = Some(DownloadJob { progress: None, rate: 0, waiting: false, outcome: Some(DownloadEnd::Stopped), stopping: false });
         }),
         ("148-update-light-no-room", Screen::Update, false, &|app| {
             online(app);
             app.update_checked(Ok(Some(newest())), Have::Nothing);
             let full = DownloadFailure::NoRoom { needed: 7_572_375_802, free: 3_104_000_000 };
-            app.state.download = Some(DownloadJob { progress: None, rate: 0, outcome: Some(DownloadEnd::Failed(full)), stopping: false });
+            app.state.download = Some(DownloadJob { progress: None, rate: 0, waiting: false, outcome: Some(DownloadEnd::Failed(full)), stopping: false });
         }),
         ("149-update-dark-downloaded", Screen::Update, true, &|app| {
             online(app);
@@ -1044,19 +1063,25 @@ fn main() -> Result<()> {
             skyward_online(app);
             app.skyward_checked(Ok(skyward_newest()));
             let stage = Some(SkywardStage::Download(Progress::Downloading { done: 17_104_000, total: 43_145_196 }));
-            app.state.skyward_job = Some(SkywardJob { stage, rate: 3_260_000, outcome: None, stopping: false });
+            app.state.skyward_job = Some(SkywardJob { stage, rate: 3_260_000, waiting: false, outcome: None, stopping: false });
+        }),
+        ("237-skyward-update-light-waiting", Screen::SkywardUpdate, false, &|app| {
+            skyward_online(app);
+            app.skyward_checked(Ok(skyward_newest()));
+            let stage = Some(SkywardStage::Download(Progress::Downloading { done: 17_104_000, total: 43_145_196 }));
+            app.state.skyward_job = Some(SkywardJob { stage, rate: 0, waiting: true, outcome: None, stopping: false });
         }),
         ("193-skyward-update-light-writing", Screen::SkywardUpdate, false, &|app| {
             skyward_online(app);
             app.skyward_checked(Ok(skyward_newest()));
             let stage = Some(SkywardStage::Write { done: 140_000_000, total: 419_430_400 });
-            app.state.skyward_job = Some(SkywardJob { stage, rate: 0, outcome: None, stopping: false });
+            app.state.skyward_job = Some(SkywardJob { stage, rate: 0, waiting: false, outcome: None, stopping: false });
         }),
         ("194-skyward-update-light-updated", Screen::SkywardUpdate, false, &|app| {
             skyward_online(app);
             app.skyward_checked(Ok(skyward_newest()));
             let outcome = Some(SkywardEnd::Updated(vec![Slot::A, Slot::B]));
-            app.state.skyward_job = Some(SkywardJob { stage: None, rate: 0, outcome, stopping: false });
+            app.state.skyward_job = Some(SkywardJob { stage: None, rate: 0, waiting: false, outcome, stopping: false });
         }),
         ("195-skyward-update-dark-latest", Screen::SkywardUpdate, true, &|app| {
             skyward_online(app);
@@ -1067,7 +1092,7 @@ fn main() -> Result<()> {
             app.skyward_checked(Ok(skyward_newest()));
             let why = "/dev/block/by-name/recovery_a reads back different from what was written";
             let outcome = Some(SkywardEnd::WriteFailed(vec![Slot::A], why.into()));
-            app.state.skyward_job = Some(SkywardJob { stage: None, rate: 0, outcome, stopping: false });
+            app.state.skyward_job = Some(SkywardJob { stage: None, rate: 0, waiting: false, outcome, stopping: false });
         }),
         ("197-skyward-update-light-unanswered", Screen::SkywardUpdate, false, &|app| {
             skyward_online(app);

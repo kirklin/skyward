@@ -2469,6 +2469,7 @@ dependencies = [
  "clap",
  "evdev",
  "hex",
+ "httparse",
  "libc",
  "procfs",
  "skyward-backup",

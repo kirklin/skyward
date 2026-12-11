@@ -586,6 +586,13 @@ filesystems = "ファイルシステム"
 tap_to_see_why = "タップして原因を表示"
 no_second_system = "セカンドシステムなし"
 
+[home.missing]
+vibration = "バイブレーションは使用できません"
+brightness = "明るさを変更できません"
+settings = "設定を読み取れませんでした"
+details = "このデバイスの情報を読み取れませんでした"
+why = "原因はログに記録されています"
+
 [skyward_update]
 updating = "アップデート中"
 updated = "アップデート済み"

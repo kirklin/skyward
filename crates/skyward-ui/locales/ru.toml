@@ -601,6 +601,13 @@ filesystems = "Файловые системы"
 tap_to_see_why = "Нажмите, чтобы узнать причину"
 no_second_system = "Второй системы нет"
 
+[home.missing]
+vibration = "Вибрация недоступна"
+brightness = "Яркость нельзя изменить"
+settings = "Настройки не прочитаны"
+details = "Сведения об этом телефоне не прочитаны"
+why = "Причина указана в журнале"
+
 [skyward_update]
 updating = "Обновление"
 updated = "Обновлено"

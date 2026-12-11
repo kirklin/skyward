@@ -601,6 +601,13 @@ filesystems = "Systemy plików"
 tap_to_see_why = "Kliknij, aby poznać powód"
 no_second_system = "Brak drugiego systemu"
 
+[home.missing]
+vibration = "Wibracje są niedostępne"
+brightness = "Nie można zmienić jasności"
+settings = "Nie odczytano ustawień"
+details = "Nie odczytano informacji o tym telefonie"
+why = "Powód podaje log"
+
 [skyward_update]
 updating = "Aktualizowanie"
 updated = "Zaktualizowano"

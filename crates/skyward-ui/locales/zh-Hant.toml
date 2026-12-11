@@ -586,6 +586,13 @@ filesystems = "檔案系統"
 tap_to_see_why = "點按查看原因"
 no_second_system = "未安裝第二系統"
 
+[home.missing]
+vibration = "震動無法使用"
+brightness = "無法調整亮度"
+settings = "未能讀取設定"
+details = "未能讀取本機資訊"
+why = "原因見記錄"
+
 [skyward_update]
 updating = "正在更新"
 updated = "已更新"

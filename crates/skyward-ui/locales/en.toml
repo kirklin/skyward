@@ -673,6 +673,15 @@ filesystems = "Filesystems"
 tap_to_see_why = "Tap to see why"
 no_second_system = "No second system"
 
+# What Skyward started without, as it could not be opened or read, and
+# under each, where the reason is.
+[home.missing]
+vibration = "Vibration isn't available"
+brightness = "Brightness can't be changed"
+settings = "Settings weren't read"
+details = "This phone's details weren't read"
+why = "The log says why"
+
 # What the settings page says beside its Skyward update entry.
 [skyward_update]
 updating = "Updating"

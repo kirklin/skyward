@@ -210,6 +210,22 @@ impl App {
         self.refresh();
     }
 
+    /// The recovery started without `what`, which the home page tells.
+    pub fn started_without(&mut self, what: Missing) {
+        if !self.state.missing.contains(&what) {
+            self.state.missing.push(what);
+            self.refresh();
+        }
+    }
+
+    /// `what`, which the recovery started without, is there now.
+    pub fn came(&mut self, what: Missing) {
+        if self.state.missing.contains(&what) {
+            self.state.missing.retain(|&m| m != what);
+            self.refresh();
+        }
+    }
+
     /// Hear from the installer. Once the installing page is left, only its
     /// end matters. An image waiting for its partition, an update or a
     /// script waiting to be agreed to, and the end light a dark panel: all

@@ -12,7 +12,7 @@ use skyward_systems::{Named, Other, Overview, Who};
 use skyward_ui::app::{
     Action, Adding, App, Asked, BackupAt, BackupEnd, BackupEntry, BackupJob, BackupRefusal, Choice, Clip, Damage, Data, DownloadEnd,
     DownloadJob, EraseStop, Field, FileKind, FileOp, FileRow, FileTask, FsAction, FsRow, Have, Held, Install, ItemEnd, JobEnd, Key, Keys,
-    LeftOut, LeftOutWhy, MountFailure, MountRow, Part, PartKind, PartStop, Pick, Place, Region, Screen, SkywardEnd, SkywardJob,
+    LeftOut, LeftOutWhy, Missing, MountFailure, MountRow, Part, PartKind, PartStop, Pick, Place, Region, Screen, SkywardEnd, SkywardJob,
     SkywardStage, Source, State,
     SystemChoice, SystemsWork, TermEnd, Touch, UsbDrive, UsbLink, SCREEN_OFF, listed,
 };
@@ -465,7 +465,7 @@ fn main() -> Result<()> {
     let adding = |app: &mut App, name: &str, security: Security, field: Field, choosing: bool| {
         app.state.adding = Some(Adding { name: name.into(), security, field, choosing });
     };
-    let pages: [PageShot; 190] = [
+    let pages: [PageShot; 191] = [
         ("11-install-light-locked", Screen::Install, false, &|app| {
             app.state.data = Data::Locked { user: 0, keys: Keys::Digits, checking: false };
         }),
@@ -1078,6 +1078,10 @@ fn main() -> Result<()> {
             app.set_backups(backups.clone());
             app.state.wipe[2] = true;
         }),
+        ("91-home-light-missing", Screen::Home, false, &|app| {
+            app.started_without(Missing::Vibration);
+            app.started_without(Missing::Details);
+        }),
         ("92-wipe-dark-parts-cache", Screen::Wipe, true, &|app| {
             app.state.cache_partition = true;
             app.state.phone_logs = 7;
@@ -1643,8 +1647,8 @@ fn nezha(cfg: &DeviceConfig) -> DeviceInfo {
         model: "Xiaomi 17 Ultra by Leica".into(),
         codename: cfg.device.codename.clone(),
         soc: cfg.device.soc.clone(),
-        cpu: Cpu { cores: 8, max_khz: Some(4_608_000) },
-        ram_kib: 15_472_464,
+        cpu: Some(Cpu { cores: 8, max_khz: Some(4_608_000) }),
+        ram_kib: Some(15_472_464),
         panel: Some((cfg.display.width, cfg.display.height)),
         screen: cfg.display.diagonal,
         os_version: Some("OS4.0.4.0.XPACNXM".into()),
@@ -1652,8 +1656,8 @@ fn nezha(cfg: &DeviceConfig) -> DeviceInfo {
         locale: Some("zh-CN".into()),
         time_zone: Some("Asia/Shanghai".into()),
         security_patch: Some(PatchLevel { year: 2026, month: 10, day: 1 }),
-        kernel: "6.12.69-android16-6-g43b5ab7e247d-abogki561813157-4k".into(),
-        storage: Storage { total: 1_039_535_157_248, free: Some(620_652_802_048) },
+        kernel: Some("6.12.69-android16-6-g43b5ab7e247d-abogki561813157-4k".into()),
+        storage: Some(Storage { total: 1_039_535_157_248, free: Some(620_652_802_048) }),
         battery: Some(Battery {
             level: 95,
             charge: Charge::Charging,

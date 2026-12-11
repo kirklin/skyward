@@ -340,8 +340,8 @@ fn info() -> DeviceInfo {
         model: "Xiaomi 13 Ultra".into(),
         codename: "ishtar".into(),
         soc: None,
-        cpu: Cpu { cores: 8, max_khz: Some(3_187_200) },
-        ram_kib: 15_556_972,
+        cpu: Some(Cpu { cores: 8, max_khz: Some(3_187_200) }),
+        ram_kib: Some(15_556_972),
         panel: Some((W, H)),
         screen: Some(6.73),
         os_version: None,
@@ -349,8 +349,8 @@ fn info() -> DeviceInfo {
         locale: None,
         time_zone: None,
         security_patch: None,
-        kernel: "5.15.178".into(),
-        storage: Storage { total: 496_550_785_024, free: None },
+        kernel: Some("5.15.178".into()),
+        storage: Some(Storage { total: 496_550_785_024, free: None }),
         // A battery with a temperature and an A/B phone, as the status bar
         // shows them on every frame.
         battery: Some(Battery {

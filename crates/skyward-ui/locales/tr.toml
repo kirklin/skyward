@@ -591,6 +591,13 @@ filesystems = "Dosya sistemleri"
 tap_to_see_why = "Nedenini görmek için dokunun"
 no_second_system = "İkinci sistem yok"
 
+[home.missing]
+vibration = "Titreşim kullanılamıyor"
+brightness = "Parlaklık değiştirilemiyor"
+settings = "Ayarlar okunamadı"
+details = "Bu telefonun bilgileri okunamadı"
+why = "Nedeni günlükte yazıyor"
+
 [skyward_update]
 updating = "Güncelleniyor"
 updated = "Güncellendi"

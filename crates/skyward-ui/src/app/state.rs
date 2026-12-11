@@ -2,6 +2,20 @@
 
 use super::*;
 
+/// Something the recovery started without, as it could not be opened or
+/// read: the pages come up all the same, and the home page tells of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Missing {
+    /// The vibration motor.
+    Vibration,
+    /// The panel's backlight, so its brightness stays as it is.
+    Brightness,
+    /// The settings kept from the starts before.
+    Settings,
+    /// The phone's details, but for what its configuration tells.
+    Details,
+}
+
 /// Choices the pages show and the user changes, and where installing
 /// stands.
 #[derive(Clone, Debug, PartialEq)]
@@ -42,6 +56,9 @@ pub struct State {
     pub wipe: [bool; WIPES.len()],
     /// Wiping internal storage leaves the backups kept in it.
     pub keep_backups: bool,
+    /// What the recovery started without, in the order the home page tells
+    /// of it.
+    pub missing: Vec<Missing>,
     /// The phone has a cache partition, which the wipe page then offers.
     pub cache_partition: bool,
     /// How many folders of its own the phone keeps logs in on the data
@@ -216,6 +233,7 @@ impl Default for State {
             reboot: 0,
             wipe: [false; WIPES.len()],
             keep_backups: true,
+            missing: Vec::new(),
             cache_partition: false,
             phone_logs: 0,
             pattern: Vec::new(),

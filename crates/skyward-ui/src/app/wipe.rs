@@ -253,6 +253,21 @@ mod tests {
     }
 
     #[test]
+    fn the_home_page_tells_what_the_recovery_started_without_until_it_comes() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        let to_the_log = |app: &mut App| app.frame(&f, &i).hits.iter().filter(|h| h.action == Action::Open(Screen::Logs)).count();
+        assert_eq!(to_the_log(&mut app), 0);
+        app.started_without(Missing::Vibration);
+        app.started_without(Missing::Details);
+        app.started_without(Missing::Details);
+        assert_eq!(to_the_log(&mut app), 2, "each is told once, with the way to the log");
+        app.came(Missing::Details);
+        assert_eq!(app.state.missing, [Missing::Vibration]);
+        assert_eq!(to_the_log(&mut app), 1);
+    }
+
+    #[test]
     fn the_cache_partition_is_offered_only_on_a_phone_that_has_one() {
         let (f, i) = (fonts(), info());
         let mut app = opened(Screen::Wipe, &f, &i);

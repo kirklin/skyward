@@ -24,15 +24,17 @@ const SYS_BLOCK: &str = "/sys/class/block";
 /// or parsed is an error. The installed system's partitions are the one
 /// source the recovery has to do without: where their build properties
 /// cannot be read, the details are as where nothing is mounted, and the
-/// log says why.
+/// log says why. The processor, the memory, the kernel and the storage are
+/// read from the running phone, and are absent only in the details the
+/// pages come up with where the phone's could not be read.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DeviceInfo {
     pub model: String,
     pub codename: String,
     pub soc: Option<skyward_config::Names>,
-    pub cpu: Cpu,
+    pub cpu: Option<Cpu>,
     /// `MemTotal` in KiB.
-    pub ram_kib: u64,
+    pub ram_kib: Option<u64>,
     /// Panel resolution as width × height in pixels.
     pub panel: Option<(u32, u32)>,
     /// Marketed screen diagonal in inches.
@@ -46,12 +48,41 @@ pub struct DeviceInfo {
     /// name in the tz database, such as `Asia/Shanghai`.
     pub time_zone: Option<String>,
     pub security_patch: Option<PatchLevel>,
-    pub kernel: String,
-    pub storage: Storage,
+    pub kernel: Option<String>,
+    pub storage: Option<Storage>,
     pub battery: Option<Battery>,
     pub slot: Option<Slot>,
     pub snapshot: SnapshotState,
     pub boot: Boot,
+}
+
+impl DeviceInfo {
+    /// What the phone's configuration alone tells of it, with `battery`
+    /// for the battery: the details the pages come up with where the
+    /// phone's could not be read, until a later reading brings them.
+    pub fn of_config(cfg: &DeviceConfig, battery: Option<Battery>) -> DeviceInfo {
+        let d = &cfg.display;
+        DeviceInfo {
+            model: cfg.device.model.clone(),
+            codename: cfg.device.codename.clone(),
+            soc: cfg.device.soc.clone(),
+            cpu: None,
+            ram_kib: None,
+            panel: (d.width > 0 && d.height > 0).then_some((d.width, d.height)),
+            screen: d.diagonal,
+            os_version: None,
+            android: None,
+            locale: None,
+            time_zone: None,
+            security_patch: None,
+            kernel: None,
+            storage: None,
+            battery,
+            slot: None,
+            snapshot: SnapshotState::None,
+            boot: Boot { unlocked: None, verified: None },
+        }
+    }
 }
 
 /// `ro.build.version.security_patch`, a calendar date.
@@ -162,8 +193,8 @@ pub fn collect_with(cfg: &DeviceConfig, battery: Option<Battery>) -> Result<Devi
         model: system.get("ro.product.marketname").unwrap_or_else(|| cfg.device.model.clone()),
         codename: cfg.device.codename.clone(),
         soc: cfg.device.soc.clone(),
-        cpu: cpu(Path::new(CPU))?,
-        ram_kib: mem_total(&read("/proc/meminfo")?)?,
+        cpu: Some(cpu(Path::new(CPU))?),
+        ram_kib: Some(mem_total(&read("/proc/meminfo")?)?),
         panel: (d.width > 0 && d.height > 0).then_some((d.width, d.height)),
         screen: d.diagonal,
         os_version: system.get(&cfg.device.os_version_prop),
@@ -171,8 +202,8 @@ pub fn collect_with(cfg: &DeviceConfig, battery: Option<Battery>) -> Result<Devi
         locale: system.get("ro.product.locale"),
         time_zone: system.get(TIME_ZONE).filter(|zone| !zone.is_empty()),
         security_patch: system.get("ro.build.version.security_patch").map(|s| s.parse()).transpose()?,
-        kernel: kernel_release()?,
-        storage: storage()?,
+        kernel: Some(kernel_release()?),
+        storage: Some(storage()?),
         battery,
         slot: skyward_vab::current_slot()?,
         snapshot: skyward_vab::snapshot_state()?,

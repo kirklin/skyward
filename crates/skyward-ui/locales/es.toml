@@ -596,6 +596,13 @@ filesystems = "Sistemas de archivos"
 tap_to_see_why = "Toca para ver el motivo"
 no_second_system = "Sin segundo sistema"
 
+[home.missing]
+vibration = "Vibración no disponible"
+brightness = "No se puede cambiar el brillo"
+settings = "No se leyeron los ajustes"
+details = "No se leyeron los datos de este teléfono"
+why = "El registro indica el motivo"
+
 [skyward_update]
 updating = "Actualizando"
 updated = "Actualizado"

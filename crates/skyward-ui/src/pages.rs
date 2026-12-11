@@ -1,6 +1,6 @@
 use crate::app::{
     Action, BackupAt, BackupEnd, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
-    FileOp, FileTask, Fold, Folder, Frame, FsAction, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, Keys, LeftOut, LeftOutWhy,
+    FileOp, FileTask, Fold, Folder, Frame, FsAction, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, Keys, LeftOut, LeftOutWhy, Missing,
     Pick, Place, Region, Rows,
     Screen, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, Target, UsbDrive, UsbLink, Wipe,
     ADDABLE, BACKUP_PARTS, DATA_PART, DATA_PARTITION, DOWNLOADS, FASTBOOT_CHOICES, MEDIA_PART, SCREEN_OFF, TARGETS, TIME_ZONES, UTC, WIPES, installs, listed, starting,
@@ -242,6 +242,19 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
         let why = l.pick(texts::home::TAP_TO_SEE_WHY);
         rows.push(Row::new(l.pick(texts::systems::SECOND_FAILED)).icon(RED, Icon::Systems).subtitle(why).trail(Trail::Arrow));
         opens.push(Some(Action::Open(Screen::Systems)));
+    }
+    // What the recovery started without, each with the way to the log
+    // that says why.
+    for missing in &cx.state.missing {
+        use texts::home::missing as said;
+        let title = l.pick(match missing {
+            Missing::Vibration => said::VIBRATION,
+            Missing::Brightness => said::BRIGHTNESS,
+            Missing::Settings => said::SETTINGS,
+            Missing::Details => said::DETAILS,
+        });
+        rows.push(Row::new(title).icon(ORANGE, Icon::Log).subtitle(l.pick(said::WHY)).trail(Trail::Arrow));
+        opens.push(Some(Action::Open(Screen::Logs)));
     }
     let card_active = if active == Some(Screen::About) {
         Some(0)
@@ -508,11 +521,14 @@ fn about_cards(cx: &Ctx, c: &mut Canvas) -> (Vec<Hit>, f32, f32) {
     let tone = Tone::hero(t);
     let mut out = Vec::new();
 
-    let storage = fmt::storage_used(&i.storage).unwrap_or_else(|| fmt::capacity(i.storage.total));
-    let mut facts = vec![
-        Fact { title: l.pick(texts::specs::MODEL), value: i.model.clone(), link: false },
-        Fact { title: l.pick(texts::specs::STORAGE), value: storage, link: true },
-    ];
+    // The storage leads on to all the specs; where it is not known, the
+    // model does.
+    let storage = i.storage.as_ref().map(|s| fmt::storage_used(s).unwrap_or_else(|| fmt::capacity(s.total)));
+    let mut facts = vec![Fact { title: l.pick(texts::specs::MODEL), value: i.model.clone(), link: storage.is_none() }];
+    if let Some(storage) = storage {
+        facts.push(Fact { title: l.pick(texts::specs::STORAGE), value: storage, link: true });
+    }
+    let link = facts.len() - 1;
     if let Some(v) = &i.os_version {
         facts.push(Fact { title: l.pick(texts::specs::OS_VERSION), value: v.clone(), link: false });
     }
@@ -520,10 +536,15 @@ fn about_cards(cx: &Ctx, c: &mut Canvas) -> (Vec<Hit>, f32, f32) {
         facts.push(Fact { title: l.pick(texts::specs::ANDROID_VERSION), value: r.clone(), link: false });
     }
     let summary = widgets::facts(c, t, f, m.dp(490.7), &facts, &tone);
-    out.push(Hit { rect: summary.rows[1], action: Action::Open(Screen::Specs) });
+    out.push(Hit { rect: summary.rows[link], action: Action::Open(Screen::Specs) });
 
-    let processor = soc(l, i).map_or_else(|| fmt::cpu(l, &i.cpu), str::to_string);
-    let mut specs = vec![(l.pick(texts::specs::PROCESSOR), processor), (l.pick(texts::specs::RAM), fmt::ram(i.ram_kib))];
+    let mut specs = Vec::new();
+    if let Some(processor) = soc(l, i).map(str::to_string).or_else(|| i.cpu.as_ref().map(|cpu| fmt::cpu(l, cpu))) {
+        specs.push((l.pick(texts::specs::PROCESSOR), processor));
+    }
+    if let Some(ram) = i.ram_kib {
+        specs.push((l.pick(texts::specs::RAM), fmt::ram(ram)));
+    }
     if let Some(design) = i.battery.as_ref().and_then(|b| b.design) {
         specs.push((l.pick(texts::specs::BATTERY_CAPACITY), fmt::mah(design)));
     }
@@ -552,19 +573,26 @@ pub fn specs(cx: &Ctx) -> Frame {
     if let Some(design) = i.battery.as_ref().and_then(|b| b.design) {
         grid.push(Spec { icon: Outline::Battery, label: l.pick(texts::specs::BATTERY_CAPACITY), value: fmt::mah(design) });
     }
-    let cpu = match soc(l, i) {
-        Some(soc) => format!("{soc}\n{}", fmt::cpu(l, &i.cpu)),
-        None => fmt::cpu(l, &i.cpu),
+    let cpu = match (soc(l, i), i.cpu.as_ref().map(|cpu| fmt::cpu(l, cpu))) {
+        (Some(soc), Some(cpu)) => Some(format!("{soc}\n{cpu}")),
+        (Some(soc), None) => Some(soc.to_string()),
+        (None, cpu) => cpu,
     };
-    grid.push(Spec { icon: Outline::Chip, label: l.pick(texts::specs::PROCESSOR), value: cpu });
-    grid.push(Spec { icon: Outline::Memory, label: l.pick(texts::specs::RAM), value: fmt::ram(i.ram_kib) });
+    if let Some(cpu) = cpu {
+        grid.push(Spec { icon: Outline::Chip, label: l.pick(texts::specs::PROCESSOR), value: cpu });
+    }
+    if let Some(ram) = i.ram_kib {
+        grid.push(Spec { icon: Outline::Memory, label: l.pick(texts::specs::RAM), value: fmt::ram(ram) });
+    }
     if let Some(p) = i.panel {
         grid.push(Spec { icon: Outline::Resolution, label: l.pick(texts::specs::RESOLUTION), value: fmt::panel(p) });
     }
     if let Some(d) = i.screen {
         grid.push(Spec { icon: Outline::Screen, label: l.pick(texts::specs::SCREEN_SIZE), value: fmt::inches(d) });
     }
-    grid.push(Spec { icon: Outline::Storage, label: l.pick(texts::specs::STORAGE_CAPACITY), value: fmt::capacity(i.storage.total) });
+    if let Some(storage) = &i.storage {
+        grid.push(Spec { icon: Outline::Storage, label: l.pick(texts::specs::STORAGE_CAPACITY), value: fmt::capacity(storage.total) });
+    }
     grid.push(Spec { icon: Outline::Tag, label: l.pick(texts::specs::CODENAME), value: i.codename.clone() });
     let mut y = widgets::spec_grid(&mut c, t, f, top, &grid);
 
@@ -574,10 +602,11 @@ pub fn specs(cx: &Ctx) -> Frame {
     if let Some(r) = &i.android {
         y = widgets::info_card(&mut c, t, f, y + gap, &[(l.pick(texts::specs::ANDROID_VERSION), fmt::android(l, r, i.security_patch.as_ref()))]);
     }
-    y = widgets::info_card(&mut c, t, f, y + gap, &[
-        (l.pick(texts::specs::RECOVERY_VERSION), format!("Skyward {VERSION}")),
-        (l.pick(texts::specs::KERNEL_VERSION), i.kernel.clone()),
-    ]);
+    let mut versions = vec![(l.pick(texts::specs::RECOVERY_VERSION), format!("Skyward {VERSION}"))];
+    if let Some(kernel) = &i.kernel {
+        versions.push((l.pick(texts::specs::KERNEL_VERSION), kernel.clone()));
+    }
+    y = widgets::info_card(&mut c, t, f, y + gap, &versions);
 
     let mut boot = Vec::new();
     if let Some(s) = i.slot {
@@ -611,12 +640,14 @@ pub fn specs(cx: &Ctx) -> Frame {
         y = widgets::info_card(&mut c, t, f, y + gap, &rows);
     }
 
-    let total = fmt::capacity(i.storage.total);
-    let storage = match i.storage.free.map(fmt::gb) {
-        Some(free) => texts::specs::free_of(l, free, total),
-        None => texts::specs::total_unmounted(l, total),
-    };
-    y = widgets::info_card(&mut c, t, f, y + gap, &[(l.pick(texts::specs::INTERNAL_STORAGE), storage)]);
+    if let Some(storage) = &i.storage {
+        let total = fmt::capacity(storage.total);
+        let storage = match storage.free.map(fmt::gb) {
+            Some(free) => texts::specs::free_of(l, free, total),
+            None => texts::specs::total_unmounted(l, total),
+        };
+        y = widgets::info_card(&mut c, t, f, y + gap, &[(l.pick(texts::specs::INTERNAL_STORAGE), storage)]);
+    }
     let links = widgets::list(&mut c, t, f, y + gap, &[
         Row::new(l.pick(texts::page::LICENSE)).trail(Trail::Value("AGPL-3.0")),
         Row::new(l.pick(texts::page::FONTS)).trail(Trail::Value("MiSans")),
@@ -1553,7 +1584,7 @@ pub fn backup(cx: &Ctx) -> Frame {
     let parts = widgets::list(&mut c, t, f, y, &rows);
     out.extend(hits(&parts.rows, &[0, 1, 2, 3, 4].map(Action::BackupPart)));
     let y = widgets::section(&mut c, t, f, parts.bottom, l.pick(texts::backup::SAVE_TO));
-    let storage = match (s.data.storage_open(), i.storage.free.map(fmt::gb)) {
+    let storage = match (s.data.storage_open(), i.storage.and_then(|storage| storage.free).map(fmt::gb)) {
         (true, Some(free)) => texts::backup::free(l, free),
         (true, None) => l.pick(texts::backup::FREE_UNKNOWN).to_string(),
         (false, _) if s.data == Data::Erased => l.pick(texts::data::ERASED).to_string(),

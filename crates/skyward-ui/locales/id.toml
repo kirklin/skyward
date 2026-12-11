@@ -586,6 +586,13 @@ filesystems = "Sistem file"
 tap_to_see_why = "Ketuk untuk lihat sebabnya"
 no_second_system = "Tidak ada sistem kedua"
 
+[home.missing]
+vibration = "Getaran tidak tersedia"
+brightness = "Kecerahan tidak dapat diubah"
+settings = "Tidak dapat membaca setelan"
+details = "Tidak dapat membaca detail ponsel ini"
+why = "Sebabnya ada di log"
+
 [skyward_update]
 updating = "Mengupdate"
 updated = "Sudah diupdate"

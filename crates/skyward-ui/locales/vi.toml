@@ -591,6 +591,13 @@ filesystems = "Hệ thống tệp"
 tap_to_see_why = "Nhấn để xem lý do"
 no_second_system = "Chưa có hệ thống thứ hai"
 
+[home.missing]
+vibration = "Không dùng được tính năng rung"
+brightness = "Không đổi được độ sáng"
+settings = "Không đọc được cài đặt"
+details = "Không đọc được thông tin của điện thoại này"
+why = "Lý do có trong nhật ký"
+
 [skyward_update]
 updating = "Đang cập nhật"
 updated = "Đã cập nhật"

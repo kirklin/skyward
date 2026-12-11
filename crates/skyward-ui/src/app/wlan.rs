@@ -204,8 +204,8 @@ mod tests {
         assert!(frame.hits.iter().all(|h| matches!(h.action, Action::CloseChoices | Action::PickSecurity(_))));
         assert!(frame.caret.is_none(), "no cursor shows through the list");
         let below = (W as f32 / 2.0, H as f32 - 20.0);
-        app.touch(Touch::Down(below.0, below.1), &f, 0);
-        app.touch(Touch::Up, &f, 0);
+        app.touch(Touch::Down(0, below.0, below.1), &f, 0);
+        app.touch(Touch::Up(0), &f, 0);
         let a = app.state.adding.clone().unwrap();
         assert_eq!((a.name.as_str(), a.security, a.choosing), ("skyward", Security::Open, false), "a touch off the list types nothing");
         tap(&mut app, &f, &i, Action::ChooseSecurity);
@@ -302,11 +302,11 @@ mod tests {
         let t = app.theme();
         assert_eq!(at(&mut app), t.pal.popup);
         let (x, y) = spot(&mut app, &f, &i, wpa3);
-        app.touch(Touch::Down(x, y), &f, 0);
-        assert_eq!(app.state.held, Some(wpa3));
+        app.touch(Touch::Down(0, x, y), &f, 0);
+        assert_eq!(app.state.held, [wpa3]);
         assert_eq!(at(&mut app), over(t.pal.row_press, t.pal.popup));
-        app.touch(Touch::Up, &f, 0);
-        assert_eq!(app.state.held, None);
+        app.touch(Touch::Up(0), &f, 0);
+        assert_eq!(app.state.held, []);
         assert_eq!(app.state.adding.as_ref().unwrap().security, Security::Sae);
     }
 

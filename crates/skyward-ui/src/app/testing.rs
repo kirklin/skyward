@@ -72,8 +72,8 @@ pub(super) fn tap(app: &mut App, f: &Fonts, i: &DeviceInfo, action: Action) -> V
 
 pub(super) fn tap_at(app: &mut App, f: &Fonts, i: &DeviceInfo, action: Action, now: u64) -> Vec<Effect> {
     let (x, y) = spot(app, f, i, action);
-    let mut fx = app.touch(Touch::Down(x, y), f, now);
-    fx.extend(app.touch(Touch::Up, f, now));
+    let mut fx = app.touch(Touch::Down(0, x, y), f, now);
+    fx.extend(app.touch(Touch::Up(0), f, now));
     fx
 }
 
@@ -81,16 +81,16 @@ pub(super) fn tap_at(app: &mut App, f: &Fonts, i: &DeviceInfo, action: Action, n
 pub(super) fn tap_back(app: &mut App, f: &Fonts, i: &DeviceInfo, now: u64) {
     app.frame(f, i);
     let (x, y) = widgets::back_rect(&app.theme()).centre();
-    app.touch(Touch::Down(x, y), f, now);
-    app.touch(Touch::Up, f, now);
+    app.touch(Touch::Down(0, x, y), f, now);
+    app.touch(Touch::Up(0), f, now);
 }
 
 /// Tap the round button at the right end of the bar.
 pub(super) fn tap_button(app: &mut App, f: &Fonts, i: &DeviceInfo, now: u64) -> Vec<Effect> {
     app.frame(f, i);
     let (x, y) = widgets::button_rect(&app.theme()).centre();
-    let mut fx = app.touch(Touch::Down(x, y), f, now);
-    fx.extend(app.touch(Touch::Up, f, now));
+    let mut fx = app.touch(Touch::Down(0, x, y), f, now);
+    fx.extend(app.touch(Touch::Up(0), f, now));
     fx
 }
 
@@ -153,12 +153,12 @@ pub(super) fn check_slide(mid: &Canvas, ahead: &Canvas, under: &Canvas, y: u32, 
 /// 8 ms five times and lifts 8 ms after its last move. Returns when it
 /// lifted.
 pub(super) fn flick(app: &mut App, f: &Fonts, start: u64, step: f32) -> u64 {
-    app.touch(Touch::Down(700.0, 2400.0), f, start);
+    app.touch(Touch::Down(0, 700.0, 2400.0), f, start);
     for k in 1..=5u64 {
-        app.touch(Touch::Move(700.0, 2400.0 - step * k as f32), f, start + 8 * k);
+        app.touch(Touch::Move(0, 700.0, 2400.0 - step * k as f32), f, start + 8 * k);
     }
     let lift = start + 48;
-    app.touch(Touch::Up, f, lift);
+    app.touch(Touch::Up(0), f, lift);
     lift
 }
 
@@ -169,10 +169,10 @@ pub(super) fn flick(app: &mut App, f: &Fonts, start: u64, step: f32) -> u64 {
 /// instead of the page.
 pub(super) fn scroll_to(app: &mut App, f: &Fonts, to: f32, now: u64) {
     let (from, x) = (app.top().1, app.theme().m.margin / 2.0);
-    app.touch(Touch::Down(x, 2400.0), f, now);
-    app.touch(Touch::Move(x, 2300.0), f, now + 200);
-    app.touch(Touch::Move(x, 2400.0 - (to - from)), f, now + 400);
-    app.touch(Touch::Up, f, now + 800);
+    app.touch(Touch::Down(0, x, 2400.0), f, now);
+    app.touch(Touch::Move(0, x, 2300.0), f, now + 200);
+    app.touch(Touch::Move(0, x, 2400.0 - (to - from)), f, now + 400);
+    app.touch(Touch::Up(0), f, now + 800);
     app.tick(now + 800);
     assert!((app.top().1 - to).abs() < 0.01, "{} {to}", app.top().1);
 }
@@ -219,10 +219,10 @@ pub(super) fn light_on(app: &mut App, f: &Fonts, i: &DeviceInfo, stop: Stop) {
 pub(super) fn swipe(app: &mut App, f: &Fonts, i: &DeviceInfo, which: Confirm) -> Vec<Effect> {
     let track = app.frame(f, i).hits.iter().find(|h| h.action == Action::Confirm(which)).expect("the track is on the page").rect;
     let y = track.centre().1 - app.top().1;
-    let mut fx = app.touch(Touch::Down(track.x + track.h / 2.0, y), f, 0);
-    fx.extend(app.touch(Touch::Move(track.x + track.w / 2.0, y), f, 0));
-    fx.extend(app.touch(Touch::Move(track.x + track.w, y), f, 0));
-    fx.extend(app.touch(Touch::Up, f, 0));
+    let mut fx = app.touch(Touch::Down(0, track.x + track.h / 2.0, y), f, 0);
+    fx.extend(app.touch(Touch::Move(0, track.x + track.w / 2.0, y), f, 0));
+    fx.extend(app.touch(Touch::Move(0, track.x + track.w, y), f, 0));
+    fx.extend(app.touch(Touch::Up(0), f, 0));
     fx
 }
 
@@ -257,9 +257,9 @@ pub(super) fn in_sdcard(f: &Fonts, i: &DeviceInfo) -> App {
 /// be done with it opens.
 pub(super) fn hold_entry(app: &mut App, f: &Fonts, i: &DeviceInfo, index: usize) {
     let (x, y) = spot(app, f, i, Action::OpenEntry(index));
-    app.touch(Touch::Down(x, y), f, 0);
+    app.touch(Touch::Down(0, x, y), f, 0);
     app.tick(LONG_PRESS_MS);
-    app.touch(Touch::Up, f, LONG_PRESS_MS);
+    app.touch(Touch::Up(0), f, LONG_PRESS_MS);
     assert_eq!(app.screen(), Screen::FileInfo);
 }
 

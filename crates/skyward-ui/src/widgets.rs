@@ -2139,9 +2139,9 @@ pub fn keypad_height(t: &Theme) -> f32 {
 }
 
 /// The keypad a screen lock's code is typed on, its top at `top`: four rows
-/// of three round keys, `pressed` drawn held down, and the last row erasing
-/// and confirming, in `l`. Returns where each key answers a touch.
-pub fn keypad(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, pressed: Option<Cap>) -> Vec<(Rect, Cap)> {
+/// of three round keys, those `pressed` drawn held down, and the last row
+/// erasing and confirming, in `l`. Returns where each key answers a touch.
+pub fn keypad(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, pressed: &[Cap]) -> Vec<(Rect, Cap)> {
     let m = &t.m;
     let (size, gx, gy) = (m.dp(PAD_KEY_DP), m.dp(PAD_GAP_X_DP), m.dp(PAD_GAP_Y_DP));
     let left = (m.w as f32 - (3.0 * size + 2.0 * gx)) / 2.0;
@@ -2161,7 +2161,7 @@ pub fn keypad(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, pressed: 
             _ if bare => t.pal.bg,
             _ => t.pal.card,
         };
-        let fill = if pressed == Some(cap) { mix(base, t.pal.text, 0.16) } else { base };
+        let fill = if pressed.contains(&cap) { mix(base, t.pal.text, 0.16) } else { base };
         if !bare || cap == Cap::Enter {
             c.fill_circle(cx, cy, r.w / 2.0, fill);
         }
@@ -2887,12 +2887,12 @@ pub fn keyboard_height(t: &Theme) -> f32 {
 }
 
 /// The on-screen keyboard across the bottom of the screen, its top at
-/// `top`: four rows of keys in `layer`, `pressed` drawn held down, and the
-/// return key saying what it does; its words in `l`. Returns where each
-/// key answers a touch, the gaps between keys shared out among their
+/// `top`: four rows of keys in `layer`, those `pressed` drawn held down,
+/// and the return key saying what it does; its words in `l`. Returns where
+/// each key answers a touch, the gaps between keys shared out among their
 /// neighbours.
 #[allow(clippy::too_many_arguments)]
-pub fn keyboard(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, layer: Layer, pressed: Option<Cap>, enter: &str) -> Vec<(Rect, Cap)> {
+pub fn keyboard(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, layer: Layer, pressed: &[Cap], enter: &str) -> Vec<(Rect, Cap)> {
     let m = &t.m;
     let w = m.w as f32;
     let kb_w = w.min(m.dp(680.0));
@@ -2960,7 +2960,7 @@ pub fn keyboard(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, layer: 
             _ if plain => key,
             _ => side,
         };
-        let fill = if pressed == Some(cap) { mix(base, ink, 0.16) } else { base };
+        let fill = if pressed.contains(&cap) { mix(base, ink, 0.16) } else { base };
         if !t.dark {
             c.fill_round_rect(r.x, r.y + m.dp(1.0), r.w, r.h, radius, shadow.with_alpha(110));
         }
@@ -3496,8 +3496,8 @@ mod tests {
         let enter = |keys: &[(Rect, Cap)]| keys.iter().find(|(_, cap)| *cap == Cap::Enter).unwrap().0;
         let space = |keys: &[(Rect, Cap)]| keys.iter().find(|(_, cap)| *cap == Cap::Space).unwrap().0;
         let top = 2608.0 - keyboard_height(&t);
-        let plain = keyboard(&mut c, &t, &f, Lang::En, top, Layer::Letters, None, "Join");
-        let wide = keyboard(&mut c, &t, &f, Lang::Ru, top, Layer::Letters, None, "Расшифровка");
+        let plain = keyboard(&mut c, &t, &f, Lang::En, top, Layer::Letters, &[], "Join");
+        let wide = keyboard(&mut c, &t, &f, Lang::Ru, top, Layer::Letters, &[], "Расшифровка");
         assert!(enter(&wide).w > enter(&plain).w && space(&wide).w < space(&plain).w);
         assert_eq!(enter(&wide).x + enter(&wide).w, enter(&plain).x + enter(&plain).w, "from the same right end");
         assert!(space(&wide).w > enter(&wide).w, "and the space bar stays the widest key");
@@ -3525,9 +3525,9 @@ mod tests {
             let enters =
                 [texts::page::DECRYPT, texts::wlan::CONNECT, texts::common::DONE, texts::search::SEARCH, texts::keyboard::ENTER, texts::keyboard::NEW_LINE];
             for enter in enters {
-                keyboard(&mut c, &t, &f, l, 1000.0, Layer::Letters, None, l.pick(enter));
+                keyboard(&mut c, &t, &f, l, 1000.0, Layer::Letters, &[], l.pick(enter));
             }
-            keypad(&mut c, &t, &f, l, 1000.0, None);
+            keypad(&mut c, &t, &f, l, 1000.0, &[]);
             let slides: Vec<&str> = file["confirm"].as_table().unwrap().values().map(|text| text.as_str().unwrap()).collect();
             assert!(slides.len() > 10, "the sliders' words of {l:?} are read");
             for label in slides {

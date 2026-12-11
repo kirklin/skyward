@@ -225,11 +225,11 @@ mod tests {
         let (cx, cy, span) = app.frame(&f, &i).pattern.expect("the grid is on the page");
         let dots = widgets::pattern_dots(cx, cy, span);
         let scroll = app.top().1;
-        app.touch(Touch::Down(dots[0].0, dots[0].1 - scroll), &f, 0);
+        app.touch(Touch::Down(0, dots[0].0, dots[0].1 - scroll), &f, 0);
         for &which in &[1usize, 4, 7] {
-            app.touch(Touch::Move(dots[which].0, dots[which].1 - scroll), &f, 0);
+            app.touch(Touch::Move(0, dots[which].0, dots[which].1 - scroll), &f, 0);
         }
-        let fx = app.touch(Touch::Up, &f, 0);
+        let fx = app.touch(Touch::Up(0), &f, 0);
         assert_eq!(fx, vec![Effect::Unlock { user: 0, code: "1258".into() }], "the dots counted from one across the rows");
         assert!(app.state.pattern.is_empty(), "the grid is cleared once it is sent");
         assert!(app.frame(&f, &i).hits.iter().all(|h| h.action != Action::Pattern), "nothing more is drawn while it is checked");
@@ -243,9 +243,9 @@ mod tests {
         let (cx, cy, span) = app.frame(&f, &i).pattern.expect("the grid is on the page");
         let dots = widgets::pattern_dots(cx, cy, span);
         let scroll = app.top().1;
-        app.touch(Touch::Down(dots[0].0, dots[0].1 - scroll), &f, 0);
-        app.touch(Touch::Move(dots[1].0, dots[1].1 - scroll), &f, 0);
-        let fx = app.touch(Touch::Up, &f, 0);
+        app.touch(Touch::Down(0, dots[0].0, dots[0].1 - scroll), &f, 0);
+        app.touch(Touch::Move(0, dots[1].0, dots[1].1 - scroll), &f, 0);
+        let fx = app.touch(Touch::Up(0), &f, 0);
         assert!(fx.is_empty());
         assert_eq!(app.deadline(0), Some(TOAST_MS), "the page says how many dots it takes");
     }

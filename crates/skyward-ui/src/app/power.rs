@@ -54,6 +54,7 @@ impl App {
                 shown.set(true, now);
             }
             self.charging = Some(Charging { since: now, shown, dark_after: dark });
+            self.let_keys_go();
             self.dirty = true;
         }
         if self.display_on {
@@ -109,6 +110,8 @@ impl App {
             }
             _ => {}
         }
+        self.finger = None;
+        self.let_keys_go();
         self.drop_button();
         self.adjusting = false;
         self.fling = None;
@@ -290,8 +293,8 @@ mod tests {
         app.tick(DIMS);
         assert_eq!(app.panel(DIMS + 500), Some(dim_level(SLIDER_START)));
         let (x, y) = spot(&mut app, &f, &i, Action::Open(Screen::Settings));
-        app.touch(Touch::Down(x, y), &f, DIMS + 600);
-        app.touch(Touch::Up, &f, DIMS + 650);
+        app.touch(Touch::Down(0, x, y), &f, DIMS + 600);
+        app.touch(Touch::Up(0), &f, DIMS + 650);
         assert_eq!(app.screen(), Screen::Settings, "the tap counts");
         assert_eq!(app.panel(DIMS + 800), Some(SLIDER_START), "back to full brightness");
         assert_eq!(app.deadline(DIMS + 800), Some(DIMS + 650 + DIMS), "the wait starts over");
@@ -303,9 +306,9 @@ mod tests {
         let mut app = App::new(Screen::Home, W, H, PPD);
         let (x, y) = spot(&mut app, &f, &i, Action::Open(Screen::Settings));
         press(&mut app, Key::Power, 0);
-        assert!(app.touch(Touch::Down(x, y), &f, 100).is_empty());
-        assert!(app.touch(Touch::Move(x, y - 300.0), &f, 120).is_empty());
-        assert!(app.touch(Touch::Up, &f, 140).is_empty());
+        assert!(app.touch(Touch::Down(0, x, y), &f, 100).is_empty());
+        assert!(app.touch(Touch::Move(0, x, y - 300.0), &f, 120).is_empty());
+        assert!(app.touch(Touch::Up(0), &f, 140).is_empty());
         assert!(!app.display_on(), "the panel stays dark");
         assert_eq!(app.screen(), Screen::Home, "the tap pressed nothing");
         assert_eq!(app.top().1, 0.0, "nor scrolled the page");
@@ -381,8 +384,8 @@ mod tests {
         press(&mut app, Key::Power, 0);
         app.tick(365);
         app.plugged(1000, true);
-        app.touch(Touch::Down(x, y), &f, 1500);
-        app.touch(Touch::Up, &f, 1550);
+        app.touch(Touch::Down(0, x, y), &f, 1500);
+        app.touch(Touch::Up(0), &f, 1550);
         assert!(!app.charge_shown(), "the touch sent it away");
         assert_eq!(app.screen(), Screen::Home, "and pressed nothing");
         app.tick(1000 + CHARGE_MS);
@@ -515,13 +518,13 @@ mod tests {
         let mut app = App::new(Screen::Reboot, W, H, PPD);
         let track = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::Confirm(Confirm::Reboot)).unwrap().rect;
         let y = track.centre().1;
-        app.touch(Touch::Down(track.x + track.h / 2.0, y), &f, 0);
-        app.touch(Touch::Move(track.x + track.w * 0.6, y), &f, 10);
+        app.touch(Touch::Down(0, track.x + track.h / 2.0, y), &f, 0);
+        app.touch(Touch::Move(0, track.x + track.w * 0.6, y), &f, 10);
         assert!(app.state.confirm > 0.0);
         press(&mut app, Key::Power, 20);
         assert_eq!(app.state.confirm, 0.0, "the knob is back at the start");
-        app.touch(Touch::Move(track.x + track.w, y), &f, 30);
-        assert!(app.touch(Touch::Up, &f, 40).is_empty(), "no reboot from a dark panel");
+        app.touch(Touch::Move(0, track.x + track.w, y), &f, 30);
+        assert!(app.touch(Touch::Up(0), &f, 40).is_empty(), "no reboot from a dark panel");
         assert!(!app.display_on());
     }
 

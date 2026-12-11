@@ -137,9 +137,9 @@ pub struct State {
     pub search: String,
     /// The on-screen keyboard's layer.
     pub layer: Layer,
-    /// The key of the on-screen keyboard, or the choice of a list open over
-    /// the page, a finger holds down.
-    pub held: Option<Action>,
+    /// The keys of the on-screen keyboard fingers hold down, and the choice
+    /// of a list open over the page a finger holds down.
+    pub held: Vec<Action>,
     /// The folder the file manager shows.
     pub files: Folder,
     /// The folder of internal storage a file to install is chosen in, its
@@ -268,7 +268,7 @@ impl Default for State {
             code: String::new(),
             search: String::new(),
             layer: Layer::Letters,
-            held: None,
+            held: Vec::new(),
             files: Folder::new("/"),
             storage: Folder::new(""),
             usb_drive: None,
@@ -320,12 +320,15 @@ impl State {
         self.keep_backups && self.storage_backups().0 > 0
     }
 
-    /// The key of the on-screen keyboard a finger holds down.
-    pub fn key_held(&self) -> Option<Cap> {
-        match self.held {
-            Some(Action::Type(cap)) => Some(cap),
-            _ => None,
-        }
+    /// The keys of the on-screen keyboard fingers hold down.
+    pub fn keys_held(&self) -> Vec<Cap> {
+        self.held
+            .iter()
+            .filter_map(|action| match action {
+                Action::Type(cap) => Some(*cap),
+                _ => None,
+            })
+            .collect()
     }
 
     /// The folder the list on page `screen` shows: the file manager's, or

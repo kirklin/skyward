@@ -899,10 +899,10 @@ mod tests {
         let (f, i) = (fonts(), info());
         let mut app = opened(Screen::Search, &f, &i);
         let (x, y) = spot(&mut app, &f, &i, Action::Type(Cap::Char('q')));
-        app.touch(Touch::Down(x, y), &f, 0);
-        assert_eq!(app.state.key_held(), Some(Cap::Char('q')));
-        app.touch(Touch::Up, &f, 0);
-        assert_eq!(app.state.held, None);
+        app.touch(Touch::Down(0, x, y), &f, 0);
+        assert_eq!(app.state.keys_held(), [Cap::Char('q')]);
+        app.touch(Touch::Up(0), &f, 0);
+        assert_eq!(app.state.held, []);
         assert_eq!(app.state.search, "q");
     }
 }

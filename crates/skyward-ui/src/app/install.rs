@@ -367,10 +367,10 @@ mod tests {
         let mut app = sideloading(&f, &i);
         assert_eq!(app.state.install, Install::Waiting);
         app.frame(&f, &i);
-        app.touch(Touch::Down(10.0, 1600.0), &f, 0);
-        app.touch(Touch::Move(90.0, 1600.0), &f, 8);
-        app.touch(Touch::Move(400.0, 1600.0), &f, 16);
-        assert_eq!(app.touch(Touch::Up, &f, 24), vec![Effect::Cancel]);
+        app.touch(Touch::Down(0, 10.0, 1600.0), &f, 0);
+        app.touch(Touch::Move(0, 90.0, 1600.0), &f, 8);
+        app.touch(Touch::Move(0, 400.0, 1600.0), &f, 16);
+        assert_eq!(app.touch(Touch::Up(0), &f, 24), vec![Effect::Cancel]);
         assert_eq!(app.screen(), Screen::Install);
         assert_eq!(app.state.install, Install::Ending);
         // Whatever the installer was in the middle of, only its end counts.
@@ -448,9 +448,9 @@ mod tests {
     fn swipe_to_flash(app: &mut App, f: &Fonts, i: &DeviceInfo) -> Vec<Effect> {
         let track = app.frame(f, i).hits.iter().find(|h| h.action == Action::Confirm(Confirm::Flash)).unwrap().rect;
         let y = track.centre().1 - app.top().1;
-        app.touch(Touch::Down(track.x + track.h / 2.0, y), f, 1000);
-        app.touch(Touch::Move(track.x + track.w, y), f, 1000);
-        app.touch(Touch::Up, f, 1000)
+        app.touch(Touch::Down(0, track.x + track.h / 2.0, y), f, 1000);
+        app.touch(Touch::Move(0, track.x + track.w, y), f, 1000);
+        app.touch(Touch::Up(0), f, 1000)
     }
 
     #[test]
@@ -626,9 +626,9 @@ mod tests {
         // The question lit the panel, so the user swipes past the wake guard.
         let track = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::Confirm(Confirm::InstallWipe)).unwrap().rect;
         let y = track.centre().1 - app.top().1;
-        app.touch(Touch::Down(track.x + track.h / 2.0, y), &f, 1000);
-        app.touch(Touch::Move(track.x + track.w, y), &f, 1000);
-        assert_eq!(app.touch(Touch::Up, &f, 1000), vec![Effect::Install]);
+        app.touch(Touch::Down(0, track.x + track.h / 2.0, y), &f, 1000);
+        app.touch(Touch::Move(0, track.x + track.w, y), &f, 1000);
+        assert_eq!(app.touch(Touch::Up(0), &f, 1000), vec![Effect::Install]);
         assert_eq!(app.state.install, Install::Updating { version: Some("OS3.0.306.0.WMACNXM".into()), stage: None, overwriting: false });
         app.key(Key::Back, 1000);
         assert_eq!(app.screen(), Screen::Installing, "an update being written keeps the page");
@@ -654,9 +654,9 @@ mod tests {
         // The question lit the panel, so the user swipes past the wake guard.
         let track = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::Confirm(Confirm::RunScript)).unwrap().rect;
         let y = track.centre().1 - app.top().1;
-        app.touch(Touch::Down(track.x + track.h / 2.0, y), &f, 1000);
-        app.touch(Touch::Move(track.x + track.w, y), &f, 1000);
-        assert_eq!(app.touch(Touch::Up, &f, 1000), vec![Effect::Install]);
+        app.touch(Touch::Down(0, track.x + track.h / 2.0, y), &f, 1000);
+        app.touch(Touch::Move(0, track.x + track.w, y), &f, 1000);
+        assert_eq!(app.touch(Touch::Up(0), &f, 1000), vec![Effect::Install]);
         assert_eq!(app.state.install, Install::Scripting { stage: None, running: false });
         app.install(Event::Running, 1000);
         for line in ["- Flashing boot", " ", "- Done"] {

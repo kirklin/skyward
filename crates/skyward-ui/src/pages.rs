@@ -731,7 +731,7 @@ fn code(cx: &Ctx, mut c: Canvas, user: u32, keys: Keys, checking: bool) -> Frame
     let bottom = match keys {
         Keys::Letters => {
             let top = m.h as f32 - widgets::keyboard_height(t);
-            let caps = widgets::keyboard(&mut c, t, f, l, top, s.layer, s.key_held(), l.pick(texts::page::DECRYPT));
+            let caps = widgets::keyboard(&mut c, t, f, l, top, s.layer, &s.keys_held(), l.pick(texts::page::DECRYPT));
             if !checking {
                 out.extend(caps.into_iter().map(|(rect, cap)| Hit { rect, action: Action::Type(cap) }));
             }
@@ -749,7 +749,7 @@ fn code(cx: &Ctx, mut c: Canvas, user: u32, keys: Keys, checking: bool) -> Frame
         }
         Keys::Digits => {
             let top = m.h as f32 - widgets::keypad_height(t);
-            let caps = widgets::keypad(&mut c, t, f, l, top, s.key_held());
+            let caps = widgets::keypad(&mut c, t, f, l, top, &s.keys_held());
             if !checking {
                 out.extend(caps.into_iter().map(|(rect, cap)| Hit { rect, action: Action::Type(cap) }));
             }
@@ -1564,7 +1564,7 @@ pub fn wipe(cx: &Ctx) -> Frame {
 /// is, and its keys as touch targets.
 fn keyboard_hits(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, enter: &str, out: &mut Vec<Hit>) -> f32 {
     let top = t.m.h as f32 - widgets::keyboard_height(t);
-    let keys = widgets::keyboard(c, t, f, s.lang, top, s.layer, s.key_held(), enter);
+    let keys = widgets::keyboard(c, t, f, s.lang, top, s.layer, &s.keys_held(), enter);
     out.extend(keys.into_iter().map(|(rect, cap)| Hit { rect, action: Action::Type(cap) }));
     top
 }
@@ -2738,7 +2738,7 @@ pub fn wlan_add(cx: &Ctx) -> Frame {
     out.push(Hit { rect: Rect::new(0.0, 0.0, m.w as f32, m.h as f32), action: Action::CloseChoices });
     let names = ADDABLE.map(|p| fmt::security(l, p));
     let chosen = ADDABLE.iter().position(|&p| p == a.security);
-    let held = ADDABLE.iter().position(|&p| s.held == Some(Action::PickSecurity(p)));
+    let held = ADDABLE.iter().position(|&p| s.held.contains(&Action::PickSecurity(p)));
     let list = widgets::choices(&mut c, t, f, security.rows[0], &names, chosen, held);
     out.extend(hits(&list, &ADDABLE.map(Action::PickSecurity)));
     Frame::new(t, c, out, l.pick(texts::wlan::ADD_NETWORK), top)

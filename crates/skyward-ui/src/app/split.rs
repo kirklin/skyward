@@ -440,7 +440,7 @@ impl App {
             let pressing_before = sp.pressing();
             let scroll = sp.scroll;
             match ev {
-                Touch::Down(x, y) => {
+                Touch::Down(_, x, y) => {
                     sp.tracker.clear();
                     sp.tracker.add(now, y);
                     let at_left_edge = can_back && x < edge_w;
@@ -467,7 +467,7 @@ impl App {
                     }
                     sp.drag = SidebarDrag::Press { x, y, action, edge: at_left_edge, at: now };
                 }
-                Touch::Move(x, y) => match std::mem::replace(&mut sp.drag, SidebarDrag::Idle) {
+                Touch::Move(_, x, y) => match std::mem::replace(&mut sp.drag, SidebarDrag::Idle) {
                     SidebarDrag::Press { x: x0, y: y0, action, edge, at } => {
                         sp.tracker.add(now, y);
                         let (dx, dy) = (x - x0, y - y0);
@@ -497,7 +497,7 @@ impl App {
                     }
                     SidebarDrag::Idle => {}
                 },
-                Touch::Up => match std::mem::replace(&mut sp.drag, SidebarDrag::Idle) {
+                Touch::Up(_) => match std::mem::replace(&mut sp.drag, SidebarDrag::Idle) {
                     SidebarDrag::Press { action: Some(a), .. } => {
                         if let Some(p) = &mut sp.row_press {
                             p.lift(now);
@@ -629,8 +629,8 @@ mod tests {
             .unwrap()
             .rect
             .centre();
-        app.touch(Touch::Down(hit.0, hit.1), &f, 100);
-        app.touch(Touch::Up, &f, 120);
+        app.touch(Touch::Down(0, hit.0, hit.1), &f, 100);
+        app.touch(Touch::Up(0), &f, 120);
         assert_eq!(app.screen(), Screen::Settings);
         assert_eq!(app.sidebar_active(), Some(Screen::Settings));
         app.compose(&mut out, &f, &i, "12:00", 200);
@@ -639,15 +639,15 @@ mod tests {
         // Open nested ScreenOff inside Settings: now Back is shown and pops to Settings.
         let sw = crate::theme::sidebar_width(TW, TPPD) as f32;
         let off_rect = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::Open(Screen::ScreenOff)).unwrap().rect;
-        app.touch(Touch::Down(sw + off_rect.centre().0, off_rect.centre().1), &f, 300);
-        app.touch(Touch::Up, &f, 320);
+        app.touch(Touch::Down(0, sw + off_rect.centre().0, off_rect.centre().1), &f, 300);
+        app.touch(Touch::Up(0), &f, 320);
         assert_eq!(app.screen(), Screen::ScreenOff);
         assert_eq!(app.sidebar_active(), Some(Screen::Settings));
         assert!(app.frame(&f, &i).back);
 
         let back = widgets::back_rect(&app.theme()).centre();
-        app.touch(Touch::Down(sw + back.0, back.1), &f, 400);
-        app.touch(Touch::Up, &f, 420);
+        app.touch(Touch::Down(0, sw + back.0, back.1), &f, 400);
+        app.touch(Touch::Up(0), &f, 420);
         assert_eq!(app.screen(), Screen::Settings);
 
         // Back at top level of right pane stays put instead of popping Home.
@@ -666,8 +666,8 @@ mod tests {
 
         // Skip transitions to split view [Home, About].
         let skip = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::Skip).unwrap().rect.centre();
-        app.touch(Touch::Down(skip.0, skip.1), &f, 100);
-        app.touch(Touch::Up, &f, 120);
+        app.touch(Touch::Down(0, skip.0, skip.1), &f, 100);
+        app.touch(Touch::Up(0), &f, 120);
         assert!(app.split_active());
         assert_eq!(app.screen(), Screen::About);
 
@@ -702,8 +702,8 @@ mod tests {
             .unwrap()
             .rect
             .centre();
-        app.touch(Touch::Down(reboot.0, reboot.1), &f, 100);
-        app.touch(Touch::Up, &f, 120);
+        app.touch(Touch::Down(0, reboot.0, reboot.1), &f, 100);
+        app.touch(Touch::Up(0), &f, 120);
         assert_eq!(app.screen(), Screen::Installing, "active install stays put when sidebar tapped");
     }
 
@@ -726,8 +726,8 @@ mod tests {
             .unwrap()
             .rect
             .centre();
-        app.touch(Touch::Down(wipe.0, wipe.1), &f, 50);
-        app.touch(Touch::Up, &f, 70);
+        app.touch(Touch::Down(0, wipe.0, wipe.1), &f, 50);
+        app.touch(Touch::Up(0), &f, 70);
         assert_eq!(app.screen(), Screen::Wipe);
         app.compose(&mut out, &f, &i, "12:00", 80);
 
@@ -744,15 +744,15 @@ mod tests {
             .unwrap()
             .rect
             .centre();
-        app.touch(Touch::Down(search.0, search.1), &f, 100);
-        app.touch(Touch::Up, &f, 120);
+        app.touch(Touch::Down(0, search.0, search.1), &f, 100);
+        app.touch(Touch::Up(0), &f, 120);
         assert_eq!(app.screen(), Screen::Search);
 
         let sw = crate::theme::sidebar_width(TW, TPPD) as f32;
         app.compose(&mut out, &f, &i, "12:00", 200);
         let close = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::CloseSearch).unwrap().rect.centre();
-        app.touch(Touch::Down(sw + close.0, close.1), &f, 300);
-        app.touch(Touch::Up, &f, 320);
+        app.touch(Touch::Down(0, sw + close.0, close.1), &f, 300);
+        app.touch(Touch::Up(0), &f, 320);
         assert_eq!(app.screen(), Screen::Wipe);
     }
 
@@ -777,16 +777,16 @@ mod tests {
             .unwrap()
             .rect
             .centre();
-        app.touch(Touch::Down(settings.0, settings.1), &f, 100);
-        app.touch(Touch::Up, &f, 120);
+        app.touch(Touch::Down(0, settings.0, settings.1), &f, 100);
+        app.touch(Touch::Up(0), &f, 120);
         assert_eq!(app.screen(), Screen::Settings);
         app.compose(&mut out, &f, &i, "12:00", 200);
 
         let sw = crate::theme::sidebar_width(TW, TPPD);
         let dw = TW - sw;
         let off = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::Open(Screen::ScreenOff)).unwrap().rect.centre();
-        app.touch(Touch::Down(sw as f32 + off.0, off.1), &f, 1000);
-        app.touch(Touch::Up, &f, 1020);
+        app.touch(Touch::Down(0, sw as f32 + off.0, off.1), &f, 1000);
+        app.touch(Touch::Up(0), &f, 1020);
         app.compose(&mut out, &f, &i, "12:00", 1000);
         app.compose(&mut out, &f, &i, "12:00", 1050);
         let mid = shot(&out);
@@ -821,32 +821,32 @@ mod tests {
             .unwrap()
             .rect
             .centre();
-        app.touch(Touch::Down(settings.0, settings.1), &f, 100);
-        app.touch(Touch::Up, &f, 120);
+        app.touch(Touch::Down(0, settings.0, settings.1), &f, 100);
+        app.touch(Touch::Up(0), &f, 120);
         app.compose(&mut out, &f, &i, "12:00", 200);
 
         let sw = crate::theme::sidebar_width(TW, TPPD) as f32;
         let open_screen_off = |app: &mut App, out: &mut Canvas, at: u64| {
             let off = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::Open(Screen::ScreenOff)).unwrap().rect.centre();
-            app.touch(Touch::Down(sw + off.0, off.1), &f, at);
-            app.touch(Touch::Up, &f, at + 20);
+            app.touch(Touch::Down(0, sw + off.0, off.1), &f, at);
+            app.touch(Touch::Up(0), &f, at + 20);
             app.compose(out, &f, &i, "12:00", at + 3000);
             assert_eq!(app.screen(), Screen::ScreenOff);
         };
         open_screen_off(&mut app, &mut out, 300);
 
         // Swiping right from the center divider must not trigger edge-back.
-        app.touch(Touch::Down(sw + 10.0, 1000.0), &f, 4000);
-        app.touch(Touch::Move(sw + 90.0, 1005.0), &f, 4010);
-        app.touch(Touch::Move(sw + 320.0, 1010.0), &f, 4020);
+        app.touch(Touch::Down(0, sw + 10.0, 1000.0), &f, 4000);
+        app.touch(Touch::Move(0, sw + 90.0, 1005.0), &f, 4010);
+        app.touch(Touch::Move(0, sw + 320.0, 1010.0), &f, 4020);
         assert!(!matches!(app.drag, Drag::Edge { .. }));
-        app.touch(Touch::Up, &f, 4030);
+        app.touch(Touch::Up(0), &f, 4030);
         assert_eq!(app.screen(), Screen::ScreenOff);
 
         // Swiping right from the physical left edge arms back and draws the cue on the physical left edge only.
-        app.touch(Touch::Down(10.0, 1000.0), &f, 4100);
-        app.touch(Touch::Move(90.0, 1005.0), &f, 4110);
-        app.touch(Touch::Move(320.0, 1010.0), &f, 4120);
+        app.touch(Touch::Down(0, 10.0, 1000.0), &f, 4100);
+        app.touch(Touch::Move(0, 90.0, 1005.0), &f, 4110);
+        app.touch(Touch::Move(0, 320.0, 1010.0), &f, 4120);
         let Drag::Edge { from_left: true, armed: true, cy, .. } = app.drag else {
             panic!("expected armed left-edge drag");
         };
@@ -854,32 +854,32 @@ mod tests {
         let bg = app.full_theme().pal.bg.r;
         assert!(grey_at(&out, 8.0, cy) < bg - 100, "cue painted at physical left edge");
         assert!(grey_at(&out, sw + 8.0, cy).abs_diff(bg) <= 1, "no cue at center divider");
-        app.touch(Touch::Up, &f, 4130);
+        app.touch(Touch::Up(0), &f, 4130);
         app.compose(&mut out, &f, &i, "12:00", 7000);
         assert_eq!(app.screen(), Screen::Settings);
 
         // Swiping left from the physical right edge arms back and draws the cue on the physical right edge.
         open_screen_off(&mut app, &mut out, 8000);
         let right_x = TW as f32 - 10.0;
-        app.touch(Touch::Down(right_x, 1000.0), &f, 12000);
-        app.touch(Touch::Move(right_x - 80.0, 1005.0), &f, 12010);
-        app.touch(Touch::Move(right_x - 310.0, 1010.0), &f, 12020);
+        app.touch(Touch::Down(0, right_x, 1000.0), &f, 12000);
+        app.touch(Touch::Move(0, right_x - 80.0, 1005.0), &f, 12010);
+        app.touch(Touch::Move(0, right_x - 310.0, 1010.0), &f, 12020);
         let Drag::Edge { from_left: false, armed: true, cy, .. } = app.drag else {
             panic!("expected armed right-edge drag");
         };
         app.compose(&mut out, &f, &i, "12:00", 12020);
         assert!(grey_at(&out, right_x, cy) < bg - 100, "cue painted at physical right edge");
         assert!(grey_at(&out, 8.0, cy).abs_diff(bg) <= 1, "no cue at physical left edge");
-        app.touch(Touch::Up, &f, 12030);
+        app.touch(Touch::Up(0), &f, 12030);
         app.compose(&mut out, &f, &i, "12:00", 15000);
         assert_eq!(app.screen(), Screen::Settings);
 
         // Top-level detail page stays put when swiping from the physical left edge.
-        app.touch(Touch::Down(10.0, 1600.0), &f, 16000);
-        app.touch(Touch::Move(90.0, 1605.0), &f, 16010);
-        app.touch(Touch::Move(320.0, 1610.0), &f, 16020);
+        app.touch(Touch::Down(0, 10.0, 1600.0), &f, 16000);
+        app.touch(Touch::Move(0, 90.0, 1605.0), &f, 16010);
+        app.touch(Touch::Move(0, 320.0, 1610.0), &f, 16020);
         assert!(!matches!(app.drag, Drag::Edge { .. }));
-        app.touch(Touch::Up, &f, 16030);
+        app.touch(Touch::Up(0), &f, 16030);
         assert_eq!(app.screen(), Screen::Settings);
     }
 
@@ -904,8 +904,8 @@ mod tests {
             .unwrap()
             .rect
             .centre();
-        app.touch(Touch::Down(settings.0, settings.1), &f, 100);
-        app.touch(Touch::Up, &f, 120);
+        app.touch(Touch::Down(0, settings.0, settings.1), &f, 100);
+        app.touch(Touch::Up(0), &f, 120);
         assert_eq!(app.screen(), Screen::Settings);
         assert!(app.turn.is_none());
         app.compose(&mut out, &f, &i, "12:00", 120);
@@ -925,14 +925,14 @@ mod tests {
             .unwrap()
             .rect
             .centre();
-        app.touch(Touch::Down(search.0, search.1), &f, 2100);
-        app.touch(Touch::Up, &f, 2120);
+        app.touch(Touch::Down(0, search.0, search.1), &f, 2100);
+        app.touch(Touch::Up(0), &f, 2120);
         assert_eq!(app.screen(), Screen::Search);
         app.compose(&mut out, &f, &i, "12:00", 4000);
 
         let close = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::CloseSearch).unwrap().rect.centre();
-        app.touch(Touch::Down(sw as f32 + close.0, close.1), &f, 4100);
-        app.touch(Touch::Up, &f, 4120);
+        app.touch(Touch::Down(0, sw as f32 + close.0, close.1), &f, 4100);
+        app.touch(Touch::Up(0), &f, 4120);
         assert_eq!(app.screen(), Screen::Settings);
         assert!(app.turn.is_none());
         app.compose(&mut out, &f, &i, "12:00", 4120);
@@ -1109,8 +1109,8 @@ mod tests {
         // Touching the empty Detail pane clears keys and sets focus_pane = Detail;
         // pressing VolumeDown afterward falls back immediately to Sidebar rather than lighting nothing.
         let sw = crate::theme::sidebar_width(TW, TPPD) as f32;
-        app.touch(Touch::Down(sw + 100.0, 200.0), &f, 2200);
-        app.touch(Touch::Up, &f, 2210);
+        app.touch(Touch::Down(0, sw + 100.0, 200.0), &f, 2200);
+        app.touch(Touch::Up(0), &f, 2210);
         assert!(!app.keys);
         assert_eq!(app.focus_pane(), Pane::Detail);
         press(&mut app, Key::VolumeDown, 2300);
@@ -1129,8 +1129,8 @@ mod tests {
         let decrypt = shot(&out);
 
         let skip = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::Skip).unwrap().rect.centre();
-        app.touch(Touch::Down(skip.0, skip.1), &f, 1000);
-        app.touch(Touch::Up, &f, 1020);
+        app.touch(Touch::Down(0, skip.0, skip.1), &f, 1000);
+        app.touch(Touch::Up(0), &f, 1020);
         assert!(app.split_active());
         assert!(app.split.as_ref().unwrap().turn.is_some());
         assert_eq!(app.deadline(1020), Some(0));
@@ -1228,5 +1228,43 @@ mod tests {
         assert_eq!(fx, vec![Effect::Cancel]);
         assert_eq!(app.screen(), Screen::Settings);
         assert!(matches!(app.state.install, Install::Ending));
+    }
+
+    #[test]
+    fn the_sidebar_follows_one_finger_while_others_type_in_the_detail_pane() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, TW, TH, TPPD);
+        let mut out = Canvas::new(TW, TH);
+        app.compose(&mut out, &f, &i, "12:00", 0);
+        app.open_from_sidebar(Screen::Search, 100);
+        app.compose(&mut out, &f, &i, "12:00", 2000);
+        let sw = crate::theme::sidebar_width(TW, TPPD) as f32;
+        let row = |app: &App, screen| {
+            let hits = &app.split.as_ref().unwrap().frame.as_ref().unwrap().hits;
+            hits.iter().find(|h| h.action == Action::Open(screen)).unwrap().rect.centre()
+        };
+        let key = |app: &mut App, ch| {
+            let (x, y) = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::Type(Cap::Char(ch))).unwrap().rect.centre();
+            (x + sw, y)
+        };
+
+        // One finger holds a row of the sidebar; two more type.
+        let (settings, wipe) = (row(&app, Screen::Settings), row(&app, Screen::Wipe));
+        app.touch(Touch::Down(0, settings.0, settings.1), &f, 3000);
+        let (x, y) = key(&mut app, 'w');
+        app.touch(Touch::Down(1, x, y), &f, 3010);
+        let (x, y) = key(&mut app, 'i');
+        app.touch(Touch::Down(2, x, y), &f, 3020);
+        app.touch(Touch::Up(1), &f, 3030);
+        app.touch(Touch::Up(2), &f, 3040);
+        assert_eq!(app.state.search, "wi");
+        // Another finger on the sidebar works nothing there.
+        app.touch(Touch::Down(1, wipe.0, wipe.1), &f, 3050);
+        app.touch(Touch::Up(1), &f, 3060);
+        assert_eq!(app.screen(), Screen::Search);
+        // The first finger lifting opens its row.
+        app.touch(Touch::Up(0), &f, 3070);
+        assert_eq!(app.screen(), Screen::Settings);
+        assert!(app.finger.is_none() && app.key_holds.is_empty());
     }
 }

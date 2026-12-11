@@ -59,7 +59,7 @@ fn run(name: &str, f: &Fonts, i: &DeviceInfo, quiet: bool) {
         "press" => {
             let mut p = Panel::new(Screen::Home, f, i, quiet);
             let (x, y) = p.at(Action::Open(Screen::Settings));
-            p.touch(Touch::Down(x, y));
+            p.touch(Touch::Down(0, x, y));
             p.run(400);
             p.report("a row held down");
         }
@@ -92,10 +92,10 @@ fn run(name: &str, f: &Fonts, i: &DeviceInfo, quiet: bool) {
             p.run(1000);
             p.skip();
             let (x, y) = widgets::back_rect(&p.app.theme()).centre();
-            p.touch(Touch::Down(x, y));
+            p.touch(Touch::Down(0, x, y));
             p.run(100);
             p.report("`<` held down");
-            p.touch(Touch::Up);
+            p.touch(Touch::Up(0));
             p.run(1000);
             p.report("the settings page sliding off");
         }
@@ -278,33 +278,33 @@ impl<'a> Panel<'a> {
     /// A quick tap on the control doing `action`.
     fn tap(&mut self, action: Action) {
         let (x, y) = self.at(action);
-        self.touch(Touch::Down(x, y));
+        self.touch(Touch::Down(0, x, y));
         self.frame();
-        self.touch(Touch::Up);
+        self.touch(Touch::Up(0));
     }
 
     /// A finger dragging from `y0` to `y1` over `ms`, resting before it
     /// lifts so the page stays.
     fn drag(&mut self, y0: f32, y1: f32, ms: u64) {
-        self.touch(Touch::Down(700.0, y0));
+        self.touch(Touch::Down(0, 700.0, y0));
         let steps = ms * 1000 / FRAME_US;
         for k in 1..=steps {
-            self.touch(Touch::Move(700.0 + (k % 2) as f32, y0 + (y1 - y0) * k as f32 / steps as f32));
+            self.touch(Touch::Move(0, 700.0 + (k % 2) as f32, y0 + (y1 - y0) * k as f32 / steps as f32));
             self.frame();
         }
         self.run(120);
-        self.touch(Touch::Up);
+        self.touch(Touch::Up(0));
         self.run(50);
     }
 
     /// A finger flicking from `y0` to `y1` in a tenth of a second.
     fn fling(&mut self, y0: f32, y1: f32) {
-        self.touch(Touch::Down(700.0, y0));
+        self.touch(Touch::Down(0, 700.0, y0));
         for k in 1..=12u64 {
-            self.touch(Touch::Move(700.0 + (k % 2) as f32, y0 + (y1 - y0) * k as f32 / 12.0));
+            self.touch(Touch::Move(0, 700.0 + (k % 2) as f32, y0 + (y1 - y0) * k as f32 / 12.0));
             self.frame();
         }
-        self.touch(Touch::Up);
+        self.touch(Touch::Up(0));
     }
 
     fn skip(&mut self) {

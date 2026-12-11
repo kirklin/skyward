@@ -439,11 +439,11 @@ mod tests {
         let track = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::Slider(Slider::Brightness)).unwrap().rect;
         let y = track.centre().1 - app.top().1;
         let travel = track.w - track.h;
-        assert!(app.touch(Touch::Down(track.x + track.h / 2.0 + travel * 0.25, y), &f, 0).is_empty());
+        assert!(app.touch(Touch::Down(0, track.x + track.h / 2.0 + travel * 0.25, y), &f, 0).is_empty());
         assert!((app.panel(0).unwrap() - 0.25).abs() < 1e-5);
-        assert!(app.touch(Touch::Move(track.x + track.h / 2.0 + travel * 0.75, y + 40.0), &f, 0).is_empty());
+        assert!(app.touch(Touch::Move(0, track.x + track.h / 2.0 + travel * 0.75, y + 40.0), &f, 0).is_empty());
         assert!((app.panel(0).unwrap() - 0.75).abs() < 1e-5);
-        assert!(app.touch(Touch::Up, &f, 0).is_empty(), "the panel shows the brightness");
+        assert!(app.touch(Touch::Up(0), &f, 0).is_empty(), "the panel shows the brightness");
         assert_eq!(app.state.brightness, 0.75);
     }
 
@@ -453,16 +453,16 @@ mod tests {
         let mut app = App::new(Screen::Settings, W, H, PPD);
         let track = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::Slider(Slider::Vibration)).unwrap().rect;
         let y = track.centre().1 - app.top().1;
-        assert!(app.touch(Touch::Down(track.x + track.w * 0.25, y), &f, 0).is_empty());
+        assert!(app.touch(Touch::Down(0, track.x + track.w * 0.25, y), &f, 0).is_empty());
         let x = track.x + track.h / 2.0 + (track.w - track.h) * 0.8;
-        assert!(app.touch(Touch::Move(x, y + 40.0), &f, 0).is_empty(), "nothing taps while the finger moves");
-        assert_eq!(app.touch(Touch::Up, &f, 0), vec![Effect::Haptic], "let go, the motor taps");
+        assert!(app.touch(Touch::Move(0, x, y + 40.0), &f, 0).is_empty(), "nothing taps while the finger moves");
+        assert_eq!(app.touch(Touch::Up(0), &f, 0), vec![Effect::Haptic], "let go, the motor taps");
         assert!((app.state.vibration - 0.8).abs() < 1e-5);
-        assert!(app.touch(Touch::Down(track.x - 50.0, y), &f, 0).is_empty());
-        assert!(app.touch(Touch::Up, &f, 0).is_empty(), "touched beside the track, the slider stays");
+        assert!(app.touch(Touch::Down(0, track.x - 50.0, y), &f, 0).is_empty());
+        assert!(app.touch(Touch::Up(0), &f, 0).is_empty(), "touched beside the track, the slider stays");
         app.state.vibrate = false;
-        app.touch(Touch::Down(track.x, y), &f, 0);
-        assert!(app.touch(Touch::Up, &f, 0).is_empty(), "with touch vibration off, the motor stays still");
+        app.touch(Touch::Down(0, track.x, y), &f, 0);
+        assert!(app.touch(Touch::Up(0), &f, 0).is_empty(), "with touch vibration off, the motor stays still");
         assert_eq!(app.state.vibration, 0.0, "the strength still moves, down to the slider's left end");
     }
 

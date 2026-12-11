@@ -855,11 +855,11 @@ mod tests {
         };
         for cap in [Cap::Char('b'), Cap::Char('f'), Cap::Space, Cap::Backspace, Cap::Shift, Cap::Char('q')] {
             let (x, y) = spot(&mut app, &f, &i, Action::Type(cap));
-            app.touch(Touch::Down(x, y), &f, 0);
+            app.touch(Touch::Down(0, x, y), &f, 0);
             assert!(app.frame.is_some() && !app.stale.is_empty() || cap == Cap::Shift, "{cap:?}: the key held is drawn again on its own");
             app.compose(&mut out, &f, &i, "12:00", 0);
             assert!(app.frame.as_ref().unwrap().canvas.data == anew(&app).canvas.data, "{cap:?} held down");
-            app.touch(Touch::Up, &f, 0);
+            app.touch(Touch::Up(0), &f, 0);
             app.compose(&mut out, &f, &i, "12:00", 0);
             let (drawn, fresh) = (app.frame.as_ref().unwrap(), anew(&app));
             assert!(drawn.canvas.data == fresh.canvas.data, "{cap:?} typed");

@@ -210,10 +210,10 @@ mod tests {
         let reboot = fr.hits.iter().find(|h| h.action == Action::Open(Screen::Reboot)).expect("a reboot row").rect;
         assert!(reboot.y + reboot.h > SNUG as f32, "the notice pushes the last row below the screen");
         assert!(reboot.y + reboot.h <= fr.canvas.h as f32, "the page is drawn down to it");
-        app.touch(Touch::Down(700.0, 2800.0), &f, 0);
-        app.touch(Touch::Move(700.0, 2000.0), &f, 0);
-        app.touch(Touch::Move(700.0, 1200.0), &f, 0);
-        app.touch(Touch::Up, &f, 0);
+        app.touch(Touch::Down(0, 700.0, 2800.0), &f, 0);
+        app.touch(Touch::Move(0, 700.0, 2000.0), &f, 0);
+        app.touch(Touch::Move(0, 700.0, 1200.0), &f, 0);
+        app.touch(Touch::Up(0), &f, 0);
         for ms in (0..3000).step_by(8) {
             app.tick(ms);
         }
@@ -294,11 +294,11 @@ mod tests {
         // A light flick down, a thousand pixels a second, let go past the
         // fold, that glides to rest with the bar part folded.
         scroll_to(&mut app, &f, span + 86.0, 8000);
-        app.touch(Touch::Down(10.0, 1000.0), &f, 9000);
+        app.touch(Touch::Down(0, 10.0, 1000.0), &f, 9000);
         for k in 1..=7u64 {
-            app.touch(Touch::Move(10.0, 1000.0 + 8.0 * k as f32), &f, 9000 + 8 * k);
+            app.touch(Touch::Move(0, 10.0, 1000.0 + 8.0 * k as f32), &f, 9000 + 8 * k);
         }
-        app.touch(Touch::Up, &f, 9056);
+        app.touch(Touch::Up(0), &f, 9056);
         let glide = app.fling.expect("it glides");
         let (rest, _) = glide.at(u64::MAX);
         assert!(rest > 0.0 && rest < span, "this one comes to rest in the fold: {rest}");
@@ -308,14 +308,14 @@ mod tests {
         // Let go in the fold while still moving, too slowly to glide out of
         // it: the bar settles at once from where it was let go.
         scroll_to(&mut app, &f, 0.0, 12_000);
-        app.touch(Touch::Down(10.0, 1000.0), &f, 13_000);
+        app.touch(Touch::Down(0, 10.0, 1000.0), &f, 13_000);
         for k in 1..=5u64 {
-            app.touch(Touch::Move(10.0, 1000.0 - 30.0 * k as f32), &f, 13_000 + 8 * k);
+            app.touch(Touch::Move(0, 10.0, 1000.0 - 30.0 * k as f32), &f, 13_000 + 8 * k);
         }
         for k in 1..=14u64 {
-            app.touch(Touch::Move(10.0, 850.0 + 2.0 * k as f32), &f, 13_040 + 8 * k);
+            app.touch(Touch::Move(0, 10.0, 850.0 + 2.0 * k as f32), &f, 13_040 + 8 * k);
         }
-        app.touch(Touch::Up, &f, 13_152);
+        app.touch(Touch::Up(0), &f, 13_152);
         assert_eq!(app.top().1, 122.0);
         assert!(app.fling.is_none(), "no glide");
         assert_eq!(app.seek.map(|(rest, _)| rest), Some(span), "it was let go past the mark");
@@ -323,11 +323,11 @@ mod tests {
 
         // A flick that carries the page out of the fold glides on.
         scroll_to(&mut app, &f, 0.0, 16_000);
-        app.touch(Touch::Down(10.0, 1000.0), &f, 17_000);
+        app.touch(Touch::Down(0, 10.0, 1000.0), &f, 17_000);
         for k in 1..=4u64 {
-            app.touch(Touch::Move(10.0, 1000.0 - 30.0 * k as f32), &f, 17_000 + 8 * k);
+            app.touch(Touch::Move(0, 10.0, 1000.0 - 30.0 * k as f32), &f, 17_000 + 8 * k);
         }
-        app.touch(Touch::Up, &f, 17_032);
+        app.touch(Touch::Up(0), &f, 17_032);
         let (end, _) = app.fling.expect("it glides").at(u64::MAX);
         assert!(end > span, "on past the fold: {end}");
     }
@@ -342,9 +342,9 @@ mod tests {
         // Where the page carried the bar's middle had the bar scrolled with
         // it: under the large title.
         let (x, y) = fold.bar.centre();
-        app.touch(Touch::Down(x, y - fold.span), &f, 3000);
+        app.touch(Touch::Down(0, x, y - fold.span), &f, 3000);
         assert_eq!(app.pressing(), None, "nothing shows held");
-        app.touch(Touch::Up, &f, 3000);
+        app.touch(Touch::Up(0), &f, 3000);
         assert_eq!(app.screen(), Screen::Home);
     }
 
@@ -352,16 +352,16 @@ mod tests {
     fn pulling_past_the_top_resists_and_springs_back() {
         let f = fonts();
         let mut app = App::new(Screen::Reboot, W, H, PPD);
-        app.touch(Touch::Down(700.0, 1000.0), &f, 0);
-        app.touch(Touch::Move(700.0, 1300.0), &f, 100);
-        app.touch(Touch::Move(700.0, 1800.0), &f, 600);
+        app.touch(Touch::Down(0, 700.0, 1000.0), &f, 0);
+        app.touch(Touch::Move(0, 700.0, 1300.0), &f, 100);
+        app.touch(Touch::Move(0, 700.0, 1800.0), &f, 600);
         let shown = app.overscroll(600);
         assert!(shown < 0.0 && shown > -700.0, "the page follows less than the finger: {shown}");
         assert_eq!(app.top().1, 0.0);
         // Dragging back first undoes the pull.
-        app.touch(Touch::Move(700.0, 1400.0), &f, 1000);
+        app.touch(Touch::Move(0, 700.0, 1400.0), &f, 1000);
         assert!(app.overscroll(1000) > shown);
-        app.touch(Touch::Up, &f, 1400);
+        app.touch(Touch::Up(0), &f, 1400);
         assert!(app.overscroll(1400) < 0.0);
         assert_eq!(app.deadline(1400), Some(0));
         app.tick(1500);
@@ -375,15 +375,15 @@ mod tests {
     fn a_page_pulled_past_its_end_can_be_caught() {
         let f = fonts();
         let mut app = App::new(Screen::Reboot, W, H, PPD);
-        app.touch(Touch::Down(700.0, 1000.0), &f, 0);
-        app.touch(Touch::Move(700.0, 1500.0), &f, 500);
-        app.touch(Touch::Up, &f, 1000);
+        app.touch(Touch::Down(0, 700.0, 1000.0), &f, 0);
+        app.touch(Touch::Move(0, 700.0, 1500.0), &f, 500);
+        app.touch(Touch::Up(0), &f, 1000);
         app.tick(1050);
         let held = app.overscroll(1050);
-        app.touch(Touch::Down(700.0, 1200.0), &f, 1050);
+        app.touch(Touch::Down(0, 700.0, 1200.0), &f, 1050);
         app.tick(1500);
         assert!((app.overscroll(1500) - held).abs() < 1.0, "the finger holds it where it was");
-        app.touch(Touch::Up, &f, 1600);
+        app.touch(Touch::Up(0), &f, 1600);
         app.tick(4000);
         assert_eq!(app.overscroll(4000), 0.0);
     }
@@ -393,10 +393,10 @@ mod tests {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Settings, W, H, PPD);
         app.frame(&f, &i);
-        app.touch(Touch::Down(700.0, 2000.0), &f, 0);
-        app.touch(Touch::Move(700.0, 1700.0), &f, 100);
+        app.touch(Touch::Down(0, 700.0, 2000.0), &f, 0);
+        app.touch(Touch::Move(0, 700.0, 1700.0), &f, 100);
         assert_eq!(app.top().1, 300.0);
-        app.touch(Touch::Move(700.0, 2100.0), &f, 500);
+        app.touch(Touch::Move(0, 700.0, 2100.0), &f, 500);
         assert_eq!(app.top().1, 0.0);
         assert!(app.overscroll(500) < 0.0, "the last 100 px pull the page down");
     }
@@ -407,10 +407,10 @@ mod tests {
         let mut app = App::new(Screen::Settings, W, H, PPD);
         let (x, y) = spot(&mut app, &f, &i, Action::Toggle(Switch::Vibrate));
         assert!(y < H as f32, "the switch is on the first screen");
-        app.touch(Touch::Down(x, y), &f, 0);
-        app.touch(Touch::Move(x, y - 100.0), &f, 0);
-        app.touch(Touch::Move(x, y - 300.0), &f, 0);
-        app.touch(Touch::Up, &f, 0);
+        app.touch(Touch::Down(0, x, y), &f, 0);
+        app.touch(Touch::Move(0, x, y - 100.0), &f, 0);
+        app.touch(Touch::Move(0, x, y - 300.0), &f, 0);
+        app.touch(Touch::Up(0), &f, 0);
         assert!(app.state.vibrate, "the switch was not flipped");
         assert_eq!(app.top().1, 300.0);
     }
@@ -464,16 +464,16 @@ mod tests {
         app.frame(&f, &i);
         // A finger drags the page up while the work tells how far it has
         // come, each time drawing the page again.
-        app.touch(Touch::Down(700.0, 2400.0), &f, 0);
+        app.touch(Touch::Down(0, 700.0, 2400.0), &f, 0);
         for k in 1..=4u64 {
-            app.touch(Touch::Move(700.0, 2400.0 - 200.0 * k as f32), &f, 8 * k);
+            app.touch(Touch::Move(0, 700.0, 2400.0 - 200.0 * k as f32), &f, 8 * k);
         }
         let dragged = app.top().1;
         assert!(dragged > 0.0);
         app.backup_at(at(500_000));
-        app.touch(Touch::Move(700.0, 1400.0), &f, 40);
+        app.touch(Touch::Move(0, 700.0, 1400.0), &f, 40);
         assert_eq!((app.top().1, app.pull), (dragged + 200.0, 0.0), "the page goes on from where it was");
-        app.touch(Touch::Up, &f, 48);
+        app.touch(Touch::Up(0), &f, 48);
         let lifted = app.top().1;
         app.backup_at(at(600_000));
         app.tick(98);
@@ -503,10 +503,10 @@ mod tests {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Settings, W, H, PPD);
         app.frame(&f, &i);
-        app.touch(Touch::Down(700.0, 2400.0), &f, 1000);
-        app.touch(Touch::Move(700.0, 2200.0), &f, 1008);
-        app.touch(Touch::Move(700.0, 2000.0), &f, 1016);
-        app.touch(Touch::Up, &f, 1100);
+        app.touch(Touch::Down(0, 700.0, 2400.0), &f, 1000);
+        app.touch(Touch::Move(0, 700.0, 2200.0), &f, 1008);
+        app.touch(Touch::Move(0, 700.0, 2000.0), &f, 1016);
+        app.touch(Touch::Up(0), &f, 1100);
         assert!(app.fling.is_none());
         assert_eq!(app.top().1, 400.0);
     }
@@ -522,10 +522,10 @@ mod tests {
         let held = app.top().1;
         let (x, y) = spot(&mut app, &f, &i, Action::Toggle(Switch::Vibrate));
         assert!(y > 0.0 && y < H as f32, "the switch is on screen");
-        app.touch(Touch::Down(x, y), &f, lift + 40);
+        app.touch(Touch::Down(0, x, y), &f, lift + 40);
         app.tick(lift + 500);
         assert_eq!(app.top().1, held, "the page stopped under the finger");
-        app.touch(Touch::Up, &f, lift + 520);
+        app.touch(Touch::Up(0), &f, lift + 520);
         assert!(app.state.vibrate, "the switch was not flipped");
         assert!(app.fling.is_none());
     }
@@ -537,13 +537,13 @@ mod tests {
         app.frame(&f, &i);
         let lift = flick(&mut app, &f, 1000, 20.0);
         app.tick(lift + 30);
-        app.touch(Touch::Down(10.0, 1600.0), &f, lift + 40);
-        app.touch(Touch::Move(90.0, 1605.0), &f, lift + 48);
+        app.touch(Touch::Down(0, 10.0, 1600.0), &f, lift + 40);
+        app.touch(Touch::Move(0, 90.0, 1605.0), &f, lift + 48);
         let under = app.top().1;
         app.tick(lift + 64);
         assert!(app.top().1 > under, "the page glides on under the swipe");
-        app.touch(Touch::Move(400.0, 1610.0), &f, lift + 72);
-        app.touch(Touch::Up, &f, lift + 80);
+        app.touch(Touch::Move(0, 400.0, 1610.0), &f, lift + 72);
+        app.touch(Touch::Up(0), &f, lift + 80);
         assert_eq!(app.screen(), Screen::Home);
     }
 
@@ -554,13 +554,13 @@ mod tests {
         app.frame(&f, &i);
         let lift = flick(&mut app, &f, 1000, 20.0);
         app.tick(lift + 30);
-        app.touch(Touch::Down(10.0, 1600.0), &f, lift + 40);
+        app.touch(Touch::Down(0, 10.0, 1600.0), &f, lift + 40);
         app.tick(lift + 48);
         assert!(app.fling.is_some(), "landing at the edge leaves the glide going");
-        app.touch(Touch::Move(12.0, 1500.0), &f, lift + 56);
+        app.touch(Touch::Move(0, 12.0, 1500.0), &f, lift + 56);
         assert!(app.fling.is_none(), "dragging the page catches it");
         let held = app.top().1;
-        app.touch(Touch::Move(12.0, 1450.0), &f, lift + 64);
+        app.touch(Touch::Move(0, 12.0, 1450.0), &f, lift + 64);
         assert_eq!(app.top().1, held + 50.0, "and it follows the finger from there");
     }
 

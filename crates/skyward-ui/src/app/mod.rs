@@ -58,6 +58,7 @@ mod split;
 mod terminal;
 #[cfg(test)]
 mod testing;
+mod typing;
 mod update;
 mod wipe;
 mod wlan;
@@ -391,12 +392,23 @@ pub enum Action {
     Unavailable(&'static str),
 }
 
-/// One finger, in screen pixels.
+/// What a finger on the glass does, in screen pixels: the finger by the
+/// number the panel follows it under from when it comes down until it
+/// lifts, then where it is.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Touch {
-    Down(f32, f32),
-    Move(f32, f32),
-    Up,
+    Down(u32, f32, f32),
+    Move(u32, f32, f32),
+    Up(u32),
+}
+
+impl Touch {
+    /// The finger's number.
+    pub fn finger(self) -> u32 {
+        match self {
+            Touch::Down(finger, ..) | Touch::Move(finger, ..) | Touch::Up(finger) => finger,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -622,6 +634,40 @@ enum Drag {
     Waking,
 }
 
+/// A finger on a key of the on-screen keyboard or of the row above it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct KeyHold {
+    finger: u32,
+    /// The key, where on the glass it answered as the finger came down,
+    /// and the page it is on.
+    action: Action,
+    rect: Rect,
+    screen: Screen,
+    /// Where the finger came down, and the screen edge it came down at
+    /// (true for the left one) while a swipe in from there goes back.
+    x: f32,
+    y: f32,
+    edge: Option<bool>,
+    stage: KeyStage,
+}
+
+/// How far a key under a finger has come.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum KeyStage {
+    /// To type as the finger lifts, or as another finger comes down on a
+    /// key; a key that repeats types at `repeat` with the finger still on
+    /// it.
+    Waiting { repeat: Option<u64> },
+    /// A key that repeats, held long enough: it types again at `next`.
+    Repeating { next: u64 },
+    /// Shift or Ctrl held down for the keys other fingers type: whether it
+    /// was on as the finger came down, and whether a key has been typed
+    /// with it.
+    Modifier { was: bool, chorded: bool },
+    /// Nothing more comes of it: it has typed, or the finger slid off it.
+    Spent,
+}
+
 /// Where the keys are on a page.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Focus {
@@ -765,7 +811,8 @@ const BACKLIGHT_STEP_MS: u64 = 8;
 /// screen an install just lit, should not act. Android's double-tap window.
 const WAKE_GUARD_MS: u64 = 400;
 /// A volume key held this long moves the light again, then once every
-/// [`REPEAT_MS`], as the system repeats a key held.
+/// [`REPEAT_MS`], as the system repeats a key held; a key of the on-screen
+/// keyboard that erases or moves the cursor types again at the same pace.
 const REPEAT_DELAY_MS: u64 = 400;
 const REPEAT_MS: u64 = 50;
 /// The power key and volume down pressed within this long of each other
@@ -1124,6 +1171,13 @@ pub struct App {
     dither: Option<glow::Dither>,
     toast: Option<(String, u64)>,
     drag: Drag,
+    /// The finger `drag` follows: the first to come down anywhere but on a
+    /// key of the on-screen keyboard, until it lifts. The page follows it
+    /// alone; fingers beside it only type.
+    finger: Option<u32>,
+    /// The fingers on keys of the on-screen keyboard and of the row above
+    /// it, each with its own key, in the order they came down.
+    key_holds: Vec<KeyHold>,
     tracker: Tracker,
     /// The page gliding on after a flick.
     fling: Option<Fling>,
@@ -1246,6 +1300,8 @@ impl App {
             dither: None,
             toast: None,
             drag: Drag::Idle,
+            finger: None,
+            key_holds: Vec::new(),
             tracker: Tracker::default(),
             fling: None,
             glide: None,
@@ -1390,8 +1446,8 @@ impl App {
 
     /// When time next has to pass through [`App::tick`]: at once while
     /// something on the lit screen moves on its own, a frame on while the
-    /// backlight eases, else when a shown message should disappear or the
-    /// panel should dim or go off.
+    /// backlight eases, else when a key held types again, a shown message
+    /// should disappear or the panel should dim or go off.
     pub fn deadline(&self, now: u64) -> Option<u64> {
         let sliding = matches!(self.button, Some((_, Press::Slide { .. }))) && self.state.confirm < 1.0;
         let moving = self.display_on
@@ -1427,7 +1483,7 @@ impl App {
         let blink = self.blink_at(now).filter(|_| self.display_on).map(|(_, next)| next);
         let chord = self.chord.map(|(_, at)| at + CHORD_MS);
         let sidebar = self.split.as_ref().filter(|_| self.split_active()).and_then(|sp| sp.has_deadline(now));
-        [self.toast.as_ref().map(|t| t.1), easing, self.idle_due(), held, repeat, blink, darkens, chord, sidebar]
+        [self.toast.as_ref().map(|t| t.1), easing, self.idle_due(), held, repeat, self.key_repeat_due(), blink, darkens, chord, sidebar]
             .into_iter()
             .flatten()
             .min()
@@ -1557,6 +1613,10 @@ impl App {
             self.button = Some((key, Press::Volume { down, next: now + REPEAT_MS }));
             fx.extend(self.volume(down, now));
         }
+        // A key of the on-screen keyboard that repeats, held long enough,
+        // types again and again.
+        fx.extend(self.repeat_key(now));
+        self.show_held();
         if let Some((_, _, s)) = self.cue {
             self.dirty = true;
             if s.at(now).1 {

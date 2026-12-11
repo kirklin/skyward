@@ -74,10 +74,10 @@ mod tests {
         tap(&mut app, &f, &i, Action::RebootTarget(3));
         let track = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::Confirm(Confirm::Reboot)).unwrap().rect;
         let y = track.centre().1;
-        app.touch(Touch::Down(track.x + track.h / 2.0, y), &f, 0);
-        app.touch(Touch::Move(track.x + track.w / 2.0, y), &f, 0);
-        app.touch(Touch::Move(track.x + track.w, y), &f, 0);
-        let fx = app.touch(Touch::Up, &f, 0);
+        app.touch(Touch::Down(0, track.x + track.h / 2.0, y), &f, 0);
+        app.touch(Touch::Move(0, track.x + track.w / 2.0, y), &f, 0);
+        app.touch(Touch::Move(0, track.x + track.w, y), &f, 0);
+        let fx = app.touch(Touch::Up(0), &f, 0);
         assert_eq!(fx, vec![Effect::Reboot(Target::Bootloader)]);
         assert_eq!(app.state.confirm, 0.0, "the knob springs back");
     }
@@ -88,9 +88,9 @@ mod tests {
         let mut app = App::new(Screen::Reboot, W, H, PPD);
         let track = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::Confirm(Confirm::Reboot)).unwrap().rect;
         let y = track.centre().1;
-        app.touch(Touch::Down(track.x + track.h / 2.0, y), &f, 0);
-        app.touch(Touch::Move(track.x + track.w / 2.0, y), &f, 0);
-        assert!(app.touch(Touch::Up, &f, 0).is_empty());
+        app.touch(Touch::Down(0, track.x + track.h / 2.0, y), &f, 0);
+        app.touch(Touch::Move(0, track.x + track.w / 2.0, y), &f, 0);
+        assert!(app.touch(Touch::Up(0), &f, 0).is_empty());
     }
 
     #[test]
@@ -133,8 +133,8 @@ mod tests {
         app.key(Key::Back, 0);
         assert_eq!(app.screen(), Screen::Home, "fastboot is not behind it");
         assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::Open(Screen::Search))), "the keys go on working the pages");
-        app.touch(Touch::Down(W as f32 / 2.0, 200.0), &f, 0);
-        app.touch(Touch::Up, &f, 0);
+        app.touch(Touch::Down(0, W as f32 / 2.0, 200.0), &f, 0);
+        app.touch(Touch::Up(0), &f, 0);
         assert_eq!(press(&mut app, Key::Power, 0), vec![Effect::Ticks]);
         assert!(!app.display_on(), "with the light put out, power turns the panel off");
     }

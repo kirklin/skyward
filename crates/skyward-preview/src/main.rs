@@ -815,7 +815,7 @@ fn main() -> Result<()> {
         ("156-wlan-add-light-choosing", Screen::WlanAdd, false, &|app| adding(app, "Skyward-Attic", Security::Psk, Field::Name, true)),
         ("157-wlan-add-dark-choosing", Screen::WlanAdd, true, &|app| {
             adding(app, "Skyward-Attic", Security::Open, Field::Name, true);
-            app.state.held = Some(Action::PickSecurity(Security::Sae));
+            app.state.held = vec![Action::PickSecurity(Security::Sae)];
         }),
         ("158-wlan-light-traffic", Screen::Wlan, false, &|app| {
             app.state.wlan = Some(joined(Joining::Connected(router_link())));
@@ -1226,7 +1226,7 @@ fn main() -> Result<()> {
     }
 
     // The panel mid-gesture, to set beside recordings of the same moves.
-    let moments: [Moment; 27] = [
+    let moments: [Moment; 28] = [
         ("08-about-light", Screen::About, false, &|_, _| 2000),
         ("08-about-dark", Screen::About, true, &|_, _| 2000),
         ("08-about-light-later", Screen::About, false, &|_, _| 9000),
@@ -1284,7 +1284,7 @@ fn main() -> Result<()> {
         ("120-home-row-opens-light", Screen::Home, false, &|app, f| {
             finger_on(app, f, &info, Action::Open(Screen::Settings), 1000);
             frames(app, f, &info, 1000, 1400);
-            app.touch(Touch::Up, f, 1400);
+            app.touch(Touch::Up(0), f, 1400);
             frames(app, f, &info, 1400, 1440);
             1450
         }),
@@ -1292,7 +1292,7 @@ fn main() -> Result<()> {
         // back to.
         ("121-settings-back-held-dark", Screen::Home, true, &|app, f| {
             finger_on(app, f, &info, Action::Open(Screen::Settings), 1000);
-            app.touch(Touch::Up, f, 1050);
+            app.touch(Touch::Up(0), f, 1050);
             frames(app, f, &info, 1050, 2000);
             finger_on(app, f, &info, Action::Back, 2000);
             frames(app, f, &info, 2000, 2100);
@@ -1300,11 +1300,11 @@ fn main() -> Result<()> {
         }),
         ("122-settings-goes-back-dark", Screen::Home, true, &|app, f| {
             finger_on(app, f, &info, Action::Open(Screen::Settings), 1000);
-            app.touch(Touch::Up, f, 1050);
+            app.touch(Touch::Up(0), f, 1050);
             frames(app, f, &info, 1050, 2000);
             finger_on(app, f, &info, Action::Back, 2000);
             frames(app, f, &info, 2000, 2100);
-            app.touch(Touch::Up, f, 2100);
+            app.touch(Touch::Up(0), f, 2100);
             frames(app, f, &info, 2100, 2160);
             2170
         }),
@@ -1313,10 +1313,23 @@ fn main() -> Result<()> {
         ("126-editor-changed-light", Screen::Files, false, &|app, f| {
             app.text_opened(f, "/data/adb/service.d/tune.sh".into(), Ok(Some(EDITOR_SAMPLE.into())), 0);
             let l = editor::layout(&app.theme(), f);
-            app.touch(Touch::Down(l.x0 + 30.0 * l.cell, l.y0 + l.pitch / 2.0), f, 100);
-            app.touch(Touch::Up, f, 150);
+            app.touch(Touch::Down(0, l.x0 + 30.0 * l.cell, l.y0 + l.pitch / 2.0), f, 100);
+            app.touch(Touch::Up(0), f, 150);
             let keys = [Cap::Space, Cap::Show(Layer::Digits), Cap::Char('-'), Cap::Show(Layer::Letters), Cap::Char('x')];
             type_keys(app, f, &info, &keys, 300)
+        }),
+        // Shift held by one finger, with a letter typed by another and a
+        // second letter under that finger still: both keys show held, and
+        // the letters stay capitals.
+        ("205-search-shift-held-light", Screen::Search, false, &|app, f| {
+            finger_on(app, f, &info, Action::Type(Cap::Shift), 1000);
+            for (cap, at) in [(Cap::Char('b'), 1100), (Cap::Char('a'), 1300)] {
+                app.touch(Touch::Up(1), f, at - 20);
+                let key = app.frame(f, &info).hits.iter().find(|h| h.action == Action::Type(cap)).expect("the key is on the page").rect;
+                let (x, y) = key.centre();
+                app.touch(Touch::Down(1, x, y), f, at);
+            }
+            1400
         }),
     ];
     for (name, screen, dark, act) in moments {
@@ -1387,11 +1400,11 @@ type Moment<'a> = (&'a str, Screen, bool, &'a dyn Fn(&mut App, &Fonts) -> u64);
 /// stays where the finger left it; returns a time after the bar has
 /// settled.
 fn drag(app: &mut App, f: &Fonts, y0: f32, y1: f32) -> u64 {
-    app.touch(Touch::Down(600.0, y0), f, 0);
+    app.touch(Touch::Down(0, 600.0, y0), f, 0);
     for k in 1..=10u64 {
-        app.touch(Touch::Move(600.0 + (k % 2) as f32, y0 + (y1 - y0) * k as f32 / 10.0), f, 40 * k);
+        app.touch(Touch::Move(0, 600.0 + (k % 2) as f32, y0 + (y1 - y0) * k as f32 / 10.0), f, 40 * k);
     }
-    app.touch(Touch::Up, f, 800);
+    app.touch(Touch::Up(0), f, 800);
     for ms in (800..2000).step_by(8) {
         app.tick(ms);
     }
@@ -1407,7 +1420,7 @@ fn finger_on(app: &mut App, f: &Fonts, info: &DeviceInfo, action: Action, at: u6
         _ => app.frame(f, info).hits.iter().find(|h| h.action == action).expect("the control is on the page").rect,
     };
     let (x, y) = rect.centre();
-    app.touch(Touch::Down(x, y), f, at);
+    app.touch(Touch::Down(0, x, y), f, at);
 }
 
 /// Tap each of `keys` on the page's keyboard, 120 ms apart from `from`;
@@ -1416,7 +1429,7 @@ fn type_keys(app: &mut App, f: &Fonts, info: &DeviceInfo, keys: &[Cap], from: u6
     let mut at = from;
     for &cap in keys {
         finger_on(app, f, info, Action::Type(cap), at);
-        app.touch(Touch::Up, f, at + 60);
+        app.touch(Touch::Up(0), f, at + 60);
         at += 120;
     }
     at
@@ -1449,9 +1462,9 @@ fn keys_down(app: &mut App, f: &Fonts, info: &DeviceInfo, times: u64) -> u64 {
 
 /// Pull from `y0` to `y1` at x = 600 and keep the finger down.
 fn hold(app: &mut App, f: &Fonts, y0: f32, y1: f32) -> u64 {
-    app.touch(Touch::Down(600.0, y0), f, 0);
+    app.touch(Touch::Down(0, 600.0, y0), f, 0);
     for k in 1..=10u64 {
-        app.touch(Touch::Move(600.0, y0 + (y1 - y0) * k as f32 / 10.0), f, 40 * k);
+        app.touch(Touch::Move(0, 600.0, y0 + (y1 - y0) * k as f32 / 10.0), f, 40 * k);
     }
     400
 }
@@ -1462,11 +1475,11 @@ fn hold(app: &mut App, f: &Fonts, y0: f32, y1: f32) -> u64 {
 fn swipe_in(app: &mut App, f: &Fonts, info: &DeviceInfo, x: f32) -> u64 {
     let hits = &app.frame(f, info).hits;
     let (rx, ry) = hits.iter().find(|h| h.action == Action::Open(Screen::Reboot)).expect("the home page opens the reboot page").rect.centre();
-    app.touch(Touch::Down(rx, ry), f, 0);
-    app.touch(Touch::Up, f, 0);
-    app.touch(Touch::Down(3.0, 1300.0), f, 0);
+    app.touch(Touch::Down(0, rx, ry), f, 0);
+    app.touch(Touch::Up(0), f, 0);
+    app.touch(Touch::Down(0, 3.0, 1300.0), f, 0);
     for k in 1..=8u64 {
-        app.touch(Touch::Move(3.0 + (x - 3.0) * k as f32 / 8.0, 1300.0 + k as f32), f, 8 * k);
+        app.touch(Touch::Move(0, 3.0 + (x - 3.0) * k as f32 / 8.0, 1300.0 + k as f32), f, 8 * k);
     }
     64
 }
@@ -1962,18 +1975,18 @@ fn render_tablet(out: &Path, cfg: &DeviceConfig, fonts: &Fonts, lang: Lang, pane
         if hy > th as f32 - 120.0 && max_scroll > 0.0 {
             let drag = (hy - th as f32 * 0.55).clamp(240.0f32.min(max_scroll), max_scroll);
             let y0 = th as f32 * 0.75;
-            app.touch(Touch::Down(hx, y0), fonts, *now);
-            app.touch(Touch::Move(hx, y0 - drag), fonts, *now + 60);
+            app.touch(Touch::Down(0, hx, y0), fonts, *now);
+            app.touch(Touch::Move(0, hx, y0 - drag), fonts, *now + 60);
             *now += 500;
-            app.touch(Touch::Up, fonts, *now);
+            app.touch(Touch::Up(0), fonts, *now);
             hy -= drag;
             settle(app, &mut canvas, now);
         } else {
             app.compose(&mut canvas, fonts, &info, "19:50", *now);
         }
-        app.touch(Touch::Down(hx, hy), fonts, *now);
+        app.touch(Touch::Down(0, hx, hy), fonts, *now);
         *now += 20;
-        app.touch(Touch::Up, fonts, *now);
+        app.touch(Touch::Up(0), fonts, *now);
         settle(app, &mut canvas, now);
         if app.screen() != target {
             return Err(anyhow!("expected sidebar tap to open {target:?}, got {:?}", app.screen()));
@@ -2033,9 +2046,9 @@ fn render_tablet(out: &Path, cfg: &DeviceConfig, fonts: &Fonts, lang: Lang, pane
             .ok_or_else(|| anyhow!("missing Language row in Settings"))?
             .rect
             .centre();
-        app.touch(Touch::Down(sidebar_w as f32 + dx, dy), fonts, now);
+        app.touch(Touch::Down(0, sidebar_w as f32 + dx, dy), fonts, now);
         now += 20;
-        app.touch(Touch::Up, fonts, now);
+        app.touch(Touch::Up(0), fonts, now);
         settle(&mut app, &mut canvas, &mut now);
         if app.screen() != Screen::Language {
             return Err(anyhow!("expected detail tap to open Language, got {:?}", app.screen()));

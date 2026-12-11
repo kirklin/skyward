@@ -396,10 +396,10 @@ mod tests {
         let mut app = App::new(Screen::Home, W, H, PPD);
         tap(&mut app, &f, &i, Action::Open(Screen::Settings));
         app.frame(&f, &i);
-        app.touch(Touch::Down(700.0, 2400.0), &f, 0);
-        app.touch(Touch::Move(700.0, 2200.0), &f, 0);
-        app.touch(Touch::Move(700.0, 2100.0), &f, 0);
-        app.touch(Touch::Up, &f, 0);
+        app.touch(Touch::Down(0, 700.0, 2400.0), &f, 0);
+        app.touch(Touch::Move(0, 700.0, 2200.0), &f, 0);
+        app.touch(Touch::Move(0, 700.0, 2100.0), &f, 0);
+        app.touch(Touch::Up(0), &f, 0);
         assert_eq!(app.top().1, 300.0);
         tap_back(&mut app, &f, &i, 0);
         assert_eq!(app.screen(), Screen::Home);
@@ -477,9 +477,9 @@ mod tests {
         app.compose(&mut c, &f, &i, "12:00", 0);
         tap_at(&mut app, &f, &i, Action::Open(Screen::Mount), 1000);
         app.compose(&mut c, &f, &i, "12:00", 1000);
-        app.touch(Touch::Down(W as f32 / 2.0, H as f32 / 2.0), &f, 1030);
+        app.touch(Touch::Down(0, W as f32 / 2.0, H as f32 / 2.0), &f, 1030);
         assert!(app.turn.is_none(), "a finger brings it to rest");
-        app.touch(Touch::Up, &f, 1060);
+        app.touch(Touch::Up(0), &f, 1060);
 
         // A page rendered anew since it last showed is not drawn as it
         // stands: what replaces it shows at once.

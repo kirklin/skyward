@@ -608,7 +608,7 @@ mod tests {
         assert_eq!(app.state.confirm, 0.0);
         app.key(Key::Power, 6000);
         app.tick(6000 + SLIDE_MS);
-        app.touch(Touch::Down(W as f32 / 2.0, 200.0), &f, 6000 + SLIDE_MS);
+        app.touch(Touch::Down(0, W as f32 / 2.0, 200.0), &f, 6000 + SLIDE_MS);
         assert_eq!(app.state.confirm, 0.0, "a touch lets the knob go");
         assert!(app.key_up(Key::Power, 6000 + SLIDE_MS).is_empty(), "and the key comes up to nothing");
     }
@@ -737,13 +737,13 @@ mod tests {
         let mut c = Canvas::new(W, H);
         app.compose(&mut c, &f, &i, "12:00", 0);
         assert!(app.light(0.0).is_some(), "lit while the keys work the page");
-        app.touch(Touch::Down(W as f32 / 2.0, 200.0), &f, 0);
-        app.touch(Touch::Up, &f, 0);
+        app.touch(Touch::Down(0, W as f32 / 2.0, 200.0), &f, 0);
+        app.touch(Touch::Up(0), &f, 0);
         assert!(app.light(0.0).is_none(), "a touch puts the light out");
         press(&mut app, Key::VolumeDown, 0);
         assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::Open(Screen::About))), "the keys come back where they were");
-        app.touch(Touch::Down(W as f32 / 2.0, 200.0), &f, 0);
-        app.touch(Touch::Up, &f, 0);
+        app.touch(Touch::Down(0, W as f32 / 2.0, 200.0), &f, 0);
+        app.touch(Touch::Up(0), &f, 0);
         press(&mut app, Key::Power, 0);
         assert!(!app.display_on(), "with the light out, power turns the panel off");
         press(&mut app, Key::VolumeDown, 1000);

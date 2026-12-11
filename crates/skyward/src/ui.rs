@@ -38,7 +38,7 @@ use skyward_ui::app::{
     App, Asked, BackupAt, BackupEnd, BackupEntry, BackupRefusal, ClashChoice, Data, DownloadEnd, Effect, EraseStop, FileKind, FileOp,
     FileRow, FileTask, FsAction, FsRow, Have, Held, ItemEnd, ItemState, JobEnd, Keys, LeftOut, LeftOutWhy, Missing, MountFailure, Part,
     PartKind, PartStop, Place,
-    RenameRefused, Screen, Shot, SkywardEnd, SkywardStage, Target, UsbDrive, UsbLink, Wipe, DATA_OPENING, DATA_PARTITION, DOWNLOADS,
+    RenameRefused, Screen, Shot, SkywardEnd, SkywardStage, Target, Touch, UsbDrive, UsbLink, Wipe, DATA_OPENING, DATA_PARTITION, DOWNLOADS,
     INSTALL_UNFINISHED, USB_DRIVE,
 };
 use skyward_ui::fmt::TimeZone;
@@ -1698,18 +1698,12 @@ impl<'a> Pages<'a> {
         self.offer_storage(now)
     }
 
-    /// What time passing asks for: the motor's clicks and ticks, and the
+    /// What time passing asks for: the motor's clicks and ticks, what a key
+    /// of the on-screen keyboard held down types again and again, and the
     /// status bar's clock drawn again as its minute turns.
     fn tick(&mut self, now: u64) -> Result<()> {
-        for fx in self.app.tick(now) {
-            match fx {
-                Effect::Haptic => self.click()?,
-                // The power key held past its wait for volume down turns
-                // the screen off.
-                Effect::Ticks => self.ticks()?,
-                other => unreachable!("time passing asks for nothing but the motor, not {other:?}"),
-            }
-        }
+        let effects = self.app.tick(now);
+        self.carry_out(effects, now)?;
         self.read_clock()
     }
 
@@ -2563,17 +2557,30 @@ impl Pages<'_> {
                     skyward_sys::kmsg(&format!("asked on the recovery socket: {asked:?}"))?;
                     answer(asked, self.fastboot)
                 }
-                Incoming::Input(Event::Touch(t, at)) => self.app.touch(t, &self.fonts, at),
+                Incoming::Input(Event::Touch(t, at)) => {
+                    // A finger lands on the page as it now stands: one that
+                    // what came in before it changed is drawn first, so the
+                    // finger finds the control under it.
+                    if self.app.display_on() && matches!(t, Touch::Down(..)) {
+                        self.app.frame(&self.fonts, &self.info);
+                    }
+                    self.app.touch(t, &self.fonts, at)
+                }
                 Incoming::Input(Event::Key(k, true)) => self.app.key(k, now),
                 Incoming::Input(Event::Key(k, false)) => self.app.key_up(k, now),
             };
-            // What the pages ask for in answer to the work done goes on
-            // after it.
-            let mut queue = VecDeque::from(effects);
-            while let Some(fx) = queue.pop_front() {
-                eprintln!("effect {fx:?}");
-                queue.extend(self.effect(fx, now)?);
-            }
+            self.carry_out(effects, now)?;
+        }
+        Ok(())
+    }
+
+    /// Do what the pages ask for, in the order they ask; what they ask for
+    /// in answer to the work done goes on after it.
+    fn carry_out(&mut self, effects: Vec<Effect>, now: u64) -> Result<()> {
+        let mut queue = VecDeque::from(effects);
+        while let Some(fx) = queue.pop_front() {
+            eprintln!("effect {fx:?}");
+            queue.extend(self.effect(fx, now)?);
         }
         Ok(())
     }

@@ -507,13 +507,13 @@ mod tests {
         let (f, i) = (fonts(), info());
         let mut app = in_sdcard(&f, &i);
         let (x, y) = spot(&mut app, &f, &i, Action::OpenEntry(0));
-        app.touch(Touch::Down(x, y), &f, 1000);
+        app.touch(Touch::Down(0, x, y), &f, 1000);
         assert_eq!(app.deadline(1000), Some(1000 + LONG_PRESS_MS), "the press is timed");
         assert!(app.tick(1000 + LONG_PRESS_MS - 1).is_empty());
         assert_eq!(app.tick(1000 + LONG_PRESS_MS), vec![Effect::Haptic], "held long enough, it opens with a tap of the motor");
         assert_eq!(app.screen(), Screen::FileInfo);
         assert_eq!(app.state.file.as_ref().map(|e| e.name.as_str()), Some("DCIM"));
-        assert!(app.touch(Touch::Up, &f, 1500).is_empty(), "lifting does not open the folder as well");
+        assert!(app.touch(Touch::Up(0), &f, 1500).is_empty(), "lifting does not open the folder as well");
         assert_eq!(app.screen(), Screen::FileInfo);
     }
 
@@ -760,8 +760,8 @@ mod tests {
         assert_eq!(px(&c, x - t.m.dp(20.0), y), vec![243, 244, 247], "the root's capsule shows over the list");
         assert_eq!(tap_at(&mut app, &f, &i, Action::OpenAncestor(0), 3000), vec![Effect::ReadDir("/".into())]);
         // The strip's empty end covers the rows beneath it.
-        app.touch(Touch::Down(W as f32 - t.m.dp(40.0), y), &f, 4000);
-        assert!(app.touch(Touch::Up, &f, 4000).is_empty());
+        app.touch(Touch::Down(0, W as f32 - t.m.dp(40.0), y), &f, 4000);
+        assert!(app.touch(Touch::Up(0), &f, 4000).is_empty());
         assert_eq!(app.screen(), Screen::Files);
     }
 

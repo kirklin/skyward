@@ -16,8 +16,8 @@ use skyward_systems::{Named, Other, Overview, Who};
 use skyward_ui::app::{
     Action, Adding, App, Asked, BackupAt, BackupEnd, BackupEntry, BackupJob, BackupRefusal, Choice, Clip, Damage, Data, DownloadEnd,
     DownloadJob, EraseStop, Field, FileKind, FileOp, FileRow, FileTask, FolderRefused, FsAction, FsRow, Have, Held, Install, ItemEnd, JobEnd,
-    Key, Keys, LeftOut, LeftOutWhy, Missing, MountFailure, MountRow, Part, PartKind, PartStop, Pick, Place, Region, Screen, SkywardEnd,
-    SkywardJob, SkywardStage, Source, State,
+    Key, Keys, LeftOut, LeftOutWhy, LogSources, Missing, MountFailure, MountRow, Part, PartKind, PartStop, Pick, Place, Region, Screen,
+    SkywardEnd, SkywardJob, SkywardStage, Source, State,
     SystemChoice, SystemsWork, TermEnd, Touch, UsbDrive, UsbLink, SCREEN_OFF, listed,
 };
 use skyward_ui::app::NotUnlocked;
@@ -1091,7 +1091,7 @@ fn main() -> Result<()> {
         ("56-time-zones-light-russia", Screen::TimeZones(Region::Russia), false, &|_| {}),
         ("56-time-zones-light-asia", Screen::TimeZones(Region::Asia), false, &|_| {}),
         ("56-time-zones-light-oceania", Screen::TimeZones(Region::Oceania), false, &|_| {}),
-        ("57-logs-light", Screen::Logs, false, &|_| {}),
+        ("57-logs-light", Screen::Logs, false, &|app| app.set_log_sources(LogSources { system: true, kept: 2 })),
         ("113-update-light-waiting", Screen::Update, false, &|app| app.set_update(Standing::Waiting)),
         ("114-update-dark-merging", Screen::Update, true, &|app| app.set_update(Standing::Merging(0.37))),
         ("115-update-light-installed", Screen::Update, false, &|app| app.set_update(Standing::Installed(Slot::A))),

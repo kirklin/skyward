@@ -37,6 +37,33 @@ pub enum Switch {
     KeepBackups,
 }
 
+/// A log the logs page exports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Log {
+    /// The recovery's own, with what update_engine wrote while it last
+    /// installed an update and what the last install script wrote.
+    Recovery,
+    /// The kernel's messages since this start.
+    Kernel,
+    /// What the phone's own programs logged since this start, as logcat
+    /// reads it.
+    System,
+    /// What the kernel kept in memory across the last restart.
+    LastStart,
+}
+
+/// The logs the page lists, in its order.
+pub const LOGS: [Log; 4] = [Log::Recovery, Log::Kernel, Log::System, Log::LastStart];
+
+/// Which of the logs that are not always there the phone has now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LogSources {
+    /// logd runs, so logcat has the programs' log to read.
+    pub system: bool,
+    /// How many records the kernel kept across the last restart.
+    pub kept: usize,
+}
+
 /// How long the screen stays on with nothing touched, in milliseconds, in
 /// the order the page lists them; `None` keeps it on.
 pub const SCREEN_OFF: [Option<u64>; 7] = [Some(15_000), Some(30_000), Some(60_000), Some(120_000), Some(300_000), Some(600_000), None];
@@ -336,6 +363,15 @@ impl State {
 }
 
 impl App {
+    /// Which of the logs that are not always there the phone has now, as
+    /// [`Effect::ReadLogSources`] found.
+    pub fn set_log_sources(&mut self, sources: LogSources) {
+        if self.state.log_sources != sources {
+            self.state.log_sources = sources;
+            self.refresh();
+        }
+    }
+
     /// The installed system is set to the time zone the tz database names
     /// `name`: the clock keeps it while the system's zone is followed.
     pub fn set_system_zone(&mut self, name: &str) -> Result<()> {
@@ -542,7 +578,7 @@ mod tests {
     fn logs_are_exported_as_ticked_where_they_can_go() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Logs, W, H, PPD);
-        let both = Effect::ExportLogs { recovery: true, kernel: true, storage: false };
+        let both = Effect::ExportLogs { logs: vec![Log::Recovery, Log::Kernel], storage: false };
         assert_eq!(tap(&mut app, &f, &i, Action::ExportLogs), vec![both], "both, to the temporary folder, at first");
         tap(&mut app, &f, &i, Action::LogPart(0));
         tap(&mut app, &f, &i, Action::LogsTo(1));
@@ -550,9 +586,33 @@ mod tests {
         app.tick(1000);
         assert_eq!(app.deadline(1000), Some(TOAST_MS), "and says so");
         app.data_waiting(None);
-        assert_eq!(tap(&mut app, &f, &i, Action::ExportLogs), vec![Effect::ExportLogs { recovery: false, kernel: true, storage: true }]);
+        assert_eq!(tap(&mut app, &f, &i, Action::ExportLogs), vec![Effect::ExportLogs { logs: vec![Log::Kernel], storage: true }]);
         tap(&mut app, &f, &i, Action::LogPart(1));
         assert!(tap(&mut app, &f, &i, Action::ExportLogs).is_empty(), "nothing ticked, nothing saved");
+    }
+
+    #[test]
+    fn the_logs_page_offers_the_logs_the_phone_has_now() {
+        let (f, i) = (fonts(), info());
+        let mut app = opened(Screen::Advanced, &f, &i);
+        assert_eq!(tap(&mut app, &f, &i, Action::Open(Screen::Logs)), vec![Effect::ReadLogSources], "it asks which there are");
+        let offered = |app: &mut App| -> Vec<Action> {
+            app.frame(&f, &i).hits.iter().map(|h| h.action).filter(|a| matches!(a, Action::LogPart(_))).collect()
+        };
+        assert_eq!(offered(&mut app), [Action::LogPart(0), Action::LogPart(1)], "the recovery's and the kernel's are always there");
+        app.set_log_sources(LogSources { system: true, kept: 0 });
+        assert_eq!(offered(&mut app), [Action::LogPart(0), Action::LogPart(1), Action::LogPart(2)], "logd runs");
+        app.set_log_sources(LogSources { system: false, kept: 3 });
+        assert_eq!(offered(&mut app), [Action::LogPart(0), Action::LogPart(1), Action::LogPart(3)], "the kernel kept records");
+        let all_there = Effect::ExportLogs { logs: vec![Log::Recovery, Log::Kernel, Log::LastStart], storage: false };
+        assert_eq!(tap(&mut app, &f, &i, Action::ExportLogs), vec![all_there], "a log the phone has not is not exported, though ticked");
+        app.set_log_sources(LogSources { system: true, kept: 3 });
+        tap(&mut app, &f, &i, Action::LogPart(0));
+        tap(&mut app, &f, &i, Action::LogPart(1));
+        tap(&mut app, &f, &i, Action::LogPart(3));
+        assert_eq!(tap(&mut app, &f, &i, Action::ExportLogs), vec![Effect::ExportLogs { logs: vec![Log::System], storage: false }]);
+        app.set_log_sources(LogSources::default());
+        assert!(tap(&mut app, &f, &i, Action::ExportLogs).is_empty(), "nothing ticked of what there is, nothing saved");
     }
 
     /// Where a zone is in [`TIME_ZONES`], by its name in the tz database.

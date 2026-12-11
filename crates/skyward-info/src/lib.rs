@@ -7,7 +7,7 @@ use std::ffi::CStr;
 use std::fs;
 use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Mutex;
 
@@ -169,6 +169,128 @@ pub struct Boot {
     pub unlocked: Option<bool>,
     /// `androidboot.verifiedbootstate`: green, yellow, orange or red.
     pub verified: Option<String>,
+}
+
+/// The properties exported with the logs, of all the phone sets: how it
+/// started, what it is and what is installed on it. None tells one phone
+/// from the others of its model, as a serial number does.
+pub const REPORTED_PROPS: [&str; 31] = [
+    "ro.board.platform",
+    "ro.boot.bootdevice",
+    "ro.boot.bootreason",
+    "ro.boot.dynamic_partitions",
+    "ro.boot.flash.locked",
+    "ro.boot.hardware.sku",
+    "ro.boot.hwc",
+    "ro.boot.hwlevel",
+    "ro.boot.hwversion",
+    "ro.boot.product.hardware.sku",
+    "ro.boot.secureboot",
+    "ro.boot.slot_suffix",
+    "ro.boot.vbmeta.device_state",
+    "ro.boot.verifiedbootstate",
+    "ro.boot.veritymode",
+    "ro.bootloader",
+    "ro.bootmode",
+    "ro.build.ab_update",
+    "ro.build.fingerprint",
+    "ro.build.type",
+    "ro.build.version.incremental",
+    "ro.build.version.release",
+    "ro.build.version.sdk",
+    "ro.build.version.security_patch",
+    "ro.hardware",
+    "ro.product.device",
+    "ro.product.mod_device",
+    "ro.product.model",
+    "ro.product.name",
+    "sys.usb.config",
+    "sys.usb.state",
+];
+
+/// The properties init keeps the state of each service it runs in, which
+/// are exported besides.
+const SERVICES: &str = "init.svc.";
+
+/// The properties exported with the logs as the phone has them set, in the
+/// order of their names.
+pub fn reported_props() -> Vec<(String, String)> {
+    let mut set: Vec<(String, String)> = REPORTED_PROPS.iter().filter_map(|name| Some((name.to_string(), prop(name)?))).collect();
+    set.extend(skyward_sys::props(SERVICES));
+    set.sort();
+    set
+}
+
+impl DeviceInfo {
+    /// What a report of a fault is read with, as the text exported with the
+    /// logs: the recovery's version and what is known of the phone, one to
+    /// a line, then `props` as `getprop` prints them.
+    pub fn report(&self, props: &[(String, String)]) -> String {
+        let cpu = |c: Cpu| match c.max_khz {
+            Some(khz) => format!("{} cores, up to {khz} kHz", c.cores),
+            None => format!("{} cores", c.cores),
+        };
+        let storage = |s: Storage| match s.free {
+            Some(free) => format!("{} bytes, {free} free", s.total),
+            None => format!("{} bytes", s.total),
+        };
+        let facts = [
+            ("model", Some(self.model.clone())),
+            ("codename", Some(self.codename.clone())),
+            ("soc", self.soc.as_ref().map(|soc| soc.en.clone())),
+            ("cpu", self.cpu.map(cpu)),
+            ("ram", self.ram_kib.map(|kib| format!("{kib} KiB"))),
+            ("panel", self.panel.map(|(w, h)| format!("{w}x{h}"))),
+            ("system", self.os_version.clone()),
+            ("android", self.android.clone()),
+            ("security patch", self.security_patch.map(|p| format!("{:04}-{:02}-{:02}", p.year, p.month, p.day))),
+            ("kernel", self.kernel.clone()),
+            ("storage", self.storage.map(storage)),
+            ("battery", self.battery.as_ref().map(|b| format!("{}%, {:?}", b.level, b.charge))),
+            ("slot", self.slot.map(|slot| slot.letter().to_string())),
+            ("update", Some(format!("{:?}", self.snapshot))),
+            ("bootloader", self.boot.unlocked.map(|unlocked| if unlocked { "unlocked" } else { "locked" }.to_string())),
+            ("verified boot", self.boot.verified.clone()),
+        ];
+        let mut text = format!("Skyward {VERSION}\n");
+        for (name, value) in facts {
+            if let Some(value) = value {
+                text.push_str(&format!("{name}: {value}\n"));
+            }
+        }
+        if !props.is_empty() {
+            text.push('\n');
+        }
+        for (name, value) in props {
+            text.push_str(&format!("[{name}]: [{value}]\n"));
+        }
+        text
+    }
+}
+
+/// Where the kernel shows what it kept in memory across the last restart,
+/// once pstore is mounted there: its messages up to the restart, and what
+/// it wrote as it stopped.
+pub const PSTORE: &str = "/sys/fs/pstore";
+
+/// The records the kernel kept across the last restart, as `folder` shows
+/// them, in the order of their names; none where the kernel keeps none.
+pub fn kept_records(folder: &Path) -> Result<Vec<PathBuf>> {
+    let entries = match fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e).with_context(|| format!("list {}", folder.display())),
+    };
+    let mut records = Vec::new();
+    for entry in entries {
+        let entry = entry.with_context(|| format!("list {}", folder.display()))?;
+        let kind = entry.file_type().with_context(|| format!("look at {}", entry.path().display()))?;
+        if kind.is_file() {
+            records.push(entry.path());
+        }
+    }
+    records.sort();
+    Ok(records)
 }
 
 pub fn collect(cfg: &DeviceConfig) -> Result<DeviceInfo> {
@@ -513,6 +635,68 @@ mod tests {
         assert_eq!(cpulist("0").unwrap(), vec![0]);
         assert!(cpulist("3-1").is_err());
         assert!(cpulist("").is_err());
+    }
+
+    #[test]
+    fn a_report_tells_what_is_known_of_the_phone_and_then_the_properties() {
+        let info = DeviceInfo {
+            model: "Xiaomi 13 Ultra".into(),
+            codename: "ishtar".into(),
+            soc: None,
+            cpu: Some(Cpu { cores: 8, max_khz: Some(3_187_200) }),
+            ram_kib: Some(15_472_464),
+            panel: Some((1440, 3200)),
+            screen: Some(6.73),
+            os_version: Some("OS3.0.305.0.WMACNXM".into()),
+            android: Some("16".into()),
+            locale: Some("zh-CN".into()),
+            time_zone: Some("Asia/Shanghai".into()),
+            security_patch: Some(PatchLevel { year: 2026, month: 4, day: 1 }),
+            kernel: None,
+            storage: Some(Storage { total: 494_384_795_648, free: None }),
+            battery: None,
+            slot: Some(Slot::B),
+            snapshot: SnapshotState::Merging,
+            boot: Boot { unlocked: Some(true), verified: Some("orange".into()) },
+        };
+        let props = [("init.svc.logd".to_string(), "running".to_string()), ("ro.bootmode".to_string(), "recovery".to_string())];
+        let report = info.report(&props);
+        let lines: Vec<&str> = report.lines().collect();
+        assert_eq!(lines, [
+            &format!("Skyward {VERSION}"),
+            "model: Xiaomi 13 Ultra",
+            "codename: ishtar",
+            "cpu: 8 cores, up to 3187200 kHz",
+            "ram: 15472464 KiB",
+            "panel: 1440x3200",
+            "system: OS3.0.305.0.WMACNXM",
+            "android: 16",
+            "security patch: 2026-04-01",
+            "storage: 494384795648 bytes",
+            "slot: B",
+            "update: Merging",
+            "bootloader: unlocked",
+            "verified boot: orange",
+            "",
+            "[init.svc.logd]: [running]",
+            "[ro.bootmode]: [recovery]",
+        ]);
+        assert!(!info.report(&[]).contains("\n\n"), "with no properties, the phone's details alone");
+        let named: Vec<&str> = REPORTED_PROPS.into_iter().filter(|name| name.contains("serial")).collect();
+        assert!(named.is_empty(), "no property that tells one phone from another is exported");
+        assert!(REPORTED_PROPS.is_sorted(), "in the order they are exported in");
+    }
+
+    #[test]
+    fn the_records_the_kernel_kept_are_the_files_its_folder_shows() {
+        let at = tempfile::tempdir().unwrap();
+        assert!(kept_records(&at.path().join("pstore")).unwrap().is_empty(), "a kernel that keeps none shows no folder");
+        assert!(kept_records(at.path()).unwrap().is_empty(), "nothing kept across the last restart");
+        fs::write(at.path().join("dmesg-ramoops-0"), b"Kernel panic").unwrap();
+        fs::write(at.path().join("console-ramoops-0"), b"the messages up to the restart").unwrap();
+        fs::create_dir(at.path().join("folder")).unwrap();
+        let records = kept_records(at.path()).unwrap();
+        assert_eq!(records, [at.path().join("console-ramoops-0"), at.path().join("dmesg-ramoops-0")]);
     }
 
     #[test]

@@ -1,9 +1,9 @@
 use crate::app::{
     Action, BackupAt, BackupEnd, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
-    FileOp, FileTask, Fold, Folder, Frame, FsAction, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, Keys, LeftOut, LeftOutWhy, Menu,
-    Missing, Pick, Place, Region, Rows,
+    FileOp, FileTask, Fold, Folder, Frame, FsAction, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, Keys, LeftOut, LeftOutWhy, Log,
+    Menu, Missing, Pick, Place, Region, Rows,
     Screen, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, Target, UsbDrive, UsbLink, Wipe,
-    ADDABLE, BACKUP_PARTS, DATA_PART, DATA_PARTITION, DOWNLOADS, FASTBOOT_CHOICES, MEDIA_PART, SCREEN_OFF, TARGETS, TIME_ZONES, UTC, WIPES, installs, listed, starting,
+    ADDABLE, BACKUP_PARTS, DATA_PART, DATA_PARTITION, DOWNLOADS, FASTBOOT_CHOICES, LOGS, MEDIA_PART, SCREEN_OFF, TARGETS, TIME_ZONES, UTC, WIPES, installs, listed, starting,
 };
 use crate::canvas::Canvas;
 use crate::color::Rgba;
@@ -3365,15 +3365,26 @@ pub fn time_zones(cx: &Ctx, region: Region) -> Frame {
 /// Saving the logs, as a bug report asks for them.
 pub fn logs(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
-    let mut c = page(cx);
+    let mut c = long_page(cx);
     let mut out = Vec::new();
     let top = t.m.content_top;
     let y = widgets::section_first(&mut c, t, f, top, l.pick(texts::logs::CONTENTS));
-    let parts = widgets::list(&mut c, t, f, y, &[
-        Row::new(l.pick(texts::logs::RECOVERY_LOG)).subtitle(l.pick(texts::logs::RECOVERY_LOG_NOTE)).trail(Trail::Check(s.logs[0])),
-        Row::new(l.pick(texts::logs::KERNEL_LOG)).subtitle(l.pick(texts::logs::KERNEL_LOG_NOTE)).trail(Trail::Check(s.logs[1])),
-    ]);
-    out.extend(hits(&parts.rows, &[Action::LogPart(0), Action::LogPart(1)]));
+    let offered = s.logs_offered();
+    let mut rows = Vec::new();
+    let mut ticks = Vec::new();
+    for (k, log) in LOGS.iter().enumerate().filter(|(_, log)| offered.contains(log)) {
+        use texts::logs as said;
+        let (name, note) = match log {
+            Log::Recovery => (said::RECOVERY_LOG, said::RECOVERY_LOG_NOTE),
+            Log::Kernel => (said::KERNEL_LOG, said::KERNEL_LOG_NOTE),
+            Log::System => (said::SYSTEM_LOG, said::SYSTEM_LOG_NOTE),
+            Log::LastStart => (said::LAST_START_LOG, said::LAST_START_LOG_NOTE),
+        };
+        rows.push(Row::new(l.pick(name)).subtitle(l.pick(note)).trail(Trail::Check(s.logs[k])));
+        ticks.push(Action::LogPart(k));
+    }
+    let parts = widgets::list(&mut c, t, f, y, &rows);
+    out.extend(hits(&parts.rows, &ticks));
     let y = widgets::section(&mut c, t, f, parts.bottom, l.pick(texts::logs::SAVE_TO));
     let storage = l.pick(match cx.state.data.storage_open() {
         true => texts::logs::FOLDER,
@@ -3387,7 +3398,7 @@ pub fn logs(cx: &Ctx) -> Frame {
     let y = widgets::footnote(&mut c, t, f, places.bottom, l.pick(texts::logs::NOTE));
     let export = widgets::button(&mut c, t, f, y + t.m.dp(24.0), l.pick(texts::logs::EXPORT));
     out.push(Hit { rect: export, action: Action::ExportLogs });
-    Frame::new(t, c, out, l.pick(texts::page::LOGS), top)
+    Frame::new(t, fit(c, t, export.y + export.h), out, l.pick(texts::page::LOGS), top)
 }
 
 /// The words the licence gives for a program's notice, which every

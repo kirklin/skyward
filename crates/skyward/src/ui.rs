@@ -38,9 +38,9 @@ use skyward_sys::uevent;
 use skyward_systems::Who;
 use skyward_ui::app::{
     App, Asked, BackupAt, BackupEnd, BackupEntry, BackupRefusal, ClashChoice, Data, DownloadEnd, Effect, EraseStop, FileKind, FileOp,
-    FileRow, FileTask, FolderRefused, FsAction, FsRow, Have, Held, ItemEnd, ItemState, JobEnd, Keys, LeftOut, LeftOutWhy, Missing,
-    MountFailure, NotUnlocked, Part, PartKind, PartStop, Place, RenameRefused, Screen, Shot, SkywardEnd, SkywardStage, Target, Touch,
-    UsbDrive, UsbLink, Wipe, DATA_OPENING, DATA_PARTITION, DOWNLOADS, INSTALL_UNFINISHED, USB_DRIVE,
+    FileRow, FileTask, FolderRefused, FsAction, FsRow, Have, Held, ItemEnd, ItemState, JobEnd, Keys, LeftOut, LeftOutWhy, Log, LogSources,
+    Missing, MountFailure, NotUnlocked, Part, PartKind, PartStop, Place, RenameRefused, Screen, Shot, SkywardEnd, SkywardStage, Target,
+    Touch, UsbDrive, UsbLink, Wipe, DATA_OPENING, DATA_PARTITION, DOWNLOADS, INSTALL_UNFINISHED, USB_DRIVE,
 };
 use skyward_ui::fmt::TimeZone;
 use skyward_ui::settings::{Keeper, Kept};
@@ -360,34 +360,91 @@ fn in_place(place: Place, path: &str) -> PathBuf {
     }
 }
 
-/// Save the logs chosen into a folder of their own in `into`, named by when
-/// they were saved in the zone the settings chose: the recovery's own, with
+/// The program that reads what logd keeps of what programs log.
+const LOGCAT: &str = "/system/bin/logcat";
+
+/// The folder of an export that the records the kernel kept across the
+/// last restart go in, each under its own name.
+const KEPT_RECORDS: &str = "pstore";
+
+/// Which of the logs that are not always there the phone has now: the
+/// programs' own while logd runs for logcat to read, and the records the
+/// kernel kept across the last restart.
+fn log_sources() -> Result<LogSources> {
+    let system = skyward_sys::prop("init.svc.logd").as_deref() == Some("running") && Path::new(LOGCAT).exists();
+    Ok(LogSources { system, kept: kept_records()?.len() })
+}
+
+/// The records the kernel kept across the last restart, pstore mounted
+/// where it shows them if it is not yet: read-only, so that nothing done
+/// there erases one. None on a kernel that keeps none.
+fn kept_records() -> Result<Vec<PathBuf>> {
+    let at = Path::new(skyward_info::PSTORE);
+    if !at.is_dir() {
+        return Ok(Vec::new());
+    }
+    if !mount::is_mount_point(at)? {
+        mount::mount(Path::new("pstore"), at, "pstore", &["ro", "nodev", "noexec", "nosuid"].map(String::from))?;
+    }
+    skyward_info::kept_records(at)
+}
+
+/// What the phone's own programs logged since this start, as logcat prints
+/// it: each line with its date and the zone its time is in.
+fn logcat() -> Result<Vec<u8>> {
+    let out = std::process::Command::new(LOGCAT)
+        .args(["-d", "-b", "main,system,crash", "-v", "threadtime", "-v", "year", "-v", "zone"])
+        .output()
+        .with_context(|| format!("run {LOGCAT}"))?;
+    ensure!(out.status.success(), "{LOGCAT} ended with {}: {}", out.status, String::from_utf8_lossy(&out.stderr).trim());
+    Ok(out.stdout)
+}
+
+/// Save `logs` into a folder of their own in `into`, named by when they
+/// were saved in the zone the settings chose: the recovery's own, with
 /// what update_engine wrote while it last installed an update and what the
-/// last install script wrote, and the kernel's. Each file is owned as a
+/// last install script wrote; the kernel's; what the phone's own programs
+/// logged; and the records the kernel kept across the last restart. With
+/// them goes `device`, what is known of the phone. Each file is owned as a
 /// copy into the folder would be. Gives the folder.
-fn export_logs(recovery: bool, kernel: bool, into: &Path, zone: &TimeZone) -> Result<PathBuf> {
+fn export_logs(logs: &[Log], device: &str, into: &Path, zone: &TimeZone) -> Result<PathBuf> {
     let there = into.ancestors().find(|p| p.exists()).context("the root is always there")?;
     let ownership = ownership(there)?;
     let folder = into.join(skyward_ui::fmt::stamp(unix_now()?, zone));
     skyward_files::make_folders(&folder, ownership)?;
-    let save = |name: &str, contents: &[u8]| -> Result<()> {
+    let save = |name: &Path, contents: &[u8]| -> Result<()> {
         let path = folder.join(name);
         let mut file = skyward_files::make_file(&path, ownership)?;
         file.write_all(contents).with_context(|| format!("write {}", path.display()))?;
         file.sync_all().with_context(|| format!("write {}", path.display()))
     };
-    if recovery {
-        save("recovery.log", &fs::read(skyward_sys::LOG).with_context(|| format!("read {}", skyward_sys::LOG))?)?;
-        for (name, path) in [("update_engine.log", skyward_install::ENGINE_LOG), ("install-script.log", skyward_install::SCRIPT_LOG)] {
-            match fs::read(path) {
-                Ok(log) => save(name, &log)?,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e).with_context(|| format!("read {path}")),
+    save(Path::new("device.txt"), device.as_bytes())?;
+    for log in logs {
+        match log {
+            Log::Recovery => {
+                save(Path::new("recovery.log"), &fs::read(skyward_sys::LOG).with_context(|| format!("read {}", skyward_sys::LOG))?)?;
+                for (name, path) in [("update_engine.log", skyward_install::ENGINE_LOG), ("install-script.log", skyward_install::SCRIPT_LOG)] {
+                    match fs::read(path) {
+                        Ok(log) => save(Path::new(name), &log)?,
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(e) => return Err(e).with_context(|| format!("read {path}")),
+                    }
+                }
+            }
+            Log::Kernel => save(Path::new("kernel.log"), skyward_sys::kernel_log()?.as_bytes())?,
+            Log::System => save(Path::new("logcat.log"), &logcat()?)?,
+            Log::LastStart => {
+                let records = kept_records()?;
+                if !records.is_empty() {
+                    skyward_files::make_folders(&folder.join(KEPT_RECORDS), ownership)?;
+                }
+                for record in records {
+                    let name = record.file_name().context("a record has a name")?;
+                    let kept = fs::read(&record).with_context(|| format!("read {}", record.display()))?;
+                    save(&Path::new(KEPT_RECORDS).join(name), &kept)?;
+                }
             }
         }
-    }
-    if kernel {
-        save("kernel.log", skyward_sys::kernel_log()?.as_bytes())?;
     }
     Ok(folder)
 }
@@ -2857,16 +2914,26 @@ impl Pages<'_> {
             Effect::StopSkywardUpdate => self.skyward_updater.as_ref().context("Skyward is not being updated")?.stop(),
             // Logs that cannot be saved are the page's to report;
             // the recovery carries on.
-            Effect::ExportLogs { recovery, kernel, storage } => {
+            Effect::ExportLogs { logs, storage } => {
                 let into = match storage {
                     true => Path::new(skyward_crypto::data::SDCARD).join(STORAGE_LOGS),
                     false => PathBuf::from(TMP_LOGS),
                 };
-                match export_logs(recovery, kernel, &into, self.app.state.zone()) {
+                let device = self.info.report(&skyward_info::reported_props());
+                match export_logs(&logs, &device, &into, self.app.state.zone()) {
                     Ok(folder) => self.app.report(&skyward_ui::fmt::exported(self.app.state.lang, &folder.display().to_string()), now),
                     Err(e) => self.app.report(&skyward_ui::fmt::export_failed(self.app.state.lang, &format!("{e:#}")), now),
                 }
             }
+            // Logs that cannot be looked for are not offered, and the
+            // kernel log says why.
+            Effect::ReadLogSources => match log_sources() {
+                Ok(sources) => self.app.set_log_sources(sources),
+                Err(e) => {
+                    skyward_sys::kmsg(&format!("the logs the phone has besides its own and the kernel's were not found: {e:#}"))?;
+                    self.app.set_log_sources(LogSources::default());
+                }
+            },
             Effect::SetMode { path, mode } => {
                 let outcome = skyward_files::set_mode(Path::new(&path), mode).map_err(|e| format!("{e:#}"));
                 self.app.mode_set(mode, outcome, now);
@@ -3263,5 +3330,43 @@ impl Pages<'_> {
             (on, t) => unreachable!("the switch turned file transfer {on} while it was {}", t.is_some()),
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use skyward_ui::app::LOGS;
+
+    /// The names of what `folder` holds, in their order.
+    fn names_in(folder: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(folder).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn on_the_phone_an_export_holds_the_logs_chosen_and_what_is_known_of_the_phone() {
+        let into = Path::new(skyward_sys::RUN).join(format!("logs-test-{}", std::process::id()));
+        let sources = log_sources().unwrap();
+        assert!(sources.system, "logd runs beside the recovery");
+        let device = skyward_info::DeviceInfo::of_config(&DeviceConfig::load("/skyward/device.toml").unwrap(), None).report(&skyward_info::reported_props());
+        assert!(device.contains("[init.svc.logd]: [running]"), "the services init runs are told: {device}");
+        assert!(!device.contains(&skyward_sys::prop("ro.serialno").unwrap()), "and nothing that tells this phone from another");
+
+        let all = export_logs(&LOGS, &device, &into.join("all"), &TimeZone::UTC).unwrap();
+        assert_eq!(fs::read_to_string(all.join("device.txt")).unwrap(), device);
+        assert!(!fs::read(all.join("recovery.log")).unwrap().is_empty());
+        assert!(!fs::read(all.join("kernel.log")).unwrap().is_empty());
+        let logcat = fs::read_to_string(all.join("logcat.log")).unwrap();
+        assert!(logcat.starts_with("--------- beginning of "), "as logcat prints what logd keeps: {}", logcat.lines().next().unwrap_or_default());
+        match sources.kept {
+            0 => assert!(!all.join(KEPT_RECORDS).exists(), "a kernel that kept nothing leaves no folder"),
+            kept => assert_eq!(names_in(&all.join(KEPT_RECORDS)).len(), kept),
+        }
+
+        let one = export_logs(&[Log::Kernel], &device, &into.join("one"), &TimeZone::UTC).unwrap();
+        assert_eq!(names_in(&one), ["device.txt", "kernel.log"], "only what is chosen, with the phone's details");
+        fs::remove_dir_all(&into).unwrap();
     }
 }

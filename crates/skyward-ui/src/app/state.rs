@@ -103,8 +103,10 @@ pub struct State {
     pub restore: Option<(BackupEntry, [bool; 5])>,
     /// Backing up or restoring under way, or how it last ended.
     pub backup_job: Option<BackupJob>,
-    /// Which logs to export: the recovery's, the kernel's.
-    pub logs: [bool; 2],
+    /// Which logs to export, by place in [`LOGS`].
+    pub logs: [bool; LOGS.len()],
+    /// Which of the logs that are not always there the phone has now.
+    pub log_sources: LogSources,
     /// Where the logs go: 0 for the temporary folder, 1 for internal
     /// storage.
     pub logs_to: usize,
@@ -281,7 +283,8 @@ impl Default for State {
             backups: Vec::new(),
             restore: None,
             backup_job: None,
-            logs: [true, true],
+            logs: [true; LOGS.len()],
+            log_sources: LogSources::default(),
             logs_to: 0,
             boot_slots: None,
             next_slot: None,
@@ -351,6 +354,23 @@ impl State {
     /// and the wipe page's switch keeps them.
     pub fn keeps_backups(&self) -> bool {
         self.keep_backups && self.storage_backups().0 > 0
+    }
+
+    /// The logs the page offers: the recovery's and the kernel's always,
+    /// the others where the phone has them now.
+    pub fn logs_offered(&self) -> Vec<Log> {
+        let there = |log: &Log| match log {
+            Log::Recovery | Log::Kernel => true,
+            Log::System => self.log_sources.system,
+            Log::LastStart => self.log_sources.kept > 0,
+        };
+        LOGS.into_iter().filter(there).collect()
+    }
+
+    /// The logs an export takes: those offered that are ticked.
+    pub fn logs_chosen(&self) -> Vec<Log> {
+        let ticked = |log: &Log| LOGS.iter().zip(self.logs).any(|(l, on)| l == log && on);
+        self.logs_offered().into_iter().filter(ticked).collect()
     }
 
     /// The keys of the on-screen keyboard fingers hold down.

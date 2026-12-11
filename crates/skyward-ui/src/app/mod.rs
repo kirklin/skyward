@@ -297,7 +297,7 @@ pub enum Action {
     RestorePart(usize),
     /// Stop backing up, or checking a backup before it is restored.
     StopBackup,
-    /// Tick or untick a log to export: the recovery's, the kernel's.
+    /// Tick or untick a log to export, by its place in [`LOGS`].
     LogPart(usize),
     /// Save the logs to the temporary folder, or to internal storage.
     LogsTo(usize),
@@ -603,10 +603,13 @@ pub enum Effect {
     /// making the data partition afresh as another filesystem is a factory
     /// reset, which tells as erasing tells.
     Filesystem { name: String, action: FsAction },
-    /// Save the logs chosen, the recovery's own and the kernel's, into a
+    /// Save the logs chosen, with what is known of the phone, into a
     /// folder of their own in internal storage or the temporary folder,
     /// saying where with [`App::report`].
-    ExportLogs { recovery: bool, kernel: bool, storage: bool },
+    ExportLogs { logs: Vec<Log>, storage: bool },
+    /// Look which of the logs that are not always there the phone has
+    /// now, telling with [`App::set_log_sources`].
+    ReadLogSources,
     /// Back up the parts ticked, by their place in [`BACKUP_PARTS`], into
     /// a folder of their own in `place`, telling how it goes with
     /// [`App::backup_started`], [`App::backup_plan`], [`App::backup_at`]

@@ -53,6 +53,19 @@ pub enum SkywardEnd {
 
 impl App {
     /// What GitHub answered of Skyward's newest release.
+    /// GitHub's answer of who contributed, when it could be asked:
+    /// the list the credits page then shows. A failure keeps the local one.
+    pub fn contributors_loaded(&mut self, answer: Result<Vec<skyward_net::github::Contributor>, String>) {
+        if let Ok(people) = answer
+            && !people.is_empty()
+        {
+            self.state.contributors = people;
+        }
+        if self.screen() == Screen::Credits {
+            self.refresh();
+        }
+    }
+
     pub fn skyward_checked(&mut self, answer: Result<Newest, Unanswered>) {
         self.state.skyward_check = match answer {
             Ok(newest) => SkywardCheck::Answered(newest),

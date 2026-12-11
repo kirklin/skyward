@@ -288,6 +288,89 @@ impl App {
         self.show_folder(Screen::Files, folder, files, listed);
     }
 
+    /// Show what a zip holds. The entries become a tree of the directories
+    /// they name, so a folder inside it can be opened without taking a
+    /// single file out of the archive.
+    pub fn set_archive(&mut self, path: String, entries: Vec<(String, u64, bool)>, listed: i64) {
+        use std::collections::BTreeMap;
+
+        let split = |full: &str| match full.rsplit_once('/') {
+            Some((parent, name)) => (parent.to_string(), name.to_string()),
+            None => (String::new(), full.to_string()),
+        };
+        let mut tree: BTreeMap<String, Vec<(String, u64, bool)>> = BTreeMap::new();
+        tree.insert(String::new(), Vec::new());
+        for (full, size, folder) in entries {
+            let clean = full.trim_end_matches('/').to_string();
+            let (parent, name) = split(&clean);
+            tree.entry(parent).or_default().push((name, size, folder || full.ends_with('/')));
+            let mut walked = String::new();
+            for part in clean.split('/') {
+                if part.is_empty() {
+                    continue;
+                }
+                walked = if walked.is_empty() { part.to_string() } else { format!("{walked}/{part}") };
+                tree.entry(walked.clone()).or_default();
+            }
+        }
+        // A directory named only by the files inside it still has a row.
+        let dirs: Vec<String> = tree.keys().filter(|dir| !dir.is_empty()).cloned().collect();
+        for dir in dirs {
+            let (parent, name) = split(&dir);
+            let items = tree.entry(parent).or_default();
+            if !items.iter().any(|(named, _, folder)| *folder && named == &name) {
+                items.push((name, 0, true));
+            }
+        }
+        for items in tree.values_mut() {
+            items.sort_by(|a, b| a.0.cmp(&b.0));
+        }
+        self.state.archive_root = path.clone();
+        self.state.archive_name = crate::app::file_name(&path).unwrap_or(path);
+        self.state.archive.listed = listed;
+        self.state.archive_dir = String::new();
+        self.state.archive_tree = tree;
+        self.show_archive_dir();
+        self.open(Screen::Archive);
+        self.refresh();
+    }
+
+    /// Put the directory `dir` of the zip on the archive page, keeping how
+    /// far the directory left was scrolled for the way back.
+    pub(super) fn archive_to(&mut self, dir: &str) -> Vec<Effect> {
+        if !self.state.archive_tree.contains_key(dir) {
+            return Vec::new();
+        }
+        let scroll = self.top().1;
+        self.state.archive.leave(scroll);
+        self.state.archive_dir = dir.to_string();
+        self.show_archive_dir();
+        Vec::new()
+    }
+
+    /// Build the folder the archive page shows from the tree and directory
+    /// it now holds.
+    fn show_archive_dir(&mut self) {
+        let dir = self.state.archive_dir.clone();
+        let listed = self.state.archive.listed;
+        let root = self.state.archive_root.clone();
+        let rows = self.state.archive_tree.get(&dir).cloned().unwrap_or_default();
+        let rows = rows
+            .into_iter()
+            .map(|(name, size, folder)| FileRow {
+                name,
+                kind: if folder { FileKind::Folder { items: None } } else { FileKind::File },
+                size,
+                modified: listed,
+                mode: 0,
+                uid: 0,
+                gid: 0,
+            })
+            .collect();
+        let path = if dir.is_empty() { root } else { format!("{root}/{dir}") };
+        self.show_folder(Screen::Archive, path, Ok(rows), listed);
+    }
+
     /// The runtime listed a folder of `place` at `listed`, its path from
     /// the place's top, or could not: it becomes the folder shown to choose
     /// a file to install in, with what it holds that may be installed.
@@ -347,7 +430,10 @@ impl App {
             let name = came_from.map(|c| c.as_os_str().to_string_lossy().into_owned());
             let k = name.and_then(|name| files.as_ref().ok()?.iter().position(|e| e.name == name));
             let row = if screen == Screen::Files { Action::OpenEntry } else { Action::ChooseEntry };
+            // A row of what a zip holds is there to be read, so nothing on
+            // the page takes the keys.
             self.top_mut().2 = match k {
+                _ if screen == Screen::Archive => Focus::Unset,
                 Some(k) => Focus::On(Spot { stop: Stop::Hit(row(k)), group: Group::Page, rect: Rect::new(0.0, 0.0, 0.0, 0.0) }),
                 None => Focus::Unset,
             };
@@ -380,6 +466,215 @@ mod tests {
     use super::*;
     use crate::app::testing::*;
     use skyward_install::Failure;
+
+    #[test]
+    fn a_picture_opens_on_the_page_kept_for_one_unless_a_module_takes_it() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Advanced, W, H, PPD);
+        tap(&mut app, &f, &i, Action::Open(Screen::Files));
+        app.set_files("/sdcard".into(), Ok(vec![entry("a.png", FileKind::File)]), LISTED);
+
+        // No module: a picture opens on the page the manager keeps for one,
+        // which reads it with no module in between.
+        let fx = tap(&mut app, &f, &i, Action::OpenEntry(0));
+        assert_eq!(fx, vec![Effect::OpenPicture("/sdcard/a.png".into())], "read by the manager itself");
+        // The page opens when the runtime has read the picture; here only
+        // the ask is checked.
+        assert_eq!(app.screen(), Screen::Files);
+
+        // A module that says it opens pictures, and is on.
+        let manifest = skyward_addon::Manifest {
+            id: "view".into(),
+            supervise: skyward_addon::Supervise::default(),
+            topics: Vec::new(),
+            fps: 0,
+            name: "Picture viewer".into(),
+            description: String::new(),
+            version: String::new(),
+            rootfs: None,
+            api_version: skyward_addon::API_VERSION,
+            capabilities: vec!["open:picture".into()],
+            config: vec![],
+            access: skyward_addon::Access::Readonly,
+            entry: "view".into(),
+            interactive: false,
+            ui: None,
+            hooks: Vec::new(),
+            depends: Vec::new(),
+            calls: Vec::new(),
+            services: Vec::new(),
+            limits: skyward_addon::Limits::default(),
+            block: Vec::new(),
+            author: String::new(),
+            license: String::new(),
+        };
+        app.key(crate::app::Key::Back, 0); // back to the folder
+        app.set_addons(vec![skyward_addon::Found {
+            at: "/system/skyward/module/view".into(),
+            manifest: Some(manifest),
+            state: skyward_addon::State::Ready,
+            builtin: true,
+        }]);
+        app.set_files("/sdcard".into(), Ok(vec![entry("a.png", FileKind::File)]), LISTED);
+        let fx = tap(&mut app, &f, &i, Action::OpenEntry(0));
+        assert_eq!(fx, vec![Effect::RunModule { id: "view".into(), args: vec!["/sdcard/a.png".into()] }]);
+        assert_eq!(app.screen(), Screen::Module);
+
+        // Turned off, the module is as if it were not there, and the
+        // manager reads the picture itself.
+        app.key(crate::app::Key::Back, 0); // from the module back to the folder
+        app.state.addons_off.insert("view".into());
+        app.set_files("/sdcard".into(), Ok(vec![entry("a.png", FileKind::File)]), LISTED);
+        let fx = tap(&mut app, &f, &i, Action::OpenEntry(0));
+        assert_eq!(fx, vec![Effect::OpenPicture("/sdcard/a.png".into())], "a module off leaves the manager's own reader");
+    }
+
+    #[test]
+    fn a_module_is_held_on_the_list_for_its_actions_and_typed_on_its_page() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        let manifest = skyward_addon::Manifest {
+            id: "download".into(),
+            supervise: skyward_addon::Supervise::default(),
+            topics: Vec::new(),
+            fps: 0,
+            name: "Link downloader".into(),
+            description: String::new(),
+            version: String::new(),
+            rootfs: None,
+            api_version: skyward_addon::API_VERSION,
+            capabilities: vec!["download".into()],
+            config: vec![skyward_addon::ConfigField {
+                key: "url".into(),
+                label: "Address".into(),
+                ..Default::default()
+            }],
+            access: skyward_addon::Access::Data,
+            entry: "download".into(),
+            interactive: false,
+            ui: None,
+            hooks: Vec::new(),
+            depends: Vec::new(),
+            calls: Vec::new(),
+            services: Vec::new(),
+            limits: skyward_addon::Limits::default(),
+            block: Vec::new(),
+            author: String::new(),
+            license: String::new(),
+        };
+        app.set_addons(vec![skyward_addon::Found {
+            at: "/system/skyward/module/download".into(),
+            manifest: Some(manifest),
+            state: skyward_addon::State::Ready,
+            builtin: true,
+        }]);
+        app.state.data = crate::app::Data::Open;
+        tap(&mut app, &f, &i, Action::Open(Screen::Modules));
+
+        // Holding the row on the list opens what can be done with the
+        // module, right there on the list rather than on its own page.
+        let (x, y) = spot(&mut app, &f, &i, Action::OpenModule(0));
+        app.touch(Touch::Down(x, y), &f, 1000);
+        assert_eq!(app.deadline(1000), Some(1090), "the row darkens first");
+        assert!(app.tick(1000 + LONG_PRESS_MS - 1).is_empty());
+        assert_eq!(app.tick(1000 + LONG_PRESS_MS), vec![Effect::Haptic], "held long enough, it opens with a tap of the motor");
+        assert!(app.state.module_menu, "the menu is open");
+        assert_eq!(app.screen(), Screen::Modules, "the menu stays on the list");
+        assert!(app.touch(Touch::Up, &f, 1500).is_empty(), "lifting does not open the module as well");
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().any(|h| h.action == Action::ToggleModule), "the menu turns the module on or off");
+        assert!(frame.hits.iter().all(|h| h.action != Action::AskDelete), "a built-in module cannot be deleted");
+
+        // Tapping the module opens its page, where its setting is already
+        // there to type into: no separate settings page.
+        tap(&mut app, &f, &i, Action::CloseModuleMenu);
+        tap(&mut app, &f, &i, Action::OpenModule(0));
+        assert_eq!(app.screen(), Screen::Module);
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().any(|h| h.action == Action::TypeConfig(0)), "the setting is on the module's page");
+        assert!(frame.hits.iter().all(|h| h.action != Action::ModuleMenu(0) && h.action != Action::ToggleModule), "nothing to hold on the module's page");
+
+        tap(&mut app, &f, &i, Action::TypeConfig(0));
+        tap(&mut app, &f, &i, Action::Type(Cap::Char('h')));
+        tap(&mut app, &f, &i, Action::Type(Cap::Char('i')));
+        assert_eq!(app.state.addons_values.get("download").and_then(|v| v.get("url")).map(String::as_str), Some("hi"), "what was typed is kept under the module and setting");
+        tap(&mut app, &f, &i, Action::Type(Cap::Enter));
+        assert!(app.state.config_field.is_none(), "return folds the keyboard away");
+        assert_eq!(app.screen(), Screen::Module, "still on the module's page");
+
+        // The button that runs it is on the page what was typed on: no
+        // going back to the list to open the module again.
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().any(|h| h.action == Action::RunModuleShown), "the page runs the module itself");
+        assert_eq!(tap(&mut app, &f, &i, Action::RunModuleShown), vec![Effect::RunModule { id: "download".into(), args: Vec::new() }], "what was typed is what runs");
+        app.state.module_runs.insert("download".into(), ModuleRun::default());
+        app.module_line("download", "saved to /sdcard/Skyward/downloads/a.zip".into());
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().any(|h| h.action == Action::StopModuleShown), "while it runs, it can be stopped from here");
+        assert_eq!(tap(&mut app, &f, &i, Action::StopModuleShown), vec![Effect::StopModule]);
+    }
+
+    #[test]
+    fn a_module_that_draws_its_own_page_is_opened_from_the_list_and_set_up_from_its_row() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        let manifest = skyward_addon::Manifest {
+            id: "paint".into(),
+            supervise: skyward_addon::Supervise::default(),
+            topics: Vec::new(),
+            fps: 0,
+            name: "Touch paint".into(),
+            description: String::new(),
+            version: String::new(),
+            rootfs: None,
+            api_version: skyward_addon::API_VERSION,
+            capabilities: vec![],
+            config: vec![skyward_addon::ConfigField {
+                key: "colour".into(),
+                label: "Colour".into(),
+                default: "white".into(),
+                ..Default::default()
+            }],
+            access: skyward_addon::Access::Readonly,
+            entry: "paint".into(),
+            interactive: true,
+            ui: Some(skyward_addon::Page::Own),
+            hooks: Vec::new(),
+            depends: Vec::new(),
+            calls: Vec::new(),
+            services: Vec::new(),
+            limits: skyward_addon::Limits::default(),
+            block: Vec::new(),
+            author: String::new(),
+            license: String::new(),
+        };
+        app.set_addons(vec![skyward_addon::Found {
+            at: "/system/skyward/module/paint".into(),
+            manifest: Some(manifest),
+            state: skyward_addon::State::Ready,
+            builtin: true,
+        }]);
+        app.state.data = crate::app::Data::Open;
+        tap(&mut app, &f, &i, Action::Open(Screen::Modules));
+
+        // The page of the ones that can be opened comes first: what the
+        // module draws is opened from there, and runs as it opens.
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().any(|h| h.action == Action::LaunchModule(0)), "the module is offered to open");
+        assert_eq!(tap(&mut app, &f, &i, Action::LaunchModule(0)), vec![Effect::RunModule { id: "paint".into(), args: Vec::new() }]);
+        assert_eq!(app.screen(), Screen::Module);
+        assert!(!app.state.module_edit);
+
+        // Its row in the list sets it up instead: the settings it declared,
+        // and the button that runs it, with no page of its own drawn yet.
+        app.key(Key::Back, 0);
+        tap(&mut app, &f, &i, Action::OpenModule(0));
+        assert_eq!(app.screen(), Screen::Module);
+        assert!(app.state.module_edit, "the row opens the module to be set up");
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().any(|h| h.action == Action::TypeConfig(0)), "its setting is there to type into");
+        assert!(frame.hits.iter().any(|h| h.action == Action::RunModuleShown), "and the button that runs it");
+    }
 
     #[test]
     fn the_file_manager_walks_folders_and_back_up_to_the_root() {
@@ -563,15 +858,11 @@ mod tests {
     }
 
     #[test]
-    fn a_package_or_an_image_opened_in_the_file_manager_installs_and_another_is_chosen_there() {
+    fn a_zip_opened_in_the_file_manager_is_listed_and_an_image_installs() {
         let (f, i) = (fonts(), info());
         let mut app = in_sdcard(&f, &i);
-        assert_eq!(tap(&mut app, &f, &i, Action::OpenEntry(1)), vec![Effect::InstallPath("/sdcard/a.zip".into())]);
-        assert_eq!((app.screen(), app.state.source), (Screen::Installing, Source::Opened { drive: false }));
-        assert_eq!(app.state.package_name.as_deref(), Some("a.zip"), "the page names the file");
-        app.install(Event::Finished(Outcome::Refused(Refusal::Unknown)), 0);
-        tap_at(&mut app, &f, &i, Action::Back, 1000);
-        assert_eq!((app.screen(), &app.state.install), (Screen::Files, &Install::Idle), "another file is chosen where this one was");
+        assert_eq!(tap(&mut app, &f, &i, Action::OpenEntry(1)), vec![Effect::OpenZip("/sdcard/a.zip".into())], "a zip is listed, not taken out");
+        assert_eq!(app.screen(), Screen::Files, "the page of what it holds is drawn once the runtime lists it");
         let drive = format!("{USB_DRIVE}/ROMs");
         app.set_files(drive.clone(), Ok(vec![entry("boot.img", FileKind::File)]), LISTED);
         assert_eq!(tap_at(&mut app, &f, &i, Action::OpenEntry(0), 2000), vec![Effect::InstallPath(format!("{drive}/boot.img"))]);
@@ -582,12 +873,31 @@ mod tests {
     fn a_file_opened_as_an_install_ends_waits_for_it() {
         let (f, i) = (fonts(), info());
         let mut app = in_sdcard(&f, &i);
+        app.set_files("/sdcard".into(), Ok(vec![entry("DCIM", folder(2)), entry("boot.img", FileKind::File)]), LISTED);
         tap(&mut app, &f, &i, Action::OpenEntry(1));
         app.install(Event::Image { kind: ImageKind::Dtbo, size: 1 << 20, partitions: slotted(&["dtbo"]) }, 0);
         assert_eq!(app.key(Key::Back, 1000), vec![Effect::Cancel]);
         assert_eq!(app.screen(), Screen::Files);
         assert!(tap_at(&mut app, &f, &i, Action::OpenEntry(1), 2000).is_empty());
         assert_eq!(toast(&app), Some("上一次安装尚未结束，请稍后再试"));
+    }
+
+    #[test]
+    fn a_zip_listed_for_preview_keeps_its_entries_and_back_returns_to_the_folder() {
+        let (f, i) = (fonts(), info());
+        let mut app = in_sdcard(&f, &i);
+        app.set_archive("/sdcard/a.zip".into(), vec![("res/".into(), 0, true), ("res/a.txt".into(), 12, false)], LISTED);
+        assert_eq!(app.screen(), Screen::Archive);
+        assert_eq!(app.state.archive.path, "/sdcard/a.zip");
+        assert_eq!(app.frame(&f, &i).title, "a.zip");
+        assert_eq!(app.state.archive.entries.as_ref().map(|e| e.len()), Ok(1));
+        assert_eq!(tap(&mut app, &f, &i, Action::ArchiveEntry(0)), Vec::new());
+        assert_eq!(app.state.archive_dir, "res");
+        assert_eq!(app.state.archive.entries.as_ref().map(|e| e[0].name.as_str()), Ok("a.txt"));
+        app.key(Key::Back, 1000);
+        assert_eq!(app.state.archive_dir, "", "back from a folder inside the zip stays in it");
+        app.key(Key::Back, 1000);
+        assert_eq!(app.screen(), Screen::Files, "back from the zip's top is the folder it was opened from");
     }
 
     #[test]
@@ -638,7 +948,7 @@ mod tests {
         app.compose(&mut c, &f, &i, "12:00", 0);
         app.file_job_ended(JobEnd::Stopped, 0);
         app.compose(&mut c, &f, &i, "12:00", 16);
-        assert_eq!(app.titles.as_ref().map(|((title, _), _, _)| *title), Some("复制未完成"));
+        assert_eq!(app.titles.as_ref().map(|((title, _), _, _)| title.as_str()), Some("复制未完成"));
     }
 
     #[test]
@@ -665,9 +975,8 @@ mod tests {
         app.compose(&mut c, &f, &i, "12:00", 2000);
         assert!(app.drawn.len() < 40, "only the rows near the screen are kept drawn: {}", app.drawn.len());
         assert!(app.drawn.iter().any(|(k, _)| *k == 4999), "the last row shows");
-        tap_at(&mut app, &f, &i, Action::OpenEntry(4999), 3000);
-        assert_eq!(app.screen(), Screen::FileInfo);
-        assert_eq!(app.state.file.as_ref().map(|e| e.name.as_str()), Some("IMG_04999.jpg"));
+        let fx = tap_at(&mut app, &f, &i, Action::OpenEntry(4999), 3000);
+        assert_eq!(fx, vec![Effect::OpenPicture("/sdcard/DCIM/Camera/IMG_04999.jpg".into())], "a picture is read by the manager");
     }
 
     #[test]
@@ -764,5 +1073,120 @@ mod tests {
         assert_eq!(app.key(Key::Back, 6000), vec![Effect::ReadDir("/".into())]);
         app.set_files("/".into(), Ok(folders), LISTED);
         assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::OpenEntry(40))), "back up, the folder left is lit");
+    }
+
+    #[test]
+    fn a_page_a_module_declares_is_laid_out_and_answers_in_the_order_it_draws() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        let manifest = skyward_addon::Manifest {
+            id: "tool".into(),
+            supervise: skyward_addon::Supervise::default(),
+            topics: Vec::new(),
+            fps: 0,
+            name: "Tool".into(),
+            description: String::new(),
+            version: String::new(),
+            rootfs: None,
+            api_version: skyward_addon::API_VERSION,
+            capabilities: Vec::new(),
+            config: Vec::new(),
+            access: skyward_addon::Access::Readonly,
+            entry: "tool".into(),
+            interactive: false,
+            ui: Some(skyward_addon::Page::Skyward),
+            hooks: Vec::new(),
+            depends: Vec::new(),
+            calls: Vec::new(),
+            services: Vec::new(),
+            limits: skyward_addon::Limits::default(),
+            block: Vec::new(),
+            author: String::new(),
+            license: String::new(),
+        };
+        app.set_addons(vec![skyward_addon::Found {
+            at: "/system/skyward/module/tool".into(),
+            manifest: Some(manifest),
+            state: skyward_addon::State::Ready,
+            builtin: true,
+        }]);
+        app.state.module_open = Some(0);
+        app.open(Screen::Module);
+        app.module_started("tool");
+        let page = skyward_addon::page::Page::parse(
+            r#"{"nodes":[
+                {"kind":"section","label":"Work"},
+                {"kind":"rows","items":[{"title":"Open","trail":"arrow","action":"open"},{"title":"Read only","trail":"text:9 MiB"}]},
+                {"kind":"progress","title":"Fetching","detail":"3 of 9","done":0.33},
+                {"kind":"button","label":"Start","action":"start"}
+            ]}"#,
+        )
+        .unwrap();
+        app.module_page("tool", page.clone());
+        let frame = app.frame(&f, &i);
+        // What the page answers by, read back the way the page reads it: a
+        // touch comes back as a place among these words.
+        let answered: Vec<String> = frame
+            .hits
+            .iter()
+            .filter_map(|hit| match hit.action {
+                Action::ModuleAct(at) => Some(page.actions()[at].to_string()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(answered, vec!["open", "start"], "a row without one answers nothing");
+    }
+
+    #[test]
+    fn what_two_modules_said_is_kept_apart() {
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        let manifest = |id: &str| skyward_addon::Manifest {
+            id: id.into(),
+            supervise: skyward_addon::Supervise::default(),
+            topics: Vec::new(),
+            fps: 0,
+            name: id.into(),
+            description: String::new(),
+            version: String::new(),
+            rootfs: None,
+            api_version: skyward_addon::API_VERSION,
+            capabilities: Vec::new(),
+            config: Vec::new(),
+            access: skyward_addon::Access::Readonly,
+            entry: id.into(),
+            interactive: false,
+            ui: None,
+            hooks: Vec::new(),
+            depends: Vec::new(),
+            calls: Vec::new(),
+            services: Vec::new(),
+            limits: skyward_addon::Limits::default(),
+            block: Vec::new(),
+            author: String::new(),
+            license: String::new(),
+        };
+        let found = |id: &str| skyward_addon::Found {
+            at: format!("/system/skyward/module/{id}").into(),
+            manifest: Some(manifest(id)),
+            state: skyward_addon::State::Ready,
+            builtin: true,
+        };
+        app.set_addons(vec![found("first"), found("second")]);
+
+        // Both run at once, as one being a download and the other a tool
+        // means they must.
+        app.module_started("first");
+        app.module_started("second");
+        app.module_line("first", "one".into());
+        app.module_line("second", "two".into());
+        assert_eq!(app.state.run_of("first").unwrap().lines, vec!["one".to_string()]);
+        assert_eq!(app.state.run_of("second").unwrap().lines, vec!["two".to_string()]);
+
+        app.module_ended("second", Some(0));
+        assert!(app.state.run_of("second").unwrap().ended.is_some(), "the one that ended says so");
+        assert!(
+            app.state.run_of("first").unwrap().ended.is_none(),
+            "and the one still running is left running"
+        );
     }
 }

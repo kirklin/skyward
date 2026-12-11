@@ -2,11 +2,14 @@
 resolver = "3"
 members = [
     "crates/skyward",
+    "crates/skyward-addon",
+    "crates/skyward-addon-api",
     "crates/skyward-config",
     "crates/skyward-binder",
     "crates/skyward-backup",
     "crates/skyward-block",
     "crates/skyward-vab",
+    "crates/skyward-ksu",
     "crates/skyward-modules",
     "crates/skyward-omapi",
     "crates/skyward-programs",
@@ -23,6 +26,7 @@ members = [
     "crates/skyward-lp",
     "crates/skyward-bootimg",
     "crates/skyward-systems",
+    "crates/skyward-tools",
     "crates/skyward-system-init",
 ]
 

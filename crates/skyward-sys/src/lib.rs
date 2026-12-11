@@ -169,10 +169,99 @@ impl Power {
             Power::Off => "shutdown,",
         }
     }
+
+    /// The argument a kernel restart takes to land on this target: the part
+    /// of `sys.powerctl` after `reboot,`. An ordinary restart needs none.
+    #[cfg(target_os = "android")]
+    fn restart_argument(self) -> Option<&'static str> {
+        match self {
+            Power::System => None,
+            Power::Recovery => Some("recovery"),
+            Power::Fastboot => Some("fastboot"),
+            Power::Bootloader => Some("bootloader"),
+            Power::Edl => Some("edl"),
+            Power::Off => None,
+        }
+    }
+}
+
+/// How long a restart asked of init may take before the recovery asks the
+/// kernel itself, and how long that request may take before the kernel's own
+/// trigger is used. This phone's drivers hold a restart up while they stop:
+/// a request that got into misc but whose `reboot` never ran leaves the
+/// screen dark for good, with no logo and no way back but a long press on
+/// power. Asking the kernel with the target named keeps the destination even
+/// when the last resort skips the drivers that held the request up.
+#[cfg(target_os = "android")]
+const RESTART_WAIT: Duration = Duration::from_secs(10);
+#[cfg(target_os = "android")]
+const RESTART_GIVE_UP: Duration = Duration::from_secs(3);
+
+/// Ask init to send the device to `target`, and see it through when this
+/// phone's drivers hold the restart up. init writes where a restart goes
+/// into misc before it tries to reboot, so making the kernel restart anyway
+/// still lands where the caller asked. Shutdown needs no watch: it is not a
+/// restart, and restarting from it would undo what was asked for.
+/// Whether a target restarts the phone rather than shutting it down, and so
+/// needs a watchdog: a shutdown that ends is done, but a restart that hangs
+/// leaves the phone dark with no way out but a long press on power.
+#[cfg(any(target_os = "android", test))]
+fn needs_watchdog(target: Power) -> bool {
+    target != Power::Off
 }
 
 pub fn power(target: Power) -> Result<()> {
-    set_prop("sys.powerctl", target.command())
+    set_prop("sys.powerctl", target.command())?;
+    #[cfg(target_os = "android")]
+    if needs_watchdog(target) {
+        // init writes where a restart goes into misc, then asks the kernel.
+        // This phone's drivers can hold that request up for good. When this
+        // thread is still here, ask the kernel for the same restart with the
+        // destination named: RESTART2 records the target before the drivers
+        // stop, so even the last resort lands where the caller asked.
+        std::thread::spawn(move || {
+            std::thread::sleep(RESTART_WAIT);
+            let _ = kmsg("the restart is held up, so the kernel is asked for it directly");
+            // A driver holding a restart up can hold this syscall, so it is
+            // given a thread of its own; that cannot hold the last resort back.
+            std::thread::spawn(move || restart_into(target));
+            std::thread::sleep(RESTART_GIVE_UP);
+            let _ = kmsg("the restart still has not happened, so the phone restarts at once");
+            if let Err(e) = std::fs::write("/proc/sysrq-trigger", "b") {
+                let _ = kmsg(&format!("restart at once: {e}"));
+            }
+        });
+    }
+    Ok(())
+}
+
+/// Ask the kernel for the restart itself, naming the target so the phone
+/// starts there even if a forced restart follows.
+#[cfg(target_os = "android")]
+fn restart_into(target: Power) {
+    use std::ffi::CString;
+    let argument = target.restart_argument().and_then(|name| CString::new(name).ok());
+    unsafe {
+        match argument {
+            Some(name) => {
+                libc::syscall(
+                    libc::SYS_reboot,
+                    libc::LINUX_REBOOT_MAGIC1,
+                    libc::LINUX_REBOOT_MAGIC2,
+                    libc::LINUX_REBOOT_CMD_RESTART2,
+                    name.as_ptr(),
+                );
+            }
+            None => {
+                libc::syscall(
+                    libc::SYS_reboot,
+                    libc::LINUX_REBOOT_MAGIC1,
+                    libc::LINUX_REBOOT_MAGIC2,
+                    libc::LINUX_REBOOT_CMD_RESTART,
+                );
+            }
+        }
+    };
 }
 
 /// The folder the recovery service keeps what it makes for itself in, for
@@ -434,6 +523,14 @@ mod tests {
             assert_eq!(Power::parse(name).unwrap().command(), cmd);
         }
         assert_eq!(Power::parse("download"), None);
+    }
+
+    #[test]
+    fn a_restart_gets_a_watchdog_but_a_shutdown_does_not() {
+        for target in [Power::System, Power::Recovery, Power::Fastboot, Power::Bootloader, Power::Edl] {
+            assert!(needs_watchdog(target), "{target:?} restarts and must not be left dark");
+        }
+        assert!(!needs_watchdog(Power::Off), "a shutdown that ends is done");
     }
 
     #[test]

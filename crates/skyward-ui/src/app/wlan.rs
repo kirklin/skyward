@@ -2,11 +2,23 @@
 //! adding one by hand, and what the status bar shows of the one joined.
 
 use super::*;
+use crate::settings::{security_name, Saved};
 
 /// A password typed, which what is printed of it leaves out: the recovery
 /// prints each effect the pages ask for.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Secret(pub String);
+
+/// A password sent for a network, until the WLAN says how joining went: it
+/// is kept only where it joined, as the code that opens a screen lock is kept
+/// only where it opened. It is never printed, so it holds no [`Debug`].
+#[derive(Clone)]
+pub(super) struct Pending {
+    pub ssid: Vec<u8>,
+    pub name: String,
+    pub security: Security,
+    pub password: String,
+}
 
 impl std::fmt::Debug for Secret {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -54,6 +66,27 @@ impl App {
         if self.state.wlan.as_ref() == Some(&w) {
             return;
         }
+        if let Some(joined) = &w.joined {
+            // What was sent for a network is kept once the network took it,
+            // and let go where it did not: a password that reached no
+            // network, or one the network turned down, is what a start after
+            // would try in vain.
+            if self.pending.as_ref().is_some_and(|sent| sent.ssid == joined.ssid) {
+                match joined.stage {
+                    Joining::Joining => {}
+                    Joining::Addressing | Joining::Connected(_) | Joining::NoAddress(_) => {
+                        if let Some(sent) = self.pending.take() {
+                            self.keep_network(sent.ssid, sent.name, sent.security, sent.password);
+                        }
+                    }
+                    Joining::WrongPassword | Joining::NotFound | Joining::Failed => self.pending = None,
+                }
+            }
+            // A password the network turned down is not kept to be tried again.
+            if joined.stage == Joining::WrongPassword {
+                self.forget_network(&joined.ssid);
+            }
+        }
         self.state.wlan = Some(w);
         if matches!(self.screen(), Screen::Home | Screen::Wlan | Screen::WlanNetwork | Screen::Update | Screen::SkywardUpdate) {
             self.refresh();
@@ -80,13 +113,48 @@ impl App {
         Some(WlanMark { level: fmt::signal_level(link.signal), receiving: t.rx > 0, sending: t.tx > 0, speed, unit })
     }
 
-    /// Open the password page for `network`, empty.
+    /// Open the password page for `network`. A network kept from before has
+    /// its password filled in, so a touch meant only to look at it does not
+    /// send an empty password and have the network turned away, which would
+    /// forget the kept password.
     pub(super) fn ask_password(&mut self, network: Network) {
+        let kept = self
+            .state
+            .secrets
+            .networks
+            .iter()
+            .find(|held| held.ssid == network.ssid)
+            .map(|held| held.password.clone())
+            .unwrap_or_default();
         self.state.joining = Some(network);
-        self.state.password.clear();
+        self.state.password = kept;
         self.state.show_password = false;
         self.state.layer = Layer::Letters;
         self.open(Screen::WlanPassword);
+    }
+
+    /// `password` is sent to join `ssid`: it is kept once the network takes
+    /// it, and not before.
+    pub(super) fn pend(&mut self, ssid: Vec<u8>, name: String, security: Security, password: String) {
+        self.pending = Some(Pending { ssid, name, security, password });
+    }
+
+    /// `ssid`, `name` and `security` are joined with `password`: they are
+    /// kept, to be joined again at a start after, the one joined last at the
+    /// end.
+    pub(super) fn keep_network(&mut self, ssid: Vec<u8>, name: String, security: Security, password: String) {
+        if !self.state.secrets.keep {
+            return;
+        }
+        let saved = Saved { ssid: ssid.clone(), name, security: security_name(security).to_string(), password };
+        let networks = &mut self.state.secrets.networks;
+        networks.retain(|network| network.ssid != ssid);
+        networks.push(saved);
+    }
+
+    /// The network `ssid` is let go, and is not joined again by itself.
+    pub(super) fn forget_network(&mut self, ssid: &[u8]) {
+        self.state.secrets.networks.retain(|network| network.ssid != ssid);
     }
 }
 
@@ -330,5 +398,105 @@ mod tests {
         assert!(row.contains(round.x + round.w / 2.0, round.y + round.h / 2.0));
         assert_eq!(fr.hit(round.x + round.w / 2.0, round.y + round.h / 2.0).map(|h| h.action), Some(Action::NetworkDetails(1)));
         assert_eq!(fr.hit(row.x + row.w / 3.0, row.y + row.h / 2.0).map(|h| h.action), Some(Action::JoinNetwork(1)));
+    }
+
+    #[test]
+    fn a_network_joined_is_kept_until_it_is_forgotten_or_turns_the_password_down() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.wlan = Some(Wlan::default());
+        app.refresh();
+        app.act(Action::Open(Screen::Wlan), 0);
+        app.set_wlan(Wlan { power: Power::On, networks: vec![network("Skyward", -34, Security::Psk)], joined: None });
+        tap(&mut app, &f, &i, Action::JoinNetwork(0));
+        assert_eq!(app.screen(), Screen::WlanPassword, "the join asks for the password");
+        type_text(&mut app, &f, &i, "secret");
+        tap(&mut app, &f, &i, Action::Type(Cap::Show(Layer::Digits)));
+        type_text(&mut app, &f, &i, "12");
+        tap(&mut app, &f, &i, Action::Type(Cap::Enter));
+        assert!(app.state.secrets.networks.is_empty(), "a password sent is not kept before the network takes it");
+        app.set_wlan(joined("Skyward", Joining::Joining));
+        assert!(app.state.secrets.networks.is_empty(), "nor while the network is being reached");
+        app.set_wlan(joined("Skyward", Joining::Addressing));
+        let kept = &app.state.secrets.networks;
+        assert_eq!(kept.len(), 1, "the network joined is kept, to be joined again at a start after");
+        assert_eq!((kept[0].name.as_str(), kept[0].security.as_str(), kept[0].password.as_str()), ("Skyward", "psk", "secret12"));
+        assert_eq!(kept[0].ssid, b"Skyward".to_vec());
+        // Let go, it is not joined again by itself.
+        app.set_wlan(connected("Skyward"));
+        tap(&mut app, &f, &i, Action::OpenJoined);
+        tap(&mut app, &f, &i, Action::LeaveNetwork);
+        assert!(app.state.secrets.networks.is_empty(), "a network let go is forgotten");
+
+        // A password the network turns down is forgotten as well.
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.wlan = Some(Wlan { power: Power::On, networks: vec![network("Skyward", -34, Security::Psk)], joined: None });
+        app.refresh();
+        app.act(Action::Open(Screen::Wlan), 0);
+        tap(&mut app, &f, &i, Action::JoinNetwork(0));
+        type_text(&mut app, &f, &i, "short");
+        tap(&mut app, &f, &i, Action::Type(Cap::Show(Layer::Digits)));
+        type_text(&mut app, &f, &i, "123");
+        tap(&mut app, &f, &i, Action::Type(Cap::Enter));
+        assert!(app.state.secrets.networks.is_empty(), "a password sent is not kept before the network takes it");
+        app.set_wlan(joined("Skyward", Joining::WrongPassword));
+        assert!(app.state.secrets.networks.is_empty(), "a password turned down is not kept to be tried again");
+
+        // A network that stayed out of reach is not kept either.
+        app.set_wlan(Wlan { power: Power::On, networks: vec![network("Skyward", -34, Security::Psk)], joined: None });
+        tap(&mut app, &f, &i, Action::JoinNetwork(0));
+        type_text(&mut app, &f, &i, "secret");
+        tap(&mut app, &f, &i, Action::Type(Cap::Show(Layer::Digits)));
+        type_text(&mut app, &f, &i, "12");
+        tap(&mut app, &f, &i, Action::Type(Cap::Enter));
+        app.set_wlan(joined("Skyward", Joining::Failed));
+        assert!(app.state.secrets.networks.is_empty(), "a password that reached no network is not kept to be tried again");
+    }
+
+    #[test]
+    fn opening_a_kept_networks_password_page_fills_in_what_was_kept() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        let net = network("Skyward", -34, Security::Psk);
+        app.keep_network(net.ssid.clone(), net.name.clone(), net.security, "secret12".into());
+        assert_eq!(app.state.secrets.networks.len(), 1);
+
+        // A touch meant only to look at the network opens its password page.
+        app.ask_password(net.clone());
+        assert_eq!(app.screen(), Screen::WlanPassword);
+        assert_eq!(app.state.password, "secret12", "the kept password is filled in, not cleared");
+
+        // Pressing connect sends the kept password, so the network takes it
+        // and the kept one is not turned away and forgotten.
+        let fx = tap(&mut app, &f, &i, Action::Type(Cap::Enter));
+        assert_eq!(
+            fx,
+            vec![Effect::JoinWlan {
+                ssid: net.ssid.clone(),
+                name: net.name.clone(),
+                security: net.security,
+                password: Secret("secret12".into()),
+            }],
+            "connect uses the kept password"
+        );
+        app.set_wlan(joined("Skyward", Joining::Addressing));
+        assert_eq!(
+            app.state.secrets.networks[0].password, "secret12",
+            "the kept password survives instead of being forgotten"
+        );
+    }
+
+    #[test]
+    fn nothing_is_kept_where_the_settings_say_nothing_is() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.secrets.keep = false;
+        app.state.wlan = Some(Wlan { power: Power::On, networks: vec![network("Skyward-Open", -72, Security::Open)], joined: None });
+        app.refresh();
+        app.act(Action::Open(Screen::Wlan), 0);
+        tap(&mut app, &f, &i, Action::JoinNetwork(0));
+        assert!(app.state.secrets.networks.is_empty(), "the file says nothing is kept");
+        app.set_wlan(connected("Skyward-Open"));
+        assert!(app.state.secrets.networks.is_empty(), "not even a network that joined, where the file says nothing is kept");
     }
 }

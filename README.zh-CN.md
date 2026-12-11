@@ -42,6 +42,20 @@ Skyward 是使用 Rust 编写的 recovery，从零开始编写。
 
 ![系统、应用、照片和 IMEI 都可以备份](slides/zh-CN/out/06-backup.png)
 
+备份放在 `Skyward/backups/<名字>/` 里，`backup.toml` 记录每一部分、大小和 SHA-256。每一部分是一个 tar 流，按 1 GiB 切成 `<部分>.000`、`<部分>.001`……（FAT 装不下 4 GiB 的文件，取 1 GiB 稳妥）；勾了压缩的部分是 LZ4 frame。
+
+所以电脑上不需要 Skyward 也能打开，`tar` 和 `lz4` 就够：
+
+```sh
+cat data.0* > data.tar.lz4
+lz4 -d data.tar.lz4 data.tar
+tar -xf data.tar -C 解压到的地方
+```
+
+没有勾压缩的部分去掉 `lz4` 那一步，直接用 `cat` 的结果当 tar。分卷要按序拼接，`data.0*` 的顺序就是写入的顺序。
+
+属主、权限、时间和 SELinux 标签在 tar 的 pax 扩展头里（`SCHILY.xattr.*`），GNU tar 解开时保留；其他工具可能只取文件内容，标签和属主留不下。
+
 ### 文件管理
 
 ![在 Skyward 中管理手机里的文件](slides/zh-CN/out/07-files.png)
@@ -181,18 +195,20 @@ target/release/skyward-pack recovery \
   --system-init target/system-init/aarch64-linux-android/release/system-init \
   --config devices/nezha.toml \
   --font resources/fonts/MiSansVF.ttf \
-  --mono resources/fonts/KirkMono-Regular.ttf \
-  --mono-license resources/fonts/KirkMono-OFL.txt \
+  --mono resources/fonts/SarasaFixedSC-Regular.ttf \
+  --mono-license resources/fonts/SarasaFixedSC-OFL.txt \
   --out target/skyward-nezha.img
 ```
 
-测试和代码检查在电脑上运行；只在手机上运行的代码按照手机目标检查：
+测试和代码检查在电脑上运行，只在手机上运行的代码按照手机目标检查。一条命令跑完全部：
 
 ```sh
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
-cargo ndk -t arm64-v8a --platform 30 clippy --workspace --all-targets -- -D warnings
+scripts/check.sh
 ```
+
+它依次运行 `cargo test --workspace`、`cargo clippy --workspace --all-targets -- -D warnings`，和 `scripts/clippy-android.sh` 里的 `cargo ndk -t arm64-v8a --platform 30 clippy --workspace --all-targets -- -D warnings`。这份检查必须跑：`target_os = "android"` 的代码在电脑上不参与编译，只在手机上编译的错误它才看得见。
+
+`scripts/clippy-android.sh` 从 `ANDROID_NDK_HOME`、`ANDROID_NDK_ROOT` 或 SDK 的 `ndk/` 目录里找 NDK，有本机工具链就走 `cargo ndk`；只有 Windows 工具链的 NDK（例如在 WSL 里通过 `/mnt` 拿到的那个）里的 clang 不能在这里运行，它就改用本机的 clang 加这个 NDK 的 `sysroot` 交叉编译 —— `sysroot` 里的头文件和库本来就是手机的。
 
 名称以 `on_the_phone` 开头的测试会创建文件系统、挂载分区、设置加密密钥，这些操作只有手机能够完成。把一台已经进入 Skyward、数据分区已经打开的手机通过 adb 连接到电脑，`cargo ndk` 会把每个测试程序推送到手机上运行，测试逐个执行：
 

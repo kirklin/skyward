@@ -37,6 +37,13 @@ pub enum SystemsWork {
 impl App {
     /// What the boot control holds of the slots, as the runtime read it, or
     /// why it could not.
+    /// Whether each slot holds a system at all, as the runtime read the
+    /// boot partitions themselves.
+    pub fn set_slot_whole(&mut self, whole: [bool; 2]) {
+        self.state.slot_whole = whole;
+        self.refresh();
+    }
+
     pub fn set_boot_slots(&mut self, slots: Result<BootSlots, String>) {
         self.state.boot_slots = Some(slots);
         self.refresh();
@@ -139,7 +146,7 @@ mod tests {
         let (f, i) = (fonts(), DeviceInfo { slot: Some(Slot::B), ..info() });
         let mut app = App::new(Screen::Reboot, W, H, PPD);
         assert_eq!(tap(&mut app, &f, &i, Action::Open(Screen::Slot)), vec![Effect::ReadSlots], "read as the page opens");
-        let held = BootSlots { active: Slot::B, bootable: [false, true], successful: [true, true] };
+        let held = BootSlots { active: Slot::B, bootable: [true, true], successful: [true, true] };
         app.set_boot_slots(Ok(held));
         assert!(swipe(&mut app, &f, &i, Confirm::Slot).is_empty());
         assert_eq!(app.deadline(0), Some(TOAST_MS), "B starts next already");
@@ -151,6 +158,12 @@ mod tests {
         tap(&mut app, &f, &i, Action::PickSlot(Slot::B));
         app.key(Key::Back, 0);
         assert_eq!(app.state.next_slot, None, "a pick left unswitched is put down");
+        // A slot the bootloader may not start has nothing whole in it, so
+        // picking it says why rather than taking the pick.
+        tap(&mut app, &f, &i, Action::Open(Screen::Slot));
+        app.set_boot_slots(Ok(BootSlots { active: Slot::B, bootable: [false, true], successful: [true, true] }));
+        tap(&mut app, &f, &i, Action::PickSlot(Slot::A));
+        assert_eq!(app.state.next_slot, None, "a slot with no whole system in it is not picked");
     }
 
     #[test]
@@ -197,7 +210,7 @@ mod tests {
             let mut app = App::new(Screen::Home, W, H, PPD);
             (app.state.dual_boot, app.state.systems) = (true, Some(Ok(systems)));
             let t = app.theme();
-            let cx = Ctx { t: &t, f: &f, info: &i, state: &app.state, term: None, band: None };
+            let cx = Ctx { t: &t, f: &f, info: &i, state: &app.state, term: None, picture: app.picture.as_ref(), band: None };
             pages::render(Screen::Home, &cx).canvas.data.clone()
         };
         assert!(named(two_systems()) != named(Overview { other_starts: true, ..two_systems() }), "the home page names the one that starts");
@@ -232,7 +245,7 @@ mod tests {
         let mut app = App::new(Screen::Systems, W, H, PPD);
         (app.state.dual_boot, app.state.systems) = (true, Some(Ok(systems)));
         let t = app.theme();
-        let cx = Ctx { t: &t, f, info: i, state: &app.state, term: None, band: None };
+        let cx = Ctx { t: &t, f, info: i, state: &app.state, term: None, picture: app.picture.as_ref(), band: None };
         pages::render(Screen::Systems, &cx).canvas.data.clone()
     }
 
@@ -293,8 +306,18 @@ mod tests {
         app.set_systems(Ok(Overview { other: None, ..two_systems() }));
         assert_eq!(app.state.systems_work, None);
         assert!(app.frame(&f, &i).hits.iter().all(|h| h.action != Action::AskDelete), "nothing left to remove");
-        tap(&mut app, &f, &i, Action::Open(Screen::Install));
+        tap(&mut app, &f, &i, Action::InstallSecond);
         assert_eq!(app.screen(), Screen::Install, "the empty place opens the install page");
+        assert!(app.state.install_second, "and it opens it to install one beside the installed one");
+    }
+
+    #[test]
+    fn every_other_way_into_the_install_page_wants_what_the_page_installs_by_itself() {
+        let mut app = App::new(Screen::Systems, W, H, PPD);
+        app.act(Action::InstallSecond, 0);
+        assert!(app.state.install_second);
+        app.act(Action::Open(Screen::Install), 0);
+        assert!(!app.state.install_second, "the page reached any other way installs what it is given");
     }
 
     #[test]

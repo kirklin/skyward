@@ -54,6 +54,26 @@ merged, super and the logical partitions in it are not flashed.
 
 ![Back up the system, apps, photos and IMEI](slides/en/out/06-backup.png)
 
+A backup is kept in `Skyward/backups/<name>/`, with `backup.toml` recording each part,
+its size and its SHA-256. A part is a tar stream cut into `<part>.000`, `<part>.001`
+and on at 1 GiB, which FAT takes where 4 GiB it would not; a part that
+was compressed is an LZ4 frame.
+
+So a computer opens one without Skyward, needing only `tar` and `lz4`:
+
+```sh
+cat data.0* > data.tar.lz4
+lz4 -d data.tar.lz4 data.tar
+tar -xf data.tar -C where-it-goes
+```
+
+A part that was not compressed skips `lz4`, and the `cat` of it is the tar itself.
+The pieces are joined in order, which is the order they were written in.
+
+The owner, permissions, times and SELinux label are in the tar's pax extended headers
+(`SCHILY.xattr.*`), which GNU tar keeps on the way out. Other tools may take the file
+contents alone, leaving the labels and owners behind.
+
 ### File manager
 
 ![Manage the phone's files in Skyward](slides/en/out/07-files.png)
@@ -248,18 +268,29 @@ target/release/skyward-pack recovery \
   --system-init target/system-init/aarch64-linux-android/release/system-init \
   --config devices/nezha.toml \
   --font resources/fonts/MiSansVF.ttf \
-  --mono resources/fonts/KirkMono-Regular.ttf \
-  --mono-license resources/fonts/KirkMono-OFL.txt \
+  --mono resources/fonts/SarasaFixedSC-Regular.ttf \
+  --mono-license resources/fonts/SarasaFixedSC-OFL.txt \
   --out target/skyward-nezha.img
 ```
 
 Tests and lints run on the computer; what runs only on the phone is linted for it:
 
 ```sh
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
-cargo ndk -t arm64-v8a --platform 30 clippy --workspace --all-targets -- -D warnings
+scripts/check.sh
 ```
+
+It runs `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D
+warnings`, and what `scripts/clippy-android.sh` holds: `cargo ndk -t arm64-v8a
+--platform 30 clippy --workspace --all-targets -- -D warnings`. The last one is not
+optional: what is under `target_os = "android"` is compiled only for the phone, so
+an error there is one no check on the computer sees.
+
+`scripts/clippy-android.sh` finds an NDK in `ANDROID_NDK_HOME`, `ANDROID_NDK_ROOT`
+or the SDK's `ndk/` folder, and drives `cargo ndk` where the NDK carries a toolchain
+of this host's own. An NDK that only carries the Windows one — the one WSL reaches
+over `/mnt`, say — cannot have its clang run there, so clang from this host
+cross-compiles against that NDK's `sysroot` instead, whose headers and libraries are
+the phone's all the same.
 
 The tests whose names start with `on_the_phone` make filesystems, mount them and
 set encryption keys, which only a phone does. With a phone in Skyward attached over

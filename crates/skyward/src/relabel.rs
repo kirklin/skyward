@@ -25,6 +25,12 @@ const RULES: [(&str, &str); 5] = [
 
 const LABEL: &CStr = c"security.selinux";
 
+/// Where a look at the labels keeps what it found, beside the modules.
+pub const LOG: &str = "/data/media/0/Skyward/logs/SELinux.log";
+
+/// How many entries the log names; the rest are counted.
+const NAMED: u64 = 500;
+
 /// A partition of the slot that keeps rules is not mounted, by its base
 /// name.
 #[derive(Debug)]
@@ -186,4 +192,46 @@ pub fn run(files: &[PathBuf], cancel: &AtomicBool, progress: &mut dyn FnMut(Rela
         Ok(true)
     };
     skyward_files::relabel(root, &mut give, cancel, progress)
+}
+
+/// Look at the data partition without changing anything: how many entries
+/// carry a context the system's rules do not give them, and a log of the
+/// first of them at [`LOG`]. The entries are walked as [`run`] walks them,
+/// so that what the log names is what a repair would change.
+pub fn look(files: &[PathBuf], cancel: &AtomicBool, progress: &mut dyn FnMut(Relabeling)) -> Result<u64> {
+    let rules = Rules::open(files)?;
+    let root = Path::new(DATA);
+    let mut named = String::new();
+    let mut wrong = 0u64;
+    let mut give = |path: &Path, rel: &Path, meta: &std::fs::Metadata| -> Result<bool> {
+        use std::fmt::Write as _;
+        let where_ = if rel.as_os_str().is_empty() { root.to_path_buf() } else { root.join(rel) };
+        let Some(wanted) = rules.lookup(&where_, meta.mode())? else { return Ok(false) };
+        let wants = String::from_utf8_lossy(&wanted[..wanted.len() - 1]).into_owned();
+        let had = label(path)?.map(|had| String::from_utf8_lossy(&had).into_owned());
+        if had.as_deref() == Some(wants.as_str()) {
+            return Ok(false);
+        }
+        wrong += 1;
+        if wrong <= NAMED {
+            let _ = writeln!(named, "{}: {} (should be {wants})", where_.display(), had.unwrap_or_else(|| "no context".into()));
+        }
+        Ok(true)
+    };
+    skyward_files::relabel(root, &mut give, cancel, progress)?;
+    use std::fmt::Write as _;
+    let mut text = String::from("Skyward: the SELinux contexts of the data partition\n");
+    let _ = writeln!(text, "{wrong} entries carry a context the installed system's rules do not give them");
+    if wrong > NAMED {
+        let _ = writeln!(text, "the first {NAMED} of them are named");
+    }
+    if !named.is_empty() {
+        text.push('\n');
+        text.push_str(&named);
+    }
+    if let Some(dir) = Path::new(LOG).parent() {
+        std::fs::create_dir_all(dir).with_context(|| format!("make {}", dir.display()))?;
+    }
+    std::fs::write(LOG, text).with_context(|| format!("write {LOG}"))?;
+    Ok(wrong)
 }

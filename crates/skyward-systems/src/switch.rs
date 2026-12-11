@@ -214,6 +214,7 @@ mod tests {
                 own_ramdisk: None,
                 vendor_boot: String::new(),
                 dtbo: String::new(),
+                fingerprint: None,
             }),
             ..State::default()
         };

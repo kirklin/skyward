@@ -81,6 +81,84 @@ pub fn lookup(host: &str, servers: &[Ipv4Addr]) -> Result<Vec<Ipv4Addr>> {
     ask_in_turn(host, &servers)
 }
 
+/// What a program runs with: the servers the network gave, when it has
+/// them of its own, and the ones the service wrote down when it does not.
+/// A program run apart from the service — a module, say — has no lease of
+/// its own to read, and is given them in the environment.
+pub fn lookup_with(host: &str, servers: &[Ipv4Addr]) -> Result<Vec<Ipv4Addr>> {
+    if servers.is_empty() {
+        lookup(host, &remembered())
+    } else {
+        lookup(host, servers)
+    }
+}
+
+/// The name the service writes the network's DNS servers under, for the
+/// programs it starts in a world of their own.
+pub const ENV: &str = "SKYWARD_DNS";
+
+/// Where the service writes them down as well, one to a line: a program
+/// that started before the network had an address reads them here when it
+/// first reaches out, rather than failing with none to ask.
+pub const FILE: &str = "/sdcard/Skyward/dns";
+
+/// The servers the network's last lease gave, kept here so that a program
+/// that never saw the lease can ask the same ones.
+static REMEMBERED: std::sync::Mutex<Vec<Ipv4Addr>> = std::sync::Mutex::new(Vec::new());
+
+/// Keep the servers the network gave, for what runs beside the service.
+pub fn remember(servers: Vec<Ipv4Addr>) {
+    let changed = match REMEMBERED.lock() {
+        Ok(mut held) if *held != servers => {
+            *held = servers.clone();
+            true
+        }
+        _ => false,
+    };
+    if !changed {
+        return;
+    }
+    // Written where anything can read them, the service's own programs not
+    // least: a name is looked up long after the lease, and what is kept in
+    // memory is not in reach of a module.
+    let lines: Vec<String> = servers.iter().map(ToString::to_string).collect();
+    let _ = std::fs::write(FILE, lines.join("\n") + "\n");
+}
+
+/// The servers to ask: the ones in the environment this program was given,
+/// the ones the service remembered, and the ones it wrote down, in that
+/// order.
+pub fn remembered() -> Vec<Ipv4Addr> {
+    let from_env: Vec<Ipv4Addr> = std::env::var(ENV)
+        .unwrap_or_default()
+        .split(',')
+        .filter_map(|one| one.trim().parse().ok())
+        .collect();
+    if !from_env.is_empty() {
+        return from_env;
+    }
+    let held = REMEMBERED.lock().map(|held| held.clone()).unwrap_or_default();
+    if !held.is_empty() {
+        return held;
+    }
+    written_down()
+}
+
+/// The servers the service wrote down, where it wrote them.
+fn written_down() -> Vec<Ipv4Addr> {
+    parse_written(&std::fs::read_to_string(FILE).unwrap_or_default())
+}
+
+/// The servers written down in `text`: one to a line, and a `nameserver`
+/// before one where it was written as a resolver keeps it.
+fn parse_written(text: &str) -> Vec<Ipv4Addr> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .filter_map(|line| line.strip_prefix("nameserver ").unwrap_or(line).trim().parse().ok())
+        .collect()
+}
+
 /// The IPv4 addresses of `host`, asked of the servers at `servers` one
 /// after another until one gives them; where none does, why the last did
 /// not.
@@ -177,6 +255,15 @@ mod tests {
     use super::*;
     use hickory_proto::rr::rdata::{A, CNAME};
     use hickory_proto::rr::Record;
+
+    #[test]
+    fn servers_written_down_are_read_as_written_and_as_a_resolver_keeps_them() {
+        let plain = "192.168.1.1\n8.8.8.8\n";
+        assert_eq!(parse_written(plain), vec![Ipv4Addr::new(192, 168, 1, 1), Ipv4Addr::new(8, 8, 8, 8)]);
+        let kept = "# the network's own\nnameserver 10.0.0.1\n\nnot-an-address\n";
+        assert_eq!(parse_written(kept), vec![Ipv4Addr::new(10, 0, 0, 1)]);
+        assert!(parse_written("").is_empty(), "nothing written says nothing");
+    }
 
     /// What a server answers to `asked`: `host` named on to another name,
     /// and that name's addresses.

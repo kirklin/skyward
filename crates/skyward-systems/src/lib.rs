@@ -26,8 +26,8 @@ pub struct Overview {
     /// The other system's boot set is in the boot partitions, so it is the
     /// one that starts.
     pub other_starts: bool,
-    /// The installed system's kernel side has changed since the other
-    /// system was installed: its vendor_boot or its dtbo, which the other
+    /// The installed system has changed since the other system was
+    /// installed: its build, or its vendor_boot or dtbo, which the other
     /// system starts with too.
     pub changed: bool,
     /// What the boot partitions hold, set against what is kept of them.

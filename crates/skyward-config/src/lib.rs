@@ -11,10 +11,10 @@ pub mod ramdisk {
     /// The UI typeface.
     pub const FONT: &str = "skyward/MiSansVF.ttf";
     /// The terminal's monospaced typeface.
-    pub const MONO: &str = "skyward/KirkMono-Regular.ttf";
+    pub const MONO: &str = "skyward/SarasaFixedSC-Regular.ttf";
     /// The monospaced typeface's licence, which travels with every copy of
     /// it.
-    pub const MONO_LICENSE: &str = "skyward/KirkMono-OFL.txt";
+    pub const MONO_LICENSE: &str = "skyward/SarasaFixedSC-OFL.txt";
     /// The recovery service binary init starts.
     pub const RECOVERY: &str = "system/bin/recovery";
     /// The first program of a system installed beside the installed one,
@@ -34,6 +34,14 @@ pub mod ramdisk {
     pub const TASK_PROFILES: &str = "system/etc/task_profiles.json";
     /// The init rules that set up file transfer's USB function.
     pub const MTP_RC: &str = "system/etc/init/skyward-mtp.rc";
+    /// The pieces of KernelSU's patch, which the recovery makes on the
+    /// phone: the program that stands in for `init`, and a module for each
+    /// kernel module interface the image carries one for.
+    pub const KSU: &str = "skyward/ksu";
+
+    /// The modules the image carries: read-only, always there, and not the
+    /// owner's to take away.
+    pub const MODULES: &str = "system/skyward/module";
 
     /// Whether the running root is Skyward's recovery ramdisk.
     pub fn in_recovery() -> bool {
@@ -89,6 +97,25 @@ pub struct DeviceConfig {
     /// The stock build the recovery is made on.
     #[serde(default)]
     pub stock: Option<Stock>,
+    /// Which of the pieces of KernelSU's patch the image carries.
+    #[serde(default)]
+    pub ksu: Ksu,
+}
+
+/// Which of the pieces of KernelSU's patch the image carries.
+///
+/// A phone's kernel is of one kernel module interface, and stays of it: a
+/// release moves a kernel along its own version, not to another major one,
+/// and no phone that boots today's system boots one of another interface
+/// tomorrow. Carrying a module for every interface is what makes a recovery
+/// patch any phone; carrying the one a phone's kernel is of is what keeps
+/// the image small, and it is what a device's configuration names.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct Ksu {
+    /// The interfaces to carry modules for, such as `android15-6.6`; all of
+    /// them where none is named.
+    #[serde(default)]
+    pub interfaces: Vec<String>,
 }
 
 /// The stock build a recovery is made on: the phone maker's full update
@@ -680,6 +707,33 @@ mod tests {
     }
 
     #[test]
+    fn a_library_for_the_keys_is_an_absolute_path_to_a_file() {
+        let with = |library: &str| DeviceConfig::parse(&format!("[device]\ncodename = \"x\"\n[libraries]\npaths = [\"{library}\"]\n"));
+        assert!(with("/vendor/lib64/hw/libqtigatekeeper.so").is_ok());
+        for bad in ["vendor/lib64/hw/libqtigatekeeper.so", "/", "/vendor/../lib64/x.so", ""] {
+            assert!(with(bad).is_err(), "{bad} is refused");
+        }
+    }
+
+    #[test]
+    fn haotian_is_given_the_libraries_its_programs_are_linked_against() {
+        let cfg = DeviceConfig::parse(include_str!("../../../devices/haotian.toml")).unwrap();
+        let libraries = cfg.libraries.expect("this system version has no vndk, so the keys' programs need some");
+        assert_eq!(
+            libraries.paths,
+            [
+                "/mnt/system/system/lib64/libvndksupport.so",
+                "/mnt/system/system/lib64/bootstrap/libdl_android.so",
+                "/vendor/lib64/hw/libqtigatekeeper.so",
+                "/vendor/lib64/hw/libEseUtils.so",
+            ]
+        );
+        for other in [include_str!("../../../devices/nezha.toml"), include_str!("../../../devices/ishtar.toml")] {
+            assert_eq!(DeviceConfig::parse(other).unwrap().libraries, None, "this one needs none extra");
+        }
+    }
+
+    #[test]
     fn ishtar_clicks_with_a_waveform_its_driver_keeps() {
         let cfg = DeviceConfig::parse(include_str!("../../../devices/ishtar.toml")).unwrap();
         let haptics = cfg.haptics.expect("the 13 Ultra has a motor");
@@ -718,33 +772,6 @@ mod tests {
         assert!(with("/mnt/system/system/lib64/libcap.so").is_ok());
         for bad in ["lib64/libcap.so", "/", "/mnt/system/../lib64/libcap.so", ""] {
             assert!(with(bad).is_err(), "{bad} is refused");
-        }
-    }
-
-    #[test]
-    fn a_library_for_the_keys_is_an_absolute_path_to_a_file() {
-        let with = |library: &str| DeviceConfig::parse(&format!("[device]\ncodename = \"x\"\n[libraries]\npaths = [\"{library}\"]\n"));
-        assert!(with("/vendor/lib64/hw/libqtigatekeeper.so").is_ok());
-        for bad in ["vendor/lib64/hw/libqtigatekeeper.so", "/", "/vendor/../lib64/x.so", ""] {
-            assert!(with(bad).is_err(), "{bad} is refused");
-        }
-    }
-
-    #[test]
-    fn haotian_is_given_the_libraries_its_programs_are_linked_against() {
-        let cfg = DeviceConfig::parse(include_str!("../../../devices/haotian.toml")).unwrap();
-        let libraries = cfg.libraries.expect("this system version has no vndk, so the keys' programs need some");
-        assert_eq!(
-            libraries.paths,
-            [
-                "/mnt/system/system/lib64/libvndksupport.so",
-                "/mnt/system/system/lib64/bootstrap/libdl_android.so",
-                "/vendor/lib64/hw/libqtigatekeeper.so",
-                "/vendor/lib64/hw/libEseUtils.so",
-            ]
-        );
-        for other in [include_str!("../../../devices/nezha.toml"), include_str!("../../../devices/ishtar.toml")] {
-            assert_eq!(DeviceConfig::parse(other).unwrap().libraries, None, "this one needs none extra");
         }
     }
 

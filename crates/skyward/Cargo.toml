@@ -14,6 +14,9 @@ path = "src/main.rs"
 [dependencies]
 anyhow = { workspace = true }
 clap = { version = "4.5.51", features = ["derive"] }
+libc = { workspace = true }
+serde_json = "1.0.154"
+skyward-addon = { path = "../skyward-addon" }
 skyward-config = { path = "../skyward-config" }
 skyward-block = { path = "../skyward-block" }
 skyward-vab = { path = "../skyward-vab" }
@@ -35,6 +38,7 @@ skyward-backup = { path = "../skyward-backup" }
 skyward-binder = { path = "../skyward-binder" }
 skyward-crypto = { path = "../skyward-crypto" }
 skyward-files = { path = "../skyward-files" }
+skyward-ksu = { path = "../skyward-ksu" }
 zip = { version = "8.6.0", default-features = false }
 libc = { workspace = true }
 procfs = { version = "0.18.0", default-features = false }

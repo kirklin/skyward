@@ -36,6 +36,10 @@ const S_IFSOCK: u32 = 0o140000;
 /// in system/bin that stand for toybox.
 const LINK_MODE: u32 = 0o755;
 
+/// The name of the entry that closes an archive, which the kernel stops
+/// reading at.
+const TRAILER: &str = "TRAILER!!!";
+
 impl Entry {
     pub fn is_dir(&self) -> bool {
         self.mode & S_IFMT == S_IFDIR
@@ -107,7 +111,14 @@ impl Ramdisk {
             w.write_all(&e.data)?;
             w.finish()?;
         }
-        cpio::newc::trailer(&mut cpio)?;
+        // The trailer that closes the archive is written as one entry more,
+        // with the inode number after those of the files and the mode of a
+        // file its owner may run, which is how the tools that pack a stock
+        // ramdisk, and the KernelSU patcher among them, write it: an archive
+        // packed here then holds the same bytes as the one unpacked, entry
+        // for entry, so that a ramdisk left alone reads back as it was.
+        let w = NewcBuilder::new(TRAILER).ino(300_000 + self.entries.len() as u32).mode(0o755).nlink(1).write(&mut cpio, 0);
+        w.finish()?;
         Ok(cpio)
     }
 
@@ -163,6 +174,20 @@ impl Ramdisk {
             Some(_) => bail!("{name} is in the ramdisk and is not a link"),
             None => self.insert(name, S_IFLNK | LINK_MODE, target.as_bytes().to_vec()),
         }
+    }
+
+    /// Drop `name` and everything under it, as a folder's entries go
+    /// with the folder, and say how many bytes of file data they held.
+    pub fn remove(&mut self, name: &str) -> usize {
+        let mut freed = 0;
+        self.entries.retain(|e| {
+            let inside = e.name.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+            if inside {
+                freed += e.data.len();
+            }
+            !inside
+        });
+        freed
     }
 
     fn insert(&mut self, name: &str, mode: u32, data: Vec<u8>) -> Result<()> {
@@ -319,6 +344,20 @@ mod tests {
         assert_eq!((bin.mode, bin.data.as_slice()), (S_IFREG | 0o750, b"binary".as_slice()));
         assert_eq!(back.find("dev/console").unwrap().rdev, (5, 1));
         assert!(rd.add("system/bin/recovery", 0o644, Vec::new()).is_err());
+    }
+
+    #[test]
+    fn an_archive_packed_again_holds_the_bytes_it_was_unpacked_from() {
+        let mut rd = Ramdisk { entries: Vec::new() };
+        rd.add("init", 0o750, b"program".to_vec()).unwrap();
+        rd.add("system", 0o755, Vec::new()).unwrap();
+        let packed = rd.archive().unwrap();
+        assert_eq!(Ramdisk::decode(&lz4_legacy(&packed)).unwrap().archive().unwrap(), packed, "entry for entry, trailer and all");
+        let at = packed.windows(TRAILER.len()).position(|w| w == TRAILER.as_bytes()).unwrap() - 110;
+        let field = |n: usize| u32::from_str_radix(std::str::from_utf8(&packed[at + 6 + 8 * n..at + 14 + 8 * n]).unwrap(), 16).unwrap();
+        assert_eq!(field(0), 300_002, "the inode number after those of the files");
+        assert_eq!(field(1), 0o755, "the mode of a file its owner may run");
+        assert_eq!(field(4), 1, "one link");
     }
 
     /// What the reference `lz4` tool unpacks `packed` to.

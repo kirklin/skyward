@@ -165,6 +165,9 @@ impl App {
                 self.state.clip = None;
             }
             Screen::Choose(place) => {
+                // A pick of a KernelSU module was given up by going back.
+                // The next file chosen anywhere is an ordinary file again.
+                self.state.ksu_picking = false;
                 if climb && let Some(up) = self.state.folder(Screen::Choose(place)).up() {
                     fx.push(Effect::ReadPlace(place, up));
                     return false;
@@ -212,7 +215,7 @@ impl App {
                 self.state.job = None;
             }
             Screen::Relabel => {
-                if self.state.relabel.as_ref().is_some_and(|j| j.outcome.is_none()) {
+                if self.state.relabel.as_ref().is_some_and(|j| j.outcome.is_none() && j.found.is_none()) {
                     self.say(l.pick(WAIT_OR_STOP), now);
                     return false;
                 }
@@ -327,7 +330,17 @@ impl App {
             Screen::Mount => vec![Effect::ReadMounts],
             Screen::Filesystems => vec![Effect::ReadFilesystems],
             Screen::Slot | Screen::Reboot => vec![Effect::ReadSlots],
+            Screen::VerifiedBoot => vec![Effect::ReadAvb],
+            Screen::KernelSu => vec![Effect::ReadKsu],
             Screen::Systems => vec![Effect::ReadSystems],
+            Screen::Modules => {
+                // A page opened afresh says nothing of the last work done in
+                // it, and asks for no package until one is asked for.
+                self.state.importing = false;
+                self.state.addon_job = None;
+                vec![Effect::ReadAddons]
+            }
+            Screen::Module | Screen::Picture => Vec::new(),
             Screen::Restore => vec![self.find_backups()],
             Screen::Files => vec![Effect::ReadDir(self.state.files.path.clone())],
             Screen::Choose(place) if self.state.place_open(place) => vec![Effect::ReadPlace(place, self.state.folder(s).path.clone())],
@@ -361,6 +374,9 @@ impl App {
                 self.state.skyward_check = SkywardCheck::Asking;
                 vec![Effect::CheckSkyward]
             }
+            // The credits page refreshes who helped, when a network is
+            // joined to ask over. A failure leaves the local list standing.
+            Screen::Credits if self.state.online() => vec![Effect::LoadContributors],
             Screen::Wlan if self.state.wlan.as_ref().is_some_and(|w| w.power == Power::On) => vec![Effect::ScanWlan],
             _ => Vec::new(),
         }

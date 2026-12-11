@@ -18,7 +18,7 @@ use crate::motion::{self, Spring};
 use crate::pages::{self, Band, Ctx};
 use crate::sprite::{Blurs, Sprite};
 use crate::search;
-use crate::settings::Settings;
+use crate::settings::{Secrets, Settings};
 use crate::term::{self, Term, TermKey};
 use crate::texts;
 use crate::theme::Theme;
@@ -31,9 +31,13 @@ use skyward_net::release::{Release, Unanswered};
 use skyward_net::supplicant::Security;
 use skyward_net::wlan::{Joined, Network, Power, Stage as Joining, Traffic, Wlan};
 use skyward_systems::{Overview, Who};
+pub use skyward_vab::avb::Check as AvbCheck;
 use skyward_vab::{BootSlots, Hold, Slot, SnapshotState, Standing};
 
+mod addons;
+pub use addons::*;
 mod act;
+mod avb;
 mod backup;
 mod decrypt;
 mod draw;
@@ -43,6 +47,7 @@ mod frame;
 mod input;
 mod install;
 mod keys;
+mod ksu;
 mod manager;
 mod mount;
 mod nav;
@@ -62,12 +67,14 @@ mod update;
 mod wipe;
 mod wlan;
 
+pub use avb::*;
 pub use backup::*;
 pub use decrypt::*;
 pub use entry::*;
 pub use filesystem::*;
 pub use frame::*;
 pub use install::*;
+pub use ksu::*;
 pub use manager::*;
 pub use mount::*;
 pub use prefs::*;
@@ -84,6 +91,8 @@ pub use wlan::*;
 /// The pages of the recovery.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
+    /// What a zip holds, listed without taking any of it out.
+    Archive,
     Decrypt,
     Home,
     Settings,
@@ -99,6 +108,9 @@ pub enum Screen {
     /// or which is a file chosen in a place, and how it went.
     Installing,
     About,
+    /// Everyone who helped the recovery be what it is, each named with
+    /// the name they go by on GitHub.
+    Credits,
     Specs,
     /// How long the screen stays on with nothing touched.
     ScreenOff,
@@ -121,6 +133,9 @@ pub enum Screen {
     Permissions,
     /// A text file, changed on the screen's keyboard and then saved.
     Editor,
+    /// A picture, shown as it is: the file manager's own way of opening
+    /// one, with no module in between.
+    Picture,
     Terminal,
     /// Giving the data partition's files the SELinux labels the installed
     /// system's rules give them: what it does and a swipe to start, then
@@ -156,9 +171,22 @@ pub enum Screen {
     FontLicense,
     /// Which slot the phone starts from next.
     Slot,
+    /// What the slot's vbmeta image says of dm-verity and verification,
+    /// the switches that change the flags, and the copy of the image kept
+    /// to put back.
+    VerifiedBoot,
+    /// What the kernel the phone runs is, and whether the slot's boot image
+    /// carries KernelSU's patch: the switch that puts it in or takes it out,
+    /// with a swipe to make the change.
+    KernelSu,
     /// The installed system and the one Skyward installed beside it: which
     /// of them starts, switching between them, and taking the other away.
     Systems,
+    /// The modules put beside the recovery, and what Skyward makes of each.
+    Modules,
+    /// One of them: what it says of itself, what it may reach, what it says
+    /// while it runs, and the way to take it away.
+    Module,
     /// The phone's own fastbootd serving the computer's fastboot, and where
     /// to go from it. Its only page, worked with the keys: the partitions
     /// the touchscreen runs from are left out while fastbootd rewrites
@@ -206,6 +234,9 @@ pub enum Confirm {
     FactoryReset,
     /// Delete the entry the file page shows.
     DeleteEntry,
+    /// A track a module declared on its page, by its place among the tracks
+    /// that page draws: sliding it to its end is the module's to act on.
+    Module(usize),
     /// Delete the backup the restore page shows.
     DeleteBackup,
     /// Install the update that waits to be agreed to.
@@ -226,8 +257,16 @@ pub enum Confirm {
     SwitchSystem,
     /// Take the other system away.
     RemoveSystem,
+    /// Take the module the module page shows away, whole folder and all.
+    RemoveModule,
     /// Install the system the installer holds with the room chosen.
     InstallSystem,
+    /// Change the slot's verified boot flags, as the verified boot page
+    /// chose.
+    Avb,
+    /// Put KernelSU's patch into the slot's boot image, or take it out, as
+    /// the KernelSU page chose.
+    Ksu,
 }
 
 /// What a control does when touched.
@@ -281,6 +320,37 @@ pub enum Action {
     BackupTo(Place),
     /// Open a backup found, by its place in the list, to restore it.
     OpenBackup(usize),
+    /// Open the module at this place among those found, to see what it
+    /// offers and what can be done with it. A module Skyward draws the page
+    /// of opens on that page, settings and all; one that draws its own is
+    /// opened to be set up, and run from the list of the ones that can be.
+    OpenModule(usize),
+    /// Open and run the module at this place among those found, from the
+    /// list of the ones that draw their own page.
+    LaunchModule(usize),
+    /// Run the module the page shows, with the settings kept for it.
+    RunModuleShown,
+    /// Stop the module the page shows while it runs.
+    StopModuleShown,
+    /// Turn the module the page shows on or off.
+    ToggleModule,
+    /// A control the module declared on its page was touched: its place
+    /// among the words that page's controls answer by.
+    ModuleAct(usize),
+    /// Open the small menu of things to do with the module at this place
+    /// among those found.
+    ModuleMenu(usize),
+    /// Close the small menu, doing nothing.
+    CloseModuleMenu,
+    /// Type into one setting of the module shown, by its place among the
+    /// settings that module declared.
+    TypeConfig(usize),
+    /// A setting that is not typed, moved on to its next value: a switch
+    /// flipped, or a choice stepped to the word after the one it shows. The
+    /// two numbers are the setting on the page and the value wanted.
+    SetConfig(usize, usize),
+    /// Choose a package to put beside the recovery as a module.
+    ImportAddon,
     /// Tick or untick a part of the backup being restored.
     RestorePart(usize),
     /// Stop backing up, or checking a backup before it is restored.
@@ -295,6 +365,9 @@ pub enum Action {
     PickSlot(Slot),
     /// Pick this system to start next; a swipe then switches to it.
     PickSystem(Who),
+    /// Open the page a package is chosen on, to install a system beside
+    /// the installed one.
+    InstallSecond,
     /// Give the root of the system being installed the size at this place
     /// in those offered.
     SystemSize(usize),
@@ -306,6 +379,10 @@ pub enum Action {
     ClearSearch,
     /// Leave the search, by the round button beside its field.
     CloseSearch,
+    /// Do nothing: a row that is there to be read, not touched.
+    Nothing,
+    /// Open a folder inside the zip being looked at. Files stay read-only.
+    ArchiveEntry(usize),
     /// Open the file manager's entry at this place in the folder: a folder
     /// to look in, a text file to edit, or what can be done with any other.
     OpenEntry(usize),
@@ -334,6 +411,9 @@ pub enum Action {
     SaveText,
     /// Open the page of the permissions of the entry the file page shows.
     OpenPermissions,
+    /// Let the module at this place among those found handle the file the
+    /// page shows: one that declared `on_file` for this kind of file.
+    FileHook(usize),
     /// Turn this permission bit of the entry the file page shows on or off.
     ModeBit(u32),
     /// Ask to delete the entry the file page shows, or the backup the
@@ -341,6 +421,11 @@ pub enum Action {
     AskDelete,
     /// How to go on when a name is taken where an entry goes.
     Resolve(ClashChoice),
+    /// Look for entries whose SELinux context the installed system's rules
+    /// do not give them, without changing any.
+    LookRelabel,
+    /// Give the entries a look found the contexts the rules give them.
+    FixRelabel,
     /// Stop giving the data partition's files their labels.
     StopRelabel,
     /// Open the page of the filesystem page's partition at this place.
@@ -387,6 +472,24 @@ pub enum Action {
     UpdateSkyward,
     /// Stop downloading the build.
     StopSkywardUpdate,
+    /// Pick the change to the slot's verified boot flags that a swipe then
+    /// makes: a check, and where it goes.
+    PickAvb(AvbCheck, bool),
+    /// Keep a copy of the slot's vbmeta image on the metadata partition.
+    AvbBackup,
+    /// Put the copy kept back into the slot's vbmeta image.
+    AvbRestore,
+    /// Pick the change to KernelSU's patch that a swipe then makes: whether
+    /// the slot's boot image is patched.
+    PickKsu(bool),
+    /// Pick the implementation of KernelSU's patch to put in, by its place
+    /// among those the image carries.
+    PickKsuFlavor(usize),
+    /// Choose a kernel module file to patch with instead of the one the
+    /// image carries.
+    PickKsuModule,
+    /// Go back to the module the image carries.
+    ClearKsuModule,
     /// A control whose work is not wired up yet; touching it says so.
     Unavailable(&'static str),
 }
@@ -459,6 +562,31 @@ pub enum Effect {
     /// Read the systems for the systems page, telling them with
     /// [`App::set_systems`].
     ReadSystems,
+    /// Read the modules beside the recovery for the modules page, telling
+    /// them with [`App::set_addons`].
+    ReadAddons,
+    /// Take the package at this path apart and put what it holds beside the
+    /// recovery as a module, telling how it went with
+    /// [`App::addon_imported`].
+    ImportAddon(Place, String),
+    /// A zip was opened from a folder: ask the runtime whether it holds a
+    /// module before treating an unknown zip as an update to install.
+    OpenZip(String),
+    /// Take the module with this name away, whole folder and all, telling
+    /// how it went with [`App::addon_removed`].
+    RemoveAddon(String),
+    /// Run the module with this name on its own page, telling what it says
+    /// with [`App::module_line`], [`App::module_drawn`] and
+    /// [`App::module_ended`]. `args` are the words given to it, such as the
+    /// path of a file the manager opened with it.
+    RunModule { id: String, args: Vec<String> },
+    /// Stop the module running, with everything it started.
+    StopModule,
+    /// Send a line to the module the page shows: what its page was touched
+    /// for, or the words a field was left with.
+    ModuleEvent(String),
+    /// Remember the module with this id as off (empty name) or back on.
+    SetAddonOff(String, bool),
     /// Write this system's boot set into the boot partitions and restart
     /// into it, telling of a switch that did not go with
     /// [`App::systems_work_failed`].
@@ -524,6 +652,9 @@ pub enum Effect {
     /// [`editor::MAX_BYTES`] and one byte more, telling what it holds with
     /// [`App::text_opened`].
     OpenText(String),
+    /// Read the picture at this path and show it on its own page, telling
+    /// how it went with [`App::picture_opened`].
+    OpenPicture(String),
     /// Write `text` as the contents of the file at `path`, which keeps what
     /// it has beside them; how it went comes back with
     /// [`App::text_saved`].
@@ -532,6 +663,10 @@ pub enum Effect {
     Delete(String),
     /// Stop the work on files under way.
     StopJob,
+    /// Look at the data partition's files for SELinux contexts the rules do
+    /// not give them, telling how it goes with [`App::relabel_looking`],
+    /// [`App::relabel_progress`] and [`App::relabel_looked`].
+    LookRelabel,
     /// Give the data partition's files the SELinux labels the installed
     /// system's rules give them, telling how it goes with
     /// [`App::relabel_started`], [`App::relabel_progress`] and
@@ -586,11 +721,37 @@ pub enum Effect {
     /// Ask GitHub for Skyward's newest release, telling what it answered
     /// with [`App::skyward_checked`].
     CheckSkyward,
+    /// Ask GitHub for the repository's contributors, telling what it
+    /// answered with [`App::contributors_loaded`].
+    LoadContributors,
     /// Download `build` and write it into the recovery partitions, telling
     /// how it goes with [`App::skyward_progress`] and
     /// [`App::skyward_ended`].
     UpdateSkyward(Build),
     StopSkywardUpdate,
+    /// Read what the slot's verified boot stands at, telling it with
+    /// [`App::set_avb`].
+    ReadAvb,
+    /// Turn `check` on or off in the slot's vbmeta image, telling how it
+    /// went with [`App::avb_changed`].
+    SetAvb { check: AvbCheck, on: bool },
+    /// Write the slot's vbmeta image to the metadata partition, telling how
+    /// it went with [`App::avb_kept`].
+    AvbBackup,
+    /// Put the copy kept back into the slot's vbmeta image, telling how it
+    /// went with [`App::avb_put_back`].
+    AvbRestore,
+    /// Read what the module at this path says of itself, to show the
+    /// version of a module the owner gave.
+    ReadKsuModule(String),
+    /// Read what KernelSU's patch stands at, telling it with
+    /// [`App::set_ksu`].
+    ReadKsu,
+    /// Put KernelSU's patch into the slot's boot image, or take it out
+    /// again, telling how it went with [`App::ksu_changed`]. `of` names the
+    /// implementation to patch with, by the name its folder carries; none
+    /// takes the patch out, which needs no implementation.
+    SetKsu { on: bool, of: Option<String>, custom: Option<String> },
     /// Merge the update that waits in the slot the phone runs from,
     /// telling how it goes with [`App::set_update`].
     Merge,
@@ -876,6 +1037,12 @@ impl Fade {
     }
 }
 
+/// Whether a page is drawn under the moving field: the wordmark, the
+/// version under it, and what is written under them.
+fn under_field(screen: Screen) -> bool {
+    matches!(screen, Screen::About | Screen::Credits)
+}
+
 /// How the bar's title comes and goes: sharpening in on a spring and
 /// blurring away on a quicker one, or on the About page, fading in a
 /// straight line together with the bar.
@@ -1069,6 +1236,13 @@ fn keyboard_strip(t: &Theme, frame: &Frame) -> (Canvas, i32) {
 
 pub struct App {
     pub state: State,
+    /// The picture the picture page shows: kept apart from the state the
+    /// pages compare, since a canvas of pixels is drawn, not compared.
+    pub picture: Option<crate::picture::Picture>,
+    /// The password sent for a network, and to which, until the WLAN says how
+    /// joining went. It is kept of the settings only where the network took
+    /// it.
+    pending: Option<wlan::Pending>,
     /// The pages open, the one shown last: each with how far it is
     /// scrolled and where the keys are on it.
     stack: Vec<(Screen, f32, Focus)>,
@@ -1105,7 +1279,7 @@ pub struct App {
     /// The current page's large and bar titles, for their words and the
     /// theme, with their blurred versions as they are needed. A page can
     /// change its title in place, as work on files does once it ends.
-    titles: Option<((&'static str, bool), Blurs, Blurs)>,
+    titles: Option<((String, bool), Blurs, Blurs)>,
     /// The icon and words of the current page's folding search bar, for
     /// its words and the theme.
     search_words: Option<((&'static str, bool), Canvas)>,
@@ -1222,7 +1396,9 @@ impl App {
         };
         let hero = stack.last().expect("stack non-empty").0 == Screen::About;
         App {
+            picture: None,
             state: State::default(),
+            pending: None,
             stack,
             frame: None,
             spots: None,
@@ -1416,7 +1592,7 @@ impl App {
         let darkens = self.row_press.map(|p| p.rise).filter(|&rise| rise > now);
         let easing = self.bright.moving(now).then_some(now + BACKLIGHT_STEP_MS);
         let held = match self.drag {
-            Drag::Press { action: Some(Action::OpenEntry(_)), at, .. } => Some(at + LONG_PRESS_MS),
+            Drag::Press { action: Some(Action::OpenEntry(_) | Action::OpenModule(_)), at, .. } => Some(at + LONG_PRESS_MS),
             _ => None,
         };
         let repeat = match self.button {
@@ -1470,6 +1646,14 @@ impl App {
         {
             self.drag = Drag::Held;
             fx.extend(self.held_entry(i));
+        }
+        // A module held in the list opens what can be done with it, as a
+        // held entry of a folder does.
+        if let Drag::Press { action: Some(Action::OpenModule(i)), at, .. } = self.drag
+            && now >= at + LONG_PRESS_MS
+        {
+            self.drag = Drag::Held;
+            fx.extend(self.act(Action::ModuleMenu(i), now));
         }
         if let Some((key, Press::Power { spot: Spot { stop: Stop::Hit(Action::OpenEntry(i)), .. }, at, .. })) = self.button
             && now >= at + LONG_PRESS_MS
@@ -1563,7 +1747,7 @@ impl App {
                 self.cue = None;
             }
         }
-        if self.screen() == Screen::About {
+        if under_field(self.screen()) {
             let look = self.theme().hero.glow;
             match &mut self.glow {
                 Some(g) if std::ptr::eq(g.look(), look) => g.advance(now),
@@ -1580,6 +1764,7 @@ impl App {
         fx
     }
 
+    /// Whether the About page's field is on screen, moving.
     /// Whether the About page's field is on screen, moving.
     fn glowing(&self) -> bool {
         self.glow.is_some() && self.display_on && self.top().1 < self.theme().m.dp(ABOUT_FIELD_DP)

@@ -300,7 +300,7 @@ impl Fonts {
 #[cfg(test)]
 pub(crate) fn bundled() -> Fonts {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../resources/fonts");
-    Fonts::load(format!("{dir}/MiSansVF.ttf"), 0, format!("{dir}/KirkMono-Regular.ttf")).unwrap()
+    Fonts::load(format!("{dir}/MiSansVF.ttf"), 0, format!("{dir}/SarasaFixedSC-Regular.ttf")).unwrap()
 }
 
 #[cfg(test)]

@@ -118,6 +118,28 @@ pub enum FileType {
     Other,
 }
 
+impl FileType {
+    /// The word a module names this kind of file by, in its capabilities:
+    /// `open:` followed by this name, such as `open:picture`.
+    pub fn capability(self) -> &'static str {
+        match self {
+            Self::Archive => "archive",
+            Self::DiskImage => "image",
+            Self::Picture => "picture",
+            Self::Video => "video",
+            Self::Audio => "audio",
+            Self::Package => "package",
+            Self::Text => "text",
+            Self::Code => "code",
+            Self::Document => "document",
+            Self::Spreadsheet => "spreadsheet",
+            Self::Presentation => "presentation",
+            Self::Pdf => "pdf",
+            Self::Other => "other",
+        }
+    }
+}
+
 /// The extensions of each type, in lower case: those the stock file
 /// manager gives an icon of their own, grouped as it colours them, and the
 /// compressed files and images a recovery handles besides.
@@ -229,6 +251,23 @@ pub fn rows(t: &Theme, f: &Fonts, entries: &[FileRow], action: fn(usize) -> Acti
     for e in entries {
         let lines = name_lines(&f.heading, m.dp(NAME_DP), &e.name, w).len();
         y += (m.dp(ROW_DP) + m.dp(NAME_LINE_DP) * (lines - 1) as f32).round();
+        edges.push(y);
+    }
+    Rows { edges, action: Some(action) }
+}
+
+/// The list's rows for `entries` at one height, for a list too long to
+/// measure every name of: a name with room for two lines has it, one that
+/// would fit on a line has a little to spare. Where a folder is read, the
+/// names are few enough to measure; a package may hold thousands.
+pub fn rows_flat(t: &Theme, entries: &[FileRow], action: fn(usize) -> Action) -> Rows {
+    let m = &t.m;
+    let h = (m.dp(ROW_DP) + m.dp(NAME_LINE_DP)).round();
+    let mut y = m.dp(ROWS_TOP_DP).round();
+    let mut edges = Vec::with_capacity(entries.len() + 1);
+    edges.push(y);
+    for _ in entries {
+        y += h;
         edges.push(y);
     }
     Rows { edges, action: Some(action) }

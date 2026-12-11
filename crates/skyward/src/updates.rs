@@ -42,6 +42,8 @@ pub enum Task {
     /// `codename` names; where that fails, `probe` says whether the network
     /// is why.
     CheckSkyward { probe: String, codename: String },
+    /// Ask GitHub who has contributed to the repository.
+    LoadContributors,
     /// Download `build` to `path`, check that its image is Skyward for the
     /// phone `codename` names, and write the image into the recovery
     /// partitions of the slot that starts next and of any other slot that
@@ -53,6 +55,8 @@ pub enum Event {
     Checked(Result<Option<Release>, Unanswered>),
     /// What GitHub answered of Skyward's newest release.
     SkywardChecked(Result<Newest, Unanswered>),
+    /// Who GitHub says contributed, or why they could not be asked.
+    ContributorsLoaded(Result<Vec<github::Contributor>, String>),
     /// How far the download has come, and how fast it goes, in bytes a
     /// second.
     Progress(Progress, u64),
@@ -140,6 +144,12 @@ impl Worker {
                     *using.lock().expect("the agent is not held by a thread that panicked") = Some(a.clone());
                     let answer = github::ask(&a, &codename, skyward_info::VERSION).map_err(|e| unanswered(&e, github::LATEST, &probe, &servers));
                     tell(Event::SkywardChecked(answer));
+                }
+                Task::LoadContributors => {
+                    let a = http::agent(servers.clone());
+                    *using.lock().expect("the agent is not held by a thread that panicked") = Some(a.clone());
+                    let answer = github::ask_contributors(&a).map_err(|e| format!("{e:#}"));
+                    tell(Event::ContributorsLoaded(answer));
                 }
                 // GitHub's API hands the zip out at a short-lived address
                 // of the file itself, which it gives again once one has

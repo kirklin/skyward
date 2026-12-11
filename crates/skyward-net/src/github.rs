@@ -7,8 +7,66 @@ use serde::Deserialize;
 /// Where GitHub answers which release of Skyward is the newest.
 pub const LATEST: &str = "https://api.github.com/repos/kirklin/skyward/releases/latest";
 
+/// Where GitHub answers who has contributed to the repository.
+pub const CONTRIBUTORS: &str = "https://api.github.com/repos/kirklin/skyward/contributors?per_page=100";
+
 /// The version of GitHub's API the answer is read as.
 const API_VERSION: &str = "2022-11-28";
+
+/// The people the credits page names when GitHub cannot be reached: the
+/// maintainers and those whose work is in the builds so far, as names and
+/// the handles they go by on GitHub.
+pub const FALLBACK_CONTRIBUTORS: [(&str, &str); 6] = [
+    ("Kirk Lin", "@kirklin"),
+    ("Furry新空", "@FurryXinkong"),
+    ("CGl123", "@CGl123"),
+    ("yinshibai", "@Dingtaiqi"),
+    ("lingdianshiren", "@ldsrwu"),
+    ("GeekerKuan", "@GeekerKuan"),
+];
+
+/// A contributor GitHub names, as the credits page shows them: their
+/// display name and the handle they go by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Contributor {
+    pub name: String,
+    pub handle: String,
+}
+
+/// The contributors `answer`, GitHub's answer at [`CONTRIBUTORS`], names.
+/// Bots and entries without a login are left out.
+pub fn contributors(answer: &str) -> Result<Vec<Contributor>> {
+    let people: Vec<ContributorJson> = serde_json::from_str(answer).context("read GitHub's contributors")?;
+    Ok(people
+        .into_iter()
+        .filter(|p| !p.login.ends_with("[bot]") && p.r#type == "User")
+        .map(|p| Contributor { name: p.name.unwrap_or_else(|| p.login.clone()), handle: format!("@{}", p.login) })
+        .collect())
+}
+
+#[derive(Deserialize)]
+struct ContributorJson {
+    login: String,
+    name: Option<String>,
+    r#type: String,
+}
+
+/// Ask GitHub for the repository's contributors.
+pub fn ask_contributors(agent: &ureq::Agent) -> Result<Vec<Contributor>> {
+    let mut response = agent
+        .get(CONTRIBUTORS)
+        .header("Accept", "application/vnd.github+json")
+        .header("X-GitHub-Api-Version", API_VERSION)
+        .header("User-Agent", "Skyward")
+        .call()
+        .with_context(|| format!("ask {CONTRIBUTORS}"))?;
+    let status = response.status();
+    let body = response.body_mut().read_to_string().with_context(|| format!("read the answer of {CONTRIBUTORS}"))?;
+    if !status.is_success() {
+        bail!(refusal(status, &body));
+    }
+    contributors(&body)
+}
 
 /// The newest release, as the build of Skyward that asked sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,6 +204,24 @@ fn refusal(status: ureq::http::StatusCode, body: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What GitHub answers of the repository's contributors, with the
+    /// parts that do not matter here left out.
+    const CONTRIBUTORS_ANSWER: &str = r#"[{"login":"kirklin","name":"Kirk Lin","type":"User","contributions":100},{"login":"FurryXinkong","name":null,"type":"User","contributions":40},{"login":"dependabot[bot]","name":null,"type":"Bot","contributions":9},{"login":"some-org","name":null,"type":"Organization","contributions":3}]"#;
+
+    #[test]
+    fn contributors_are_named_without_bots_or_organizations() {
+        let got = contributors(CONTRIBUTORS_ANSWER).unwrap();
+        assert_eq!(got, vec![
+            Contributor { name: "Kirk Lin".into(), handle: "@kirklin".into() },
+            Contributor { name: "FurryXinkong".into(), handle: "@FurryXinkong".into() },
+        ], "only people, by their name or login");
+    }
+
+    #[test]
+    fn an_unreadable_contributors_answer_is_refused() {
+        assert!(contributors("not json").is_err());
+    }
 
     /// What GitHub answered of the newest release on 2026-11-07, with the
     /// parts that do not matter here left out.

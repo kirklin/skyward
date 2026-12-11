@@ -156,6 +156,20 @@ mod sys {
         Ok(done)
     }
 
+    /// Where the reason the other system's start stopped is kept.
+    pub const LAST_START: &str = "/metadata/skyward/last-start.txt";
+
+    /// Keep `why`, the reason the other system's start stopped, in
+    /// [`LAST_START`], with what the kernel said of it: the recovery shows
+    /// it from misc once, and this outlasts the restart that brought the
+    /// recovery up.
+    pub fn keep_last_start(why: &str) -> Result<()> {
+        writable(|| {
+            let path = Path::new(LAST_START);
+            fs::write(path, format!("{why}\n")).with_context(|| format!("write {}", path.display()))
+        })
+    }
+
     /// The state as kept now.
     pub fn state() -> Result<State> {
         metadata()?;
@@ -236,10 +250,16 @@ mod sys {
         Ok(hex::encode(sum.finalize()))
     }
 
-    /// Whether the installed system's vendor_boot or dtbo in `slot` differ
-    /// from when the other system was installed.
-    pub fn changed(state: &State, slot: Slot) -> Result<bool> {
+    /// Whether the installed system changed under the other one: its
+    /// vendor_boot or dtbo in `slot`, or, where both this state and
+    /// `fingerprint`, the build as the phone names it now, the build it
+    /// was when the other system was installed. The sums are what is left
+    /// to go by where the state was kept before a build was kept with it.
+    pub fn changed(state: &State, slot: Slot, fingerprint: Option<&str>) -> Result<bool> {
         let Some(system) = &state.system else { return Ok(false) };
+        if let (Some(was), Some(now)) = (&system.fingerprint, fingerprint) {
+            return Ok(was != now);
+        }
         Ok(sum_of(&store::partition(by_name(), "vendor_boot", slot))? != system.vendor_boot
             || sum_of(&store::partition(by_name(), "dtbo", slot))? != system.dtbo)
     }
@@ -249,12 +269,14 @@ mod sys {
     /// new area of the data partition, which has to be open, and its boot
     /// set, with `program` to start it, put in the store, made where there
     /// is none yet. `slot` is the slot the phone runs from, whose
-    /// init_boot image lends its header.
-    pub fn install<R: Read + Seek>(zip: &mut ZipArchive<R>, contents: &Contents, size: u64, program: &[u8], slot: Slot, progress: &mut dyn FnMut(Step)) -> Result<()> {
-        writable(|| install_now(zip, contents, size, program, slot, progress))
+    /// init_boot image lends its header, and `fingerprint` the build the
+    /// installed system names itself, kept so that a build swapped under
+    /// the other system is noticed.
+    pub fn install<R: Read + Seek>(zip: &mut ZipArchive<R>, contents: &Contents, size: u64, program: &[u8], slot: Slot, fingerprint: Option<&str>, progress: &mut dyn FnMut(Step)) -> Result<()> {
+        writable(|| install_now(zip, contents, size, program, slot, fingerprint, progress))
     }
 
-    fn install_now<R: Read + Seek>(zip: &mut ZipArchive<R>, contents: &Contents, size: u64, program: &[u8], slot: Slot, progress: &mut dyn FnMut(Step)) -> Result<()> {
+    fn install_now<R: Read + Seek>(zip: &mut ZipArchive<R>, contents: &Contents, size: u64, program: &[u8], slot: Slot, fingerprint: Option<&str>, progress: &mut dyn FnMut(Step)) -> Result<()> {
         let path = Path::new(PATH);
         let mut state = State::load(path)?;
         ensure!(state.switching.is_none(), "a switch begun before is not done yet");
@@ -302,6 +324,7 @@ mod sys {
                 own_ramdisk,
                 vendor_boot: sum_of(&store::partition(by_name(), "vendor_boot", slot))?,
                 dtbo: sum_of(&store::partition(by_name(), "dtbo", slot))?,
+                fingerprint: fingerprint.map(str::to_string),
             })
         })();
         match made {

@@ -54,8 +54,12 @@ fn read(version_prop: &str) -> Result<Overview> {
     let current = skyward_vab::current_slot()?.context("not an A/B phone")?;
     let props = skyward_info::installed_props(current)?;
     let state = install::state()?;
+    // The build the phone runs is the one the props were read of; the slot
+    // that starts next is the one whose boot partitions hold whichever
+    // system starts, and it carries the same build until an update lands
+    // in it, which is what the check is for.
     let changed = match state.system {
-        Some(_) => install::changed(&state, next_slot()?)?,
+        Some(_) => install::changed(&state, next_slot()?, props.get("ro.build.fingerprint").map(String::as_str))?,
         None => false,
     };
     let held = install::held(&state, current)?;

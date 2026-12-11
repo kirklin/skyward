@@ -217,6 +217,70 @@ impl Canvas {
         Ok(())
     }
 
+    /// A picture read as a canvas of its own, whole: the pixels a program
+    /// beside the recovery drew, in the order this canvas keeps them.
+    pub fn read_png(bytes: &[u8]) -> anyhow::Result<Canvas> {
+        let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+        decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+        let mut reader = decoder.read_info()?;
+        let mut image = vec![0; reader.output_buffer_size()];
+        let frame = reader.next_frame(&mut image)?;
+        let (w, h) = (frame.width, frame.height);
+        let mut data = kept((w * h * 4) as usize);
+        data.clear();
+        match frame.color_type {
+            png::ColorType::Rgba => data.extend_from_slice(&image[..frame.buffer_size()]),
+            png::ColorType::Rgb => {
+                for px in image[..frame.buffer_size()].as_chunks::<3>().0 {
+                    data.extend_from_slice(&[px[0], px[1], px[2], 255]);
+                }
+            }
+            png::ColorType::Grayscale => {
+                for &grey in &image[..frame.buffer_size()] {
+                    data.extend_from_slice(&[grey, grey, grey, 255]);
+                }
+            }
+            all => anyhow::bail!("a picture in {all:?} is not one this reads"),
+        }
+        Ok(Canvas { w, h, data, top: 0, bottom: h, left: 0, span: w })
+    }
+
+    /// This canvas at another size, whole: each pixel taken from the four
+    /// around its place here, so that a page drawn small reads at the
+    /// screen's size.
+    pub fn scaled(&self, w: u32, h: u32) -> Canvas {
+        assert!(self.whole(), "a picture is scaled from a canvas that holds all of itself");
+        assert!(w > 0 && h > 0, "a picture scaled to nothing is no picture");
+        let (last_x, last_y) = (self.w.saturating_sub(1), self.h.saturating_sub(1));
+        let mut data = kept((w * h * 4) as usize);
+        data.clear();
+        let (sw, sh) = (self.w as f32, self.h as f32);
+        for y in 0..h {
+            let sy = ((y as f32 + 0.5) * sh / h as f32 - 0.5).clamp(0.0, last_y as f32);
+            let (y0, fy) = (sy.floor() as u32, sy - sy.floor());
+            let y1 = (y0 + 1).min(last_y);
+            for x in 0..w {
+                let sx = ((x as f32 + 0.5) * sw / w as f32 - 0.5).clamp(0.0, last_x as f32);
+                let (x0, fx) = (sx.floor() as u32, sx - sx.floor());
+                let x1 = (x0 + 1).min(last_x);
+                let at = |xx: u32, yy: u32| {
+                    let i = ((yy * self.w + xx) * 4) as usize;
+                    (self.data[i], self.data[i + 1], self.data[i + 2], self.data[i + 3])
+                };
+                let (a, b, c, d) = (at(x0, y0), at(x1, y0), at(x0, y1), at(x1, y1));
+                for (top, bottom) in [(a.0, c.0), (a.1, c.1), (a.2, c.2), (a.3, c.3)]
+                    .iter()
+                    .zip([(b.0, d.0), (b.1, d.1), (b.2, d.2), (b.3, d.3)])
+                {
+                    let near = top.0 as f32 + (top.1 as f32 - top.0 as f32) * fx;
+                    let far = bottom.0 as f32 + (bottom.1 as f32 - bottom.0 as f32) * fx;
+                    data.push((near + (far - near) * fy).round().clamp(0.0, 255.0) as u8);
+                }
+            }
+        }
+        Canvas { w, h, data, top: 0, bottom: h, left: 0, span: w }
+    }
+
     /// Take on the rows `band` holds, the same columns of them as this
     /// canvas holds, which run on from this canvas's last row or up to its
     /// first.
@@ -335,29 +399,6 @@ impl Canvas {
         for row in y0..y1 {
             let (start, end) = (self.at(x0, row), self.at(x1, row));
             self.data[start..end].as_chunks_mut::<4>().0.fill(px);
-        }
-    }
-
-    /// Paint rows `y0..y1` with a colour computed per pixel centre.
-    pub fn shade_rows(&mut self, y0: u32, y1: u32, paint: impl Fn(f32, f32) -> Rgba) {
-        let (y0, y1) = self.rows(y0 as i32, y1 as i32);
-        let (x0, x1) = self.columns(0, self.w as i32);
-        for y in y0..y1 {
-            for x in x0..x1 {
-                let c = paint(x as f32 + 0.5, y as f32 + 0.5);
-                self.blend(x, y, c, 1.0);
-            }
-        }
-    }
-
-    /// Overwrite row `y`, which the canvas holds, with `paint(x)` for every
-    /// column `x` it holds.
-    pub fn paint_row(&mut self, y: u32, paint: impl Fn(usize) -> Rgba) {
-        let start = self.at(self.left as i32, y as i32);
-        let row = &mut self.data[start..start + (self.span * 4) as usize];
-        for (x, p) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-            let c = paint(self.left as usize + x);
-            *p = [c.r, c.g, c.b, c.a];
         }
     }
 
@@ -920,26 +961,6 @@ impl Canvas {
         }
     }
 
-    /// Ellipse outline using a first-order distance estimate, which is accurate
-    /// for the thin strokes icons use.
-    pub fn stroke_ellipse(&mut self, cx: f32, cy: f32, rx: f32, ry: f32, t: f32, color: Rgba) {
-        let (x0, x1) = self.columns((cx - rx - t).floor() as i32, (cx + rx + t).ceil() as i32);
-        let (y0, y1) = self.rows((cy - ry - t).floor() as i32, (cy + ry + t).ceil() as i32);
-        for py in y0..y1 {
-            for px in x0..x1 {
-                let (x, y) = (px as f32 + 0.5 - cx, py as f32 + 0.5 - cy);
-                let f = (x / rx).powi(2) + (y / ry).powi(2) - 1.0;
-                let gx = 2.0 * x / (rx * rx);
-                let gy = 2.0 * y / (ry * ry);
-                let d = f.abs() / (gx * gx + gy * gy).sqrt().max(1e-6);
-                let cov = (0.5 - (d - t / 2.0)).clamp(0.0, 1.0);
-                if cov > 0.0 {
-                    self.blend(px, py, color, cov);
-                }
-            }
-        }
-    }
-
     /// A line `t` wide with round ends. Each row looks only at the pixels
     /// whose centres lie near enough the line for it to cover them, and
     /// writes straight those it covers wholly.
@@ -1049,25 +1070,10 @@ impl Canvas {
         color: Rgba,
         max_w: Option<f32>,
     ) -> f32 {
-        self.text_with(face, text, x, baseline, px, Ink::Solid(color), max_w)
+        self.text_with(face, text, x, baseline, px, color, max_w)
     }
 
-    /// [`Canvas::text`] with the ink colour chosen per pixel, for gradient
-    /// lettering.
-    pub fn text_paint(
-        &mut self,
-        face: &Face,
-        text: &str,
-        x: f32,
-        baseline: f32,
-        px: f32,
-        paint: &dyn Fn(f32, f32) -> Rgba,
-        max_w: Option<f32>,
-    ) -> f32 {
-        self.text_with(face, text, x, baseline, px, Ink::Paint(paint), max_w)
-    }
-
-    fn text_with(&mut self, face: &Face, text: &str, x: f32, baseline: f32, px: f32, ink: Ink, max_w: Option<f32>) -> f32 {
+    fn text_with(&mut self, face: &Face, text: &str, x: f32, baseline: f32, px: f32, color: Rgba, max_w: Option<f32>) -> f32 {
         let scale = face.scale(px);
         let sf = face.font.as_scaled(scale);
         let (ell, ell_w) = face.glyph('…', scale);
@@ -1084,7 +1090,7 @@ impl Canvas {
             if let Some(lim) = limit {
                 let more = i + 1 < chars.len();
                 if pen + aw + if more { ell_w } else { 0.0 } > lim {
-                    self.glyph(face, ell, scale, pen, baseline, ink);
+                    self.glyph(face, ell, scale, pen, baseline, color);
                     pen += ell_w;
                     watched(|w| {
                         w.cut.insert(text.to_string());
@@ -1092,7 +1098,7 @@ impl Canvas {
                     break;
                 }
             }
-            self.glyph(face, id, scale, pen, baseline, ink);
+            self.glyph(face, id, scale, pen, baseline, color);
             pen += aw;
             prev = Some(id);
         }
@@ -1146,7 +1152,7 @@ impl Canvas {
 
     /// Glyph `id` with its pen position at (`x`, `baseline`), from its ink
     /// drawn for the nearest quarter of a pixel.
-    fn glyph(&mut self, face: &Face, id: GlyphId, scale: PxScale, x: f32, baseline: f32, ink: Ink) {
+    fn glyph(&mut self, face: &Face, id: GlyphId, scale: PxScale, x: f32, baseline: f32, color: Rgba) {
         let quarter = |v: f32| {
             let q = (v * SUBPIXELS).round();
             ((q / SUBPIXELS).floor() as i32, q.rem_euclid(SUBPIXELS) as u8)
@@ -1165,25 +1171,14 @@ impl Canvas {
             let covs = &art.cov[(gy * art.w as i32 + x0) as usize..(gy * art.w as i32 + x1) as usize];
             let start = self.at(ox + x0, py);
             let row = self.data[start..start + covs.len() * 4].as_chunks_mut::<4>().0;
-            for (k, (&c, p)) in covs.iter().zip(row).enumerate() {
+            for (&c, p) in covs.iter().zip(row) {
                 if c == 0 {
                     continue;
                 }
-                let color = match ink {
-                    Ink::Solid(color) => color,
-                    Ink::Paint(paint) => paint((ox + x0 + k as i32) as f32 + 0.5, py as f32 + 0.5),
-                };
                 blend_px(p, color, (color.a as u32 * c as u32 + 127) / 255);
             }
         }
     }
-}
-
-/// How text is inked: one colour, or one chosen per pixel.
-#[derive(Clone, Copy)]
-enum Ink<'a> {
-    Solid(Rgba),
-    Paint(&'a dyn Fn(f32, f32) -> Rgba),
 }
 
 impl Drop for Canvas {
@@ -1477,5 +1472,6 @@ mod tests {
         assert_eq!(dst.data[at(4, 2)..at(4, 2) + 4], [90, 120, 150, 255]);
         assert_eq!(dst.data[at(5, 2)], 0);
     }
+
 }
 

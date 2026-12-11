@@ -13,6 +13,7 @@ name = "skyward-pack"
 path = "src/main.rs"
 
 [dependencies]
+android-sparse-image = "0.2.0"
 anyhow = { workspace = true }
 clap = { version = "4.5.51", features = ["derive"] }
 hex = { workspace = true }
@@ -23,12 +24,14 @@ rust-fs-erofs = "0.6.0"
 sha2 = "0.10.9"
 skyward-bootimg = { path = "../skyward-bootimg" }
 skyward-config = { path = "../skyward-config" }
+skyward-ksu = { path = "../skyward-ksu" }
 skyward-programs = { path = "../skyward-programs" }
 tempfile = "3.27.0"
 # Takes the stock recovery partition out of a full update package on its
 # server, reading only what that partition takes, and reads the other
 # partitions where they lie in it.
 unpayload = { version = "0.1.2", default-features = false, features = ["http"] }
+zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
 serde_json = "1.0.145"

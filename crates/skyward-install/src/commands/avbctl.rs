@@ -5,31 +5,20 @@
 //! is a flag in the header of the top-level vbmeta image of the slot the
 //! phone runs from, which an unlocked bootloader honours. What it prints
 //! and how it ends are what those scripts read.
+//!
+//! The flags themselves are [`skyward_vab::avb`]'s, which the pages that
+//! change them without a script use as well.
 
 use super::Io;
+use skyward_vab::avb::{self, Check};
 use std::ffi::OsString;
-use std::fs::{File, OpenOptions};
-use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// How avbctl ends, numbered as sysexits.h numbers them.
 const DONE: i32 = 0;
 const MISUSED: i32 = 64;
 const FAILED: i32 = 70;
 const REFUSED: i32 = 77;
-
-/// A vbmeta image's header: 256 bytes starting with its magic, its flags a
-/// big-endian 32-bit word 120 bytes in.
-const HEADER_LEN: usize = 256;
-const MAGIC: &[u8] = b"AVB0";
-const FLAGS_AT: usize = 120;
-
-/// The footer ending a partition whose image carries its vbmeta image
-/// along: 64 bytes starting with its magic, where the vbmeta image starts
-/// in the partition a big-endian 64-bit word 20 bytes in.
-const FOOTER_LEN: usize = 64;
-const FOOTER_MAGIC: &[u8] = b"AVBf";
-const VBMETA_AT: usize = 20;
 
 const USAGE: &str = "\
 avbctl - command-line tool for AVB.
@@ -50,30 +39,6 @@ const LOCKED: &str = "\
 avbctl: the bootloader is locked, and a locked bootloader does not boot a slot
 whose vbmeta image has been changed. Run with --force to change it all the same.
 ";
-
-/// What avbctl turns on and off.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Check {
-    Verity,
-    Verification,
-}
-
-impl Check {
-    fn name(self) -> &'static str {
-        match self {
-            Check::Verity => "verity",
-            Check::Verification => "verification",
-        }
-    }
-
-    /// The flag in the header that turns it off.
-    fn off(self) -> u32 {
-        match self {
-            Check::Verity => 1 << 0,
-            Check::Verification => 1 << 1,
-        }
-    }
-}
 
 /// What avbctl is asked: whether a check is on, or to turn it on or off.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -118,8 +83,8 @@ fn avbctl(args: &[OsString], io: &mut Io, phone: &Phone) -> i32 {
         return MISUSED;
     };
     let (Command::Get(check) | Command::Set(check, _)) = command;
-    let on = match is_on(phone, check) {
-        Ok(on) => on,
+    let on = match avb::state(phone.by_name, phone.suffix) {
+        Ok(state) => state.is_on(check),
         Err(e) => {
             let _ = writeln!(io.errors, "avbctl: {e}");
             let _ = writeln!(io.errors, "Error getting whether {} is enabled.", check.name());
@@ -139,7 +104,7 @@ fn avbctl(args: &[OsString], io: &mut Io, phone: &Phone) -> i32 {
                 let _ = io.errors.write_all(LOCKED.as_bytes());
                 return REFUSED;
             }
-            if let Err(e) = set(phone, check, want) {
+            if let Err(e) = avb::set(phone.by_name, phone.suffix, check, want, force) {
                 let _ = writeln!(io.errors, "avbctl: {e}");
                 let _ = writeln!(io.errors, "Error setting {}.", check.name());
                 return FAILED;
@@ -154,67 +119,6 @@ fn say(io: &mut Io, text: &str) -> i32 {
         Ok(()) => DONE,
         Err(_) => FAILED,
     }
-}
-
-/// Whether `check` is on in the slot's top-level vbmeta image.
-fn is_on(phone: &Phone, check: Check) -> io::Result<bool> {
-    let (path, at) = top_level(phone)?;
-    let mut file = File::open(&path).map_err(|e| about(&path, e))?;
-    let header = header(&mut file, &path, at)?;
-    Ok(flags(&header) & check.off() == 0)
-}
-
-/// Turn `check` on or off in the slot's top-level vbmeta image, leaving the
-/// rest of it as it was.
-fn set(phone: &Phone, check: Check, on: bool) -> io::Result<()> {
-    let (path, at) = top_level(phone)?;
-    let mut file = OpenOptions::new().read(true).write(true).open(&path).map_err(|e| about(&path, e))?;
-    let mut header = header(&mut file, &path, at)?;
-    let flags = match on {
-        true => flags(&header) & !check.off(),
-        false => flags(&header) | check.off(),
-    };
-    header[FLAGS_AT..FLAGS_AT + 4].copy_from_slice(&flags.to_be_bytes());
-    file.seek(SeekFrom::Start(at)).and_then(|_| file.write_all(&header)).and_then(|()| file.sync_all()).map_err(|e| about(&path, e))
-}
-
-/// Where the slot's top-level vbmeta image starts: at the start of its
-/// vbmeta partition, or, on a phone without one, in its boot partition
-/// where the footer ending it says.
-fn top_level(phone: &Phone) -> io::Result<(PathBuf, u64)> {
-    let vbmeta = phone.by_name.join(format!("vbmeta{}", phone.suffix));
-    if vbmeta.exists() {
-        return Ok((vbmeta, 0));
-    }
-    let boot = phone.by_name.join(format!("boot{}", phone.suffix));
-    let mut file = File::open(&boot).map_err(|e| about(&boot, e))?;
-    let mut footer = [0; FOOTER_LEN];
-    file.seek(SeekFrom::End(-(FOOTER_LEN as i64))).and_then(|_| file.read_exact(&mut footer)).map_err(|e| about(&boot, e))?;
-    if !footer.starts_with(FOOTER_MAGIC) {
-        let why = format!("there is no {}, and {} does not end in a vbmeta footer", vbmeta.display(), boot.display());
-        return Err(io::Error::new(ErrorKind::InvalidData, why));
-    }
-    let at = u64::from_be_bytes(footer[VBMETA_AT..VBMETA_AT + 8].try_into().expect("eight bytes"));
-    Ok((boot, at))
-}
-
-/// The vbmeta header `at` bytes into `file`, the partition at `path`.
-fn header(file: &mut File, path: &Path, at: u64) -> io::Result<[u8; HEADER_LEN]> {
-    let mut header = [0; HEADER_LEN];
-    file.seek(SeekFrom::Start(at)).and_then(|_| file.read_exact(&mut header)).map_err(|e| about(path, e))?;
-    if !header.starts_with(MAGIC) {
-        return Err(io::Error::new(ErrorKind::InvalidData, format!("{} holds no vbmeta header {at} bytes in", path.display())));
-    }
-    Ok(header)
-}
-
-fn flags(header: &[u8; HEADER_LEN]) -> u32 {
-    u32::from_be_bytes(header[FLAGS_AT..FLAGS_AT + 4].try_into().expect("four bytes"))
-}
-
-/// `e`, saying which partition it came from.
-fn about(path: &Path, e: io::Error) -> io::Error {
-    io::Error::new(e.kind(), format!("{}: {e}", path.display()))
 }
 
 #[cfg(test)]
@@ -238,7 +142,7 @@ mod tests {
     fn ran(args: &[&str], phone: &Phone) -> (i32, String, String) {
         let args: Vec<OsString> = args.iter().map(OsString::from).collect();
         let (mut output, mut errors) = (Vec::new(), Vec::new());
-        let code = avbctl(&args, &mut Io { input: &mut io::empty(), output: &mut output, errors: &mut errors }, phone);
+        let code = avbctl(&args, &mut Io { input: &mut std::io::empty(), output: &mut output, errors: &mut errors }, phone);
         (code, String::from_utf8(output).unwrap(), String::from_utf8(errors).unwrap())
     }
 

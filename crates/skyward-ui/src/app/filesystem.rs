@@ -107,6 +107,11 @@ impl App {
     /// The partitions for the filesystem page, as the runtime read them,
     /// or why it could not.
     pub fn set_filesystems(&mut self, rows: Result<Vec<FsRow>, String>) {
+        if let Ok(rows) = &rows
+            && self.state.fs_chosen >= rows.len()
+        {
+            self.state.fs_chosen = 0;
+        }
         self.state.filesystems = Some(rows);
         self.refresh();
     }
@@ -276,5 +281,20 @@ mod tests {
             frame.hits.iter().any(|h| h.action == Action::EnterRecovery),
             "the recovery, which ran without the slot's partitions, brings them up to go on"
         );
+    }
+
+    #[test]
+    fn a_partition_page_falls_back_when_the_list_is_lost_or_shrinks() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Advanced, W, H, PPD);
+        tap(&mut app, &f, &i, Action::Open(Screen::Filesystems));
+        app.set_filesystems(Ok(fs_rows()));
+        tap(&mut app, &f, &i, Action::OpenFilesystem(2));
+        assert_eq!(app.screen(), Screen::Filesystem);
+        app.set_filesystems(Err("the partitions cannot be read again".into()));
+        let _ = app.frame(&f, &i);
+        app.set_filesystems(Ok(vec![fs_rows()[0].clone()]));
+        assert_eq!(app.state.fs_chosen, 0, "a shorter list starts at its first row");
+        let _ = app.frame(&f, &i);
     }
 }

@@ -42,7 +42,7 @@ impl App {
             let screen = self.screen();
             for rows in std::mem::take(&mut self.stale) {
                 let band = Band { rows, cols: (0, self.cols) };
-                let cx = Ctx { t: &t, f, info, state: &self.state, term: self.term.as_ref(), band: Some(band) };
+                let cx = Ctx { t: &t, f, info, state: &self.state, term: self.term.as_ref(), picture: self.picture.as_ref(), band: Some(band) };
                 let fresh = pages::render(screen, &cx);
                 let mut canvas = self.frame.take().expect("checked above").canvas;
                 assert_eq!(canvas.h, fresh.canvas.h, "a page drawn again in part is as tall as it was");
@@ -59,7 +59,7 @@ impl App {
             let screen = self.screen();
             let first = self.top().1.max(0.0) as u32;
             let band = Band { rows: (first, first + self.h), cols: (0, wide.min(w)) };
-            let cx = Ctx { t: &t, f, info, state: &self.state, term: self.term.as_ref(), band: Some(band) };
+            let cx = Ctx { t: &t, f, info, state: &self.state, term: self.term.as_ref(), picture: self.picture.as_ref(), band: Some(band) };
             let mut frame = pages::render(screen, &cx);
             if hide_root_back {
                 frame.back = false;
@@ -129,7 +129,7 @@ impl App {
         let held = frame.canvas.held();
         let t = self.theme();
         let band = Band { rows: (held.start, held.end), cols: (self.cols, wide) };
-        let cx = Ctx { t: &t, f, info, state: &self.state, term: self.term.as_ref(), band: Some(band) };
+        let cx = Ctx { t: &t, f, info, state: &self.state, term: self.term.as_ref(), picture: self.picture.as_ref(), band: Some(band) };
         let part = pages::render(self.screen(), &cx).canvas;
         self.frame.as_mut().expect("drawn above").canvas.replace(&part);
         self.cols = wide;
@@ -161,7 +161,7 @@ impl App {
         let screen = self.screen();
         for rows in bands {
             let band = Band { rows, cols: (0, w) };
-            let cx = Ctx { t: &t, f, info, state: &self.state, term: self.term.as_ref(), band: Some(band) };
+            let cx = Ctx { t: &t, f, info, state: &self.state, term: self.term.as_ref(), picture: self.picture.as_ref(), band: Some(band) };
             let part = pages::render(screen, &cx).canvas;
             self.frame.as_mut().expect("drawn above").canvas.join(&part);
         }
@@ -248,7 +248,7 @@ impl App {
             }
             let full_t = self.full_theme();
             self.draw_back_cue(out, &full_t, now);
-            widgets::status_bar(out, &full_t, f, &self.bar(clock, info), full_t.pal.status);
+            widgets::status_bar(out, &full_t, f, &self.bar(clock, info), self.status_ink(&full_t));
             if let Some((text, _)) = &self.toast {
                 widgets::toast(out, &full_t, f, text);
             }
@@ -277,10 +277,19 @@ impl App {
         self.compose_detail(out, f, info, now);
         let t = self.theme();
         self.draw_back_cue(out, &t, now);
-        widgets::status_bar(out, &t, f, &self.bar(clock, info), t.pal.status);
+        widgets::status_bar(out, &t, f, &self.bar(clock, info), self.status_ink(&t));
         if let Some((text, _)) = &self.toast {
             widgets::toast(out, &t, f, text);
         }
+    }
+
+    /// The ink for the status bar. A module filling the whole screen owns
+    /// the space under the bar too, so the bar is drawn fully transparent
+    /// there and the module's pixels show through untouched.
+    fn status_ink(&self, t: &Theme) -> Rgba {
+        let full = self.screen() == Screen::Module
+            && self.state.addon_shown().is_some_and(|f| f.manifest.as_ref().is_some_and(|m| m.is_fullscreen()));
+        if full { Rgba::rgb(0, 0, 0).with_alpha(0) } else { t.pal.status }
     }
 
     /// Compose the active content pane onto `out` (width `pane_w()`), including
@@ -311,10 +320,10 @@ impl App {
         if let Some((which, track)) = self.knob.take() {
             self.paint_knob(&t, f, which, track);
         }
-        let title = self.frame.as_ref().expect("rendered above").title;
-        let key = (title, self.state.dark);
-        if self.titles.as_ref().is_none_or(|(k, _, _)| *k != key) {
-            self.titles = Some((key, Blurs::new(widgets::big_title(&t, f, title)), Blurs::new(widgets::small_title(&t, f, title))));
+        let title = &self.frame.as_ref().expect("rendered above").title;
+        let key = (title.clone(), self.state.dark);
+        if self.titles.as_ref().is_none_or(|(k, _, _)| k != &key) {
+            self.titles = Some((key.clone(), Blurs::new(widgets::big_title(&t, f, title)), Blurs::new(widgets::small_title(&t, f, title))));
         }
         if let Some(fold) = self.frame.as_ref().and_then(|fr| fr.fold) {
             let key = (fold.hint, self.state.dark);
@@ -354,7 +363,7 @@ impl App {
             let (x, y, rw, rh) = row_part(press.rect, page);
             let pressed = t.pressed();
             let band = Band { rows: (y, y + rh), cols: (x, x + rw) };
-            let cx = Ctx { t: &pressed, f, info, state: &self.state, term: self.term.as_ref(), band: Some(band) };
+            let cx = Ctx { t: &pressed, f, info, state: &self.state, term: self.term.as_ref(), picture: self.picture.as_ref(), band: Some(band) };
             let down = pages::render(screen, &cx).canvas;
             assert_eq!((down.w, down.h), (page.w, page.h), "a page held down is laid out as it was");
             self.row_art = Some((page.crop(x, y, rw, rh), down.crop(x, y, rw, rh)));
@@ -507,7 +516,7 @@ impl App {
                             let (f, info) = fresh.expect("a page drawn again as it last showed has its rows in view drawn");
                             let mut c = self.spare.pop().unwrap_or_else(|| Canvas::new(out.w, 0));
                             c.resize((rows.edges[i + 1] - rows.edges[i]) as u32);
-                            let cx = Ctx { t, f, info, state: &self.state, term: self.term.as_ref(), band: None };
+                            let cx = Ctx { t, f, info, state: &self.state, term: self.term.as_ref(), picture: self.picture.as_ref(), band: None };
                             pages::row(screen, &cx, i, &mut c);
                             self.drawn.push((i, c));
                             self.drawn.len() - 1
@@ -684,7 +693,7 @@ impl App {
         draw_faded(out, disc, 0.0, 0.0, t.pal.search, shown, blur);
         draw_faded(out, cross, 0.0, 0.0, t.pal.text, shown, blur);
         self.morph = Some(morph);
-        widgets::status_bar(out, &t, f, &self.bar(clock, info), t.pal.status);
+        widgets::status_bar(out, &t, f, &self.bar(clock, info), self.status_ink(&t));
         if let Some((text, _)) = &self.toast {
             widgets::toast(out, &t, f, text);
         }
@@ -704,7 +713,7 @@ impl App {
         self.glow = None;
         self.row_press = None;
         self.row_art = None;
-        let hero = self.screen() == Screen::About;
+        let hero = under_field(self.screen());
         self.title = title_fade(hero);
         self.bar = bar_fade(hero);
         self.snap = true;
@@ -785,6 +794,8 @@ mod tests {
             Screen::License,
             Screen::FontLicense,
             Screen::Slot,
+            Screen::VerifiedBoot,
+            Screen::KernelSu,
             Screen::Fastboot,
             Screen::Erase,
             Screen::CantStart,
@@ -792,7 +803,7 @@ mod tests {
         ];
         for t in [Theme::light(W, H, PPD), Theme::dark(W, H, PPD).pressed()] {
             for screen in screens {
-                let cx = |band| Ctx { t: &t, f: &f, info: &i, state: &state, term: None, band };
+                let cx = |band| Ctx { t: &t, f: &f, info: &i, state: &state, term: None, picture: None, band };
                 let whole = pages::render(screen, &cx(None)).canvas;
                 let row = whole.w as usize * 4;
                 let differs = |c: &Canvas| c.data.chunks(row).zip(whole.data.chunks(row)).position(|(a, b)| a != b);
@@ -837,7 +848,7 @@ mod tests {
             bands += 1;
         }
         let t = app.theme();
-        let whole = pages::render(Screen::Settings, &Ctx { t: &t, f: &f, info: &i, state: &app.state, term: None, band: None }).canvas;
+        let whole = pages::render(Screen::Settings, &Ctx { t: &t, f: &f, info: &i, state: &app.state, term: None, picture: app.picture.as_ref(), band: None }).canvas;
         let page = &app.frame.as_ref().unwrap().canvas;
         assert!(whole.h > H + H / 4, "a page well over a screen long, drawn in {bands} more bands");
         assert!(page.whole() && page.data == whole.data, "the page drawn a band at a time is the page drawn whole");
@@ -851,7 +862,7 @@ mod tests {
         app.compose(&mut out, &f, &i, "12:00", 0);
         let anew = |app: &App| {
             let t = app.theme();
-            pages::render(Screen::Search, &Ctx { t: &t, f: &f, info: &i, state: &app.state, term: None, band: None })
+            pages::render(Screen::Search, &Ctx { t: &t, f: &f, info: &i, state: &app.state, term: None, picture: app.picture.as_ref(), band: None })
         };
         for cap in [Cap::Char('b'), Cap::Char('f'), Cap::Space, Cap::Backspace, Cap::Shift, Cap::Char('q')] {
             let (x, y) = spot(&mut app, &f, &i, Action::Type(cap));

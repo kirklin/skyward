@@ -5,7 +5,7 @@
 
 use anyhow::{bail, ensure, Context, Result};
 use skyward_config::{Firmware, Wlan as Config};
-use skyward_net::dhcp::{self, Kept, Lease};
+use skyward_net::dhcp::{self, Lease};
 use skyward_net::http::Servers;
 use skyward_net::iface;
 use skyward_net::reach::{self, Reach};
@@ -61,6 +61,30 @@ const TRAFFIC: Duration = Duration::from_secs(1);
 /// How long after the network gave no address it is asked again.
 const RETRY: Duration = Duration::from_secs(10);
 
+/// A start can fail while the chip is still calibrating even after the
+/// interface turned up: the supplicant then starts on an unready driver and
+/// ends at once. A start that fails is tried again a few times, so a boot
+/// that happens to race the calibration recovers on its own.
+const START_RETRY: Duration = Duration::from_secs(2);
+const START_TRIES: u8 = 5;
+
+/// How many times in a row asking for an address may come to nothing before
+/// the network is joined anew: an association that came up wrong is the
+/// likelier cause than a network with no server.
+const ADDRESS_TRIES: u8 = 3;
+
+/// How long the interface is waited on for a carrier before an address is
+/// asked for, and how long after it is given one it is waited on further.
+const CARRIER_WAIT: Duration = Duration::from_secs(5);
+const CARRIER_SETTLE: Duration = Duration::from_millis(300);
+
+/// How long after a scan that found nothing another is asked for while
+/// nothing is joined, and how many times: the first scan after the driver
+/// comes up often comes back empty, which is not the same as no network
+/// being in range.
+const SCAN_AGAIN: Duration = Duration::from_secs(4);
+const SCANS: u8 = 8;
+
 /// What the screen asks of the WLAN.
 pub enum Command {
     On,
@@ -68,6 +92,21 @@ pub enum Command {
     Scan,
     Join { ssid: Vec<u8>, name: String, security: Security, password: String },
     Leave,
+}
+
+/// How often a kept network is joined again by itself before it is left
+/// alone until it is chosen again: a network that comes back into range is
+/// joined once more, one that keeps failing is not tried for ever.
+const JOINS: u8 = 3;
+
+/// A network the WLAN joins again by itself: one kept from a start before,
+/// and one joined now, with what was typed for it.
+#[derive(Clone)]
+pub struct Kept {
+    pub ssid: Vec<u8>,
+    pub name: String,
+    pub security: Security,
+    pub password: String,
 }
 
 /// What comes to the thread: a command, how asking for an address went,
@@ -82,7 +121,7 @@ enum Inbox {
 
 enum Asked {
     Got(Lease),
-    Kept(Kept),
+    Kept(dhcp::Kept),
 }
 
 /// What the thread tells the screen: how the WLAN stands, or how fast data
@@ -103,13 +142,14 @@ pub struct Worker {
 impl Worker {
     /// Start the thread, with the WLAN off. `modules` are the folders the
     /// driver's modules are found in, `libraries` the bundle of the vendor
-    /// interface's libraries, and `servers` where the DNS servers the
-    /// network gives are kept for whoever looks names up.
-    pub fn start(cfg: Config, modules: Vec<PathBuf>, libraries: Option<PathBuf>, servers: Servers) -> Result<Worker> {
+    /// interface's libraries, `servers` where the DNS servers the network
+    /// gives are kept for whoever looks names up, and `kept` the networks to
+    /// join again by itself once a scan finds them.
+    pub fn start(cfg: Config, modules: Vec<PathBuf>, libraries: Option<PathBuf>, servers: Servers, kept: Vec<Kept>) -> Result<Worker> {
         let (inbox, asked) = worker::telling().context("make the WLAN thread's inbox")?;
         let back = inbox.clone();
         let worker = worker::Worker::start("wlan", move |tell| {
-            let mut s = Station { cfg, modules, libraries, servers, state: Wlan::default(), running: None, back, tell };
+            let mut s = Station { cfg, modules, libraries, servers, state: Wlan::default(), kept, tries: Vec::new(), running: None, start_retry: None, start_tries: 0, back, tell };
             s.run(&asked);
         })?;
         Ok(Worker { inbox, worker })
@@ -160,6 +200,12 @@ struct Running {
     /// The number of the last look at how far the network reaches; what an
     /// earlier one finds is let go.
     probed: u64,
+    /// When the last scan was asked for, and how many were asked for since
+    /// the WLAN came up while nothing was joined.
+    scanned_at: Option<Instant>,
+    scans: u8,
+    /// How many times in a row the network gave no address.
+    no_address: u8,
     /// When to ask for an address again after the network gave none.
     retry_at: Option<Instant>,
     polled_at: Instant,
@@ -202,7 +248,16 @@ struct Station {
     libraries: Option<PathBuf>,
     servers: Servers,
     state: Wlan,
+    /// The networks joined again by itself, the one kept last at the end.
+    kept: Vec<Kept>,
+    /// How often each of them has been joined again by itself since it was
+    /// chosen, which is not once the phone keeps a network it cannot reach.
+    tries: Vec<(Vec<u8>, u8)>,
     running: Option<Running>,
+    /// When a start that failed is tried again, and how many times it has
+    /// been tried since it was asked for.
+    start_retry: Option<Instant>,
+    start_tries: u8,
     /// What a thread asking for an address, or looking how far the
     /// network reaches, answers to: the thread's own inbox.
     back: Teller<Inbox>,
@@ -241,33 +296,45 @@ impl Station {
 
     /// The soonest a timer is due.
     fn next(&self) -> Option<Instant> {
-        let r = self.running.as_ref()?;
-        let poll = matches!(self.state.joined, Some(Joined { stage: Stage::Connected(_), .. })).then(|| r.polled_at + POLL);
-        let count = r.lease.as_ref().map(|_| r.counted.map_or_else(Instant::now, |c| c.at + TRAFFIC));
-        [r.lease.as_ref().filter(|_| r.asking.is_none()).map(Held::due), r.retry_at, poll, count].into_iter().flatten().min()
+        let start = self.start_retry;
+        let r = self.running.as_ref();
+        let poll = r.filter(|_| matches!(self.state.joined, Some(Joined { stage: Stage::Connected(_), .. }))).map(|r| r.polled_at + POLL);
+        let count = r.and_then(|r| r.lease.as_ref().map(|_| r.counted.map_or_else(Instant::now, |c| c.at + TRAFFIC)));
+        let scan = r.and_then(|r| (r.scans < SCANS).then(|| r.scanned_at.map(|at| at + SCAN_AGAIN)).flatten());
+        let live = [r.and_then(|r| r.lease.as_ref().filter(|_| r.asking.is_none()).map(Held::due)), r.and_then(|r| r.retry_at), poll, count, scan]
+            .into_iter()
+            .flatten()
+            .min();
+        [start, live].into_iter().flatten().min()
     }
 
     fn command(&mut self, c: Command) {
         match c {
-            Command::On => self.on(),
+            Command::On => {
+                // A fresh request starts the count over; a retry scheduled
+                // by an earlier failure calls on() with the count kept.
+                self.start_tries = 0;
+                self.on();
+            }
             Command::Off => self.off(),
             Command::Scan => {
-                if let Some(r) = &self.running {
+                if let Some(r) = &mut self.running {
                     // A scan under way answers FAIL-BUSY, and its results
-                    // come all the same.
+                    // come all the same; one the driver will not start yet is
+                    // asked for again rather than taken for the WLAN going
+                    // away.
                     if let Err(e) = r.control.ask("SCAN") {
-                        self.lost(e);
+                        let _ = skyward_sys::kmsg(&format!("the scan did not start: {e:#}"));
                     }
+                    r.scanned_at = Some(Instant::now());
                 }
             }
             Command::Join { ssid, name, security, password } => {
-                self.unaddress();
-                let mut joined = Joined { ssid, name, security, stage: Stage::Joining };
-                if let Err(e) = self.join(&joined, &password) {
-                    let _ = skyward_sys::kmsg(&format!("joining {} failed: {e:#}", joined.name));
-                    joined.stage = Stage::Failed;
-                }
-                self.state.joined = Some(joined);
+                self.remember(Kept { ssid: ssid.clone(), name: name.clone(), security, password: password.clone() });
+                // A network the pages join is one the user chose: what it took
+                // to join it again by itself starts over.
+                self.tries.retain(|(kept, _)| kept != &ssid);
+                self.start_join(ssid, name, security, password);
             }
             Command::Leave => {
                 self.unaddress();
@@ -276,7 +343,10 @@ impl Station {
                 {
                     self.lost(e);
                 }
-                self.state.joined = None;
+                // The network let go is not joined again by itself.
+                if let Some(left) = self.state.joined.take() {
+                    self.forget(&left.ssid);
+                }
             }
         }
     }
@@ -285,6 +355,7 @@ impl Station {
         if self.running.is_some() {
             return;
         }
+        self.start_retry = None;
         self.state.power = Power::Starting;
         self.tell.tell(Report::Wlan(self.state.clone()));
         match self.start() {
@@ -295,7 +366,12 @@ impl Station {
             }
             Err(e) => {
                 let _ = skyward_sys::kmsg(&format!("the WLAN did not come up: {e:#}"));
-                self.state.power = Power::Failed(format!("{e:#}"));
+                if self.start_tries < START_TRIES {
+                    self.start_tries += 1;
+                    self.start_retry = Some(Instant::now() + START_RETRY);
+                } else {
+                    self.state.power = Power::Failed(format!("{e:#}"));
+                }
             }
         }
     }
@@ -318,7 +394,15 @@ impl Station {
                 return Err(e);
             }
         };
-        let mac = iface::hardware_address(&self.cfg.interface)?;
+        // This can fail after the supplicant was started. End it here,
+        // or a retry leaves an orphan holding the control socket.
+        let mac = match iface::hardware_address(&self.cfg.interface) {
+            Ok(mac) => mac,
+            Err(e) => {
+                end(&mut child, None);
+                return Err(e);
+            }
+        };
         Ok(Running {
             child,
             control,
@@ -329,6 +413,9 @@ impl Station {
             asking: None,
             asked: 0,
             probed: 0,
+            scanned_at: None,
+            scans: 0,
+            no_address: 0,
             retry_at: None,
             polled_at: Instant::now(),
             counted: None,
@@ -336,6 +423,8 @@ impl Station {
     }
 
     fn off(&mut self) {
+        self.start_retry = None;
+        self.start_tries = 0;
         self.unaddress();
         if let Some(mut r) = self.running.take() {
             end(&mut r.child, Some(&r.control));
@@ -389,27 +478,91 @@ impl Station {
     }
 
     fn read_scan(&mut self) -> Result<()> {
-        let r = self.running.as_mut().expect("scan results come from a supplicant running");
-        let mut found = Vec::new();
-        let mut first = 0;
-        loop {
-            let page = supplicant::bss_list(&r.control.ask(&supplicant::bss_command(first))?)?;
-            let Some(last) = page.last() else { break };
-            first = last.id + 1;
-            found.extend(page);
-        }
+        let found = {
+            let r = self.running.as_mut().expect("scan results come from a supplicant running");
+            let mut found = Vec::new();
+            let mut first = 0;
+            loop {
+                let page = supplicant::bss_list(&r.control.ask(&supplicant::bss_command(first))?)?;
+                let Some(last) = page.last() else { break };
+                first = last.id + 1;
+                found.extend(page);
+            }
+            found
+        };
+        let empty = found.is_empty();
         self.state.networks = wlan::networks(&found);
-        r.found = found;
+        if let Some(r) = self.running.as_mut() {
+            r.found = found;
+            if empty {
+                r.scanned_at = Some(Instant::now());
+            }
+        }
+        self.join_kept();
         Ok(())
+    }
+
+    /// Join the network kept that is in range and has not been tried too
+    /// often, where none is joined or being joined: the one kept last is
+    /// tried first.
+    fn join_kept(&mut self) {
+        if self.state.joined.is_some() {
+            return;
+        }
+        let Some(r) = &self.running else { return };
+        let kept = self.kept.iter().rev().find(|kept| {
+            self.tries_of(&kept.ssid) < JOINS && r.found.iter().any(|bss| bss.ssid == kept.ssid)
+        });
+        let Some(kept) = kept.cloned() else { return };
+        let left = self.tried(&kept.ssid);
+        let _ = skyward_sys::kmsg(&format!("joining {} again, as it was joined before ({left} of {JOINS} left)", kept.name));
+        self.start_join(kept.ssid, kept.name, kept.security, kept.password);
+    }
+
+    /// How often `ssid` has been joined again by itself since it was chosen.
+    fn tries_of(&self, ssid: &[u8]) -> u8 {
+        self.tries.iter().find(|(kept, _)| kept == ssid).map_or(0, |(_, n)| *n)
+    }
+
+    /// `ssid` is joined again by itself once more: how many tries are left of
+    /// it.
+    fn tried(&mut self, ssid: &[u8]) -> u8 {
+        if let Some((_, n)) = self.tries.iter_mut().find(|(kept, _)| kept == ssid) {
+            *n = n.saturating_add(1);
+            JOINS.saturating_sub(*n)
+        } else {
+            self.tries.push((ssid.to_vec(), 1));
+            JOINS - 1
+        }
+    }
+
+    /// Join `ssid` with `password`, told to the supplicant: what the pages
+    /// ask for, and what a kept network is joined with again.
+    fn start_join(&mut self, ssid: Vec<u8>, name: String, security: Security, password: String) {
+        self.unaddress();
+        let mut joined = Joined { ssid, name, security, stage: Stage::Joining };
+        if let Err(e) = self.join(&joined, &password) {
+            let _ = skyward_sys::kmsg(&format!("joining {} failed: {e:#}", joined.name));
+            joined.stage = Stage::Failed;
+        }
+        self.state.joined = Some(joined);
     }
 
     fn joining(&mut self, told: &Told) {
         let Some(j) = &mut self.state.joined else { return };
-        match j.on(told) {
+        let next = j.on(told);
+        match next {
             Next::Show => {}
             Next::Address => self.ask_address(),
             Next::Unaddress => self.unaddress(),
             Next::Forget => {
+                // A password the network turned down is not kept to be tried
+                // again. What is joined is read before the supplicant is
+                // asked to remove it, as the WLAN going away leaves nothing
+                // joined to read.
+                if let Some(ssid) = self.state.joined.as_ref().map(|joined| joined.ssid.clone()) {
+                    self.forget(&ssid);
+                }
                 if let Some(r) = &self.running
                     && let Err(e) = r.control.order("REMOVE_NETWORK all")
                 {
@@ -417,6 +570,19 @@ impl Station {
                 }
             }
         }
+    }
+
+    /// `network` is joined again by itself at a start after, the one kept
+    /// last at the end.
+    fn remember(&mut self, network: Kept) {
+        self.kept.retain(|kept| kept.ssid != network.ssid);
+        self.kept.push(network);
+    }
+
+    /// The network `ssid` is not joined again by itself.
+    fn forget(&mut self, ssid: &[u8]) {
+        self.kept.retain(|kept| kept.ssid != ssid);
+        self.tries.retain(|(kept, _)| kept != ssid);
     }
 
     /// Ask the network for an address, on a thread of its own.
@@ -435,6 +601,18 @@ impl Station {
         let mac = r.mac;
         let keeping = r.lease.as_ref().map(|h| (h.lease.clone(), h.phase));
         thread::spawn(move || {
+            // An association is not passing traffic the moment it is made on
+            // every driver: wait for the carrier, and a moment after it, lest
+            // the first request go out where nothing carries it.
+            let carrier = Path::new("/sys/class/net").join(&interface).join("carrier");
+            let until = Instant::now() + CARRIER_WAIT;
+            while Instant::now() < until && !stop.load(Ordering::Relaxed) {
+                if fs::read_to_string(&carrier).is_ok_and(|text| text.trim() == "1") {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(100));
+            }
+            thread::sleep(CARRIER_SETTLE);
             let answer = match keeping {
                 None => dhcp::obtain(&interface, mac, &stop).map(Asked::Got),
                 Some((lease, phase)) => dhcp::keep(&interface, mac, &lease, phase > 0, &stop).map(Asked::Kept),
@@ -450,23 +628,38 @@ impl Station {
         }
         r.asking = None;
         let lease = match answer {
-            Ok(Asked::Got(lease)) | Ok(Asked::Kept(Kept::Kept(lease))) => lease,
-            Ok(Asked::Kept(Kept::Unanswered)) => {
+            Ok(Asked::Got(lease)) | Ok(Asked::Kept(dhcp::Kept::Kept(lease))) => lease,
+            Ok(Asked::Kept(dhcp::Kept::Unanswered)) => {
                 if let Some(h) = &mut r.lease {
                     h.phase += 1;
                 }
                 return;
             }
-            Ok(Asked::Kept(Kept::Refused)) => {
+            Ok(Asked::Kept(dhcp::Kept::Refused)) => {
                 self.unaddress();
                 return self.ask_address();
             }
             Err(e) if e.is::<skyward_net::Stopped>() => return,
             Err(e) => {
                 let _ = skyward_sys::kmsg(&format!("no address: {e:#}"));
-                r.retry_at = Some(Instant::now() + RETRY);
+                r.no_address += 1;
                 if let Some(j) = &mut self.state.joined {
                     j.stage = Stage::NoAddress(format!("{e:#}"));
+                }
+                if r.no_address < ADDRESS_TRIES {
+                    r.retry_at = Some(Instant::now() + RETRY);
+                    return;
+                }
+                // Asking again where the association itself came up wrong
+                // gets nowhere: the network is joined anew, and asking
+                // starts over there.
+                let again = self.state.joined.as_ref().and_then(|j| self.kept.iter().find(|kept| kept.ssid == j.ssid)).cloned();
+                r.no_address = 0;
+                if let Some(kept) = again {
+                    let _ = skyward_sys::kmsg(&format!("{} gave no address; joining it again", kept.name));
+                    self.start_join(kept.ssid, kept.name, kept.security, kept.password);
+                } else {
+                    r.retry_at = Some(Instant::now() + RETRY);
                 }
                 return;
             }
@@ -486,7 +679,12 @@ impl Station {
             "{} has {} ({}) through {:?} for {} s, kept again after {} s",
             self.cfg.interface, lease.address, lease.mask, lease.router, lease.seconds, lease.renew
         ));
+        r.no_address = 0;
         *self.servers.lock().expect("the DNS servers are not held by a thread that panicked") = lease.dns.clone();
+        // What runs beside the service — a module on a page of its own —
+        // never sees this lease, and is given the same servers in its
+        // environment when it starts.
+        skyward_net::dns::remember(lease.dns.clone());
         let mut link = Link::new(&lease, r.mac);
         // An address kept keeps how far its network was found to reach; a
         // new one has it looked at.
@@ -549,7 +747,23 @@ impl Station {
 
     fn timers(&mut self) {
         let now = Instant::now();
+        if self.start_retry.is_some_and(|at| now >= at) {
+            self.start_retry = None;
+            return self.on();
+        }
+        let idle = self.state.joined.is_none();
         let Some(r) = &mut self.running else { return };
+        if idle
+            && r.scans < SCANS
+            && r.scanned_at.is_some_and(|at| now >= at + SCAN_AGAIN)
+        {
+            r.scans += 1;
+            r.scanned_at = Some(now);
+            if let Err(e) = r.control.ask("SCAN") {
+                let _ = skyward_sys::kmsg(&format!("the scan did not start: {e:#}"));
+            }
+            return;
+        }
         if r.retry_at.is_some_and(|at| now >= at) {
             r.retry_at = None;
             return self.ask_address();

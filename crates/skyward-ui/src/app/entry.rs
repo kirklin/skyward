@@ -76,6 +76,18 @@ impl App {
         self.open(Screen::Editor);
     }
 
+    /// The picture the file manager opened, read into a canvas: shown on
+    /// its own page, or the reason it could not be read said in a word.
+    pub fn picture_opened(&mut self, read: Result<crate::picture::Picture, String>, now: u64) {
+        match read {
+            Ok(picture) => {
+                self.picture = Some(picture);
+                self.open(Screen::Picture);
+            }
+            Err(why) => self.report(&texts::toast::read_failed(self.state.lang, why), now),
+        }
+    }
+
     /// How writing the file the editor page shows went: done, it stands as
     /// saved; or why not.
     pub fn text_saved(&mut self, outcome: Result<(), String>, now: u64) {

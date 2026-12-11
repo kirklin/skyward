@@ -16,3 +16,9 @@ skyward-lp = { path = "../skyward-lp" }
 
 [target.'cfg(target_os = "android")'.dependencies]
 skyward-binder = { path = "../skyward-binder" }
+# Whether the bootloader is locked, which avb reads before it changes the
+# flags of a slot's vbmeta image.
+skyward-sys = { path = "../skyward-sys" }
+
+[dev-dependencies]
+tempfile = "3.27.0"

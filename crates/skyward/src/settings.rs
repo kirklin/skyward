@@ -1,21 +1,25 @@
-//! Where the settings the pages keep between starts live: a file of the
-//! recovery's own on /metadata, which every phone here has, which needs no
-//! screen lock to open, and which is there before the data partition opens,
-//! in fastboot too. Skyward keeps /metadata read-only; it is writable only
-//! while the file is written.
+//! Where the settings the pages keep between starts live: the recovery's
+//! configuration, a file of its own on /metadata, which every phone here
+//! has, which needs no screen lock to open, and which is there before the
+//! data partition opens, in fastboot too. It is meant to be written by hand
+//! as well as by the pages, which write back whatever they change. Skyward
+//! keeps /metadata read-only; it is writable only while the file is
+//! written. What it holds of a screen lock and of a network is why it is
+//! kept to be opened by the system alone.
 
 use anyhow::{Context, Result};
 use skyward_block::mount;
 use skyward_ui::settings::{Kept, Settings};
 use std::fs::{self, File};
 use std::io::{ErrorKind, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 const METADATA: &str = "/metadata";
 const FOLDER: &str = "/metadata/skyward";
-const FILE: &str = "/metadata/skyward/settings.json";
+const FILE: &str = "/metadata/skyward/config.toml";
 /// What a write goes into first, to be moved over the file whole.
-const WRITING: &str = "/metadata/skyward/settings.json.new";
+const WRITING: &str = "/metadata/skyward/config.toml.new";
 
 /// What the file holds. The recovery starts as well where it cannot be
 /// read, as with /metadata damaged, so why goes to the kernel log.
@@ -58,6 +62,9 @@ pub fn write(settings: &Settings) -> Result<()> {
 fn write_file(settings: &Settings) -> Result<()> {
     fs::create_dir_all(FOLDER).with_context(|| format!("make {FOLDER}"))?;
     let mut file = File::create(WRITING).with_context(|| format!("make {WRITING}"))?;
+    // It holds what is typed at a screen lock and at a network: only the
+    // system opens it.
+    file.set_permissions(fs::Permissions::from_mode(0o600)).with_context(|| format!("keep {WRITING} to the system"))?;
     file.write_all(settings.text().as_bytes()).with_context(|| format!("write {WRITING}"))?;
     file.sync_all().with_context(|| format!("write {WRITING}"))?;
     fs::rename(WRITING, FILE).with_context(|| format!("move {WRITING} over {FILE}"))?;

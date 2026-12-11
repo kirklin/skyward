@@ -924,6 +924,20 @@ verify = "Xác minh khi xong"
 verify_note = "Kiểm tra các tệp của bản sao lưu còn nguyên vẹn"
 note = "Bản sao lưu nằm trong thư mục Skyward/backups, đặt tên theo thời điểm bắt đầu."
 
+[backup.left_out]
+title = "Không có trong bản sao lưu này"
+no_key = "Được mã hóa lại mỗi lần khởi động"
+changed = "Thay đổi trong lúc sao lưu"
+failed = "Không đọc được"
+
+[backup.left_out.more]
+one = "và {n} mục khác"
+other = "và {n} mục khác"
+
+[backup.left_out.note]
+one = "{n} mục không có trong bản sao lưu này và khi khôi phục sẽ được giữ nguyên như trên điện thoại này. Tệp backup.toml trong thư mục của bản sao lưu liệt kê toàn bộ."
+other = "{n} mục không có trong bản sao lưu này và khi khôi phục sẽ được giữ nguyên như trên điện thoại này. Tệp backup.toml trong thư mục của bản sao lưu liệt kê toàn bộ."
+
 [restore]
 backups = "Bản sao lưu"
 none = "Không có bản sao lưu"

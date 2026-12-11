@@ -930,6 +930,22 @@ verify = "Verifica al termine"
 verify_note = "Controlla che i file del backup siano integri"
 note = "I backup vanno nella cartella Skyward/backups e prendono il nome dal momento in cui sono iniziati."
 
+[backup.left_out]
+title = "Fuori da questo backup"
+no_key = "Nuova criptazione a ogni avvio"
+changed = "Modifiche durante il backup"
+failed = "Lettura non riuscita"
+
+[backup.left_out.more]
+one = "e {n} altro"
+many = "e altri {n}"
+other = "e altri {n}"
+
+[backup.left_out.note]
+one = "{n} elemento non è in questo backup, e il ripristino lo lascia com'è su questo telefono. Il file backup.toml nella cartella del backup lo indica."
+many = "{n} elementi non sono in questo backup, e il ripristino li lascia come sono su questo telefono. Il file backup.toml nella cartella del backup li elenca tutti."
+other = "{n} elementi non sono in questo backup, e il ripristino li lascia come sono su questo telefono. Il file backup.toml nella cartella del backup li elenca tutti."
+
 [restore]
 backups = "Backup"
 none = "Nessun backup"

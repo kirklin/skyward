@@ -918,6 +918,18 @@ verify = "完了後に検証"
 verify_note = "バックアップのファイルが完全か確認します"
 note = "バックアップは Skyward/backups フォルダに、開始日時を名前にして保存されます。"
 
+[backup.left_out]
+title = "このバックアップに含まれない項目"
+no_key = "起動のたびに暗号化し直される項目"
+changed = "バックアップ中に変更された項目"
+failed = "読み取れなかった項目"
+
+[backup.left_out.more]
+other = "ほか {n} 項目"
+
+[backup.left_out.note]
+other = "{n} 項目はこのバックアップに含まれず、復元してもこのデバイスの現在の状態のまま変更されません。バックアップのフォルダ内の backup.toml に一覧が記載されています。"
+
 [restore]
 backups = "バックアップ"
 none = "バックアップなし"

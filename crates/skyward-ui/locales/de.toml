@@ -924,6 +924,20 @@ verify = "Nach Abschluss prüfen"
 verify_note = "Prüft, ob die Dateien der Sicherung vollständig sind"
 note = "Sicherungen kommen in den Ordner Skyward/backups und sind nach ihrem Startzeitpunkt benannt."
 
+[backup.left_out]
+title = "Nicht in dieser Sicherung"
+no_key = "Bei jedem Start neu verschlüsselt"
+changed = "Während der Sicherung geändert"
+failed = "Nicht lesbar"
+
+[backup.left_out.more]
+one = "und {n} weiteres"
+other = "und {n} weitere"
+
+[backup.left_out.note]
+one = "{n} Element ist nicht in dieser Sicherung und bleibt beim Wiederherstellen, wie es auf diesem Telefon ist. Die Datei backup.toml im Ordner der Sicherung führt es auf."
+other = "{n} Elemente sind nicht in dieser Sicherung und bleiben beim Wiederherstellen, wie sie auf diesem Telefon sind. Die Datei backup.toml im Ordner der Sicherung führt sie alle auf."
+
 [restore]
 backups = "Sicherungen"
 none = "Keine Sicherungen"

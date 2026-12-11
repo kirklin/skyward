@@ -1,6 +1,7 @@
 use crate::app::{
     Action, BackupAt, BackupEnd, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
-    FileOp, FileTask, Fold, Folder, Frame, FsAction, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, Keys, Pick, Place, Region, Rows,
+    FileOp, FileTask, Fold, Folder, Frame, FsAction, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, Keys, LeftOut, LeftOutWhy,
+    Pick, Place, Region, Rows,
     Screen, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, Target, UsbDrive, UsbLink, Wipe,
     ADDABLE, BACKUP_PARTS, DATA_PART, DATA_PARTITION, DOWNLOADS, FASTBOOT_CHOICES, MEDIA_PART, SCREEN_OFF, TARGETS, TIME_ZONES, UTC, WIPES, installs, listed, starting,
 };
@@ -1643,7 +1644,7 @@ pub fn restore_backup(cx: &Ctx) -> Frame {
                 let (label, danger) = confirm_label(Confirm::Restore, cx.state);
                 let track = widgets::confirm(&mut c, t, f, y + t.m.dp(24.0), label, danger, s.confirm);
                 out.push(Hit { rect: track, action: Action::Confirm(Confirm::Restore) });
-                track.y + track.h
+                left_out(&mut c, t, f, l, track.y + track.h, &held.left_out)
             }
         }
     };
@@ -1756,7 +1757,7 @@ fn part_state(l: Lang, job: &BackupJob, k: usize) -> String {
     let wrote = Pass::writing(job.restore).done();
     let ended = job.outcome.is_some();
     let a = match (&job.outcome, job.at) {
-        (Some(BackupEnd::Saved(_)), _) => return l.pick(if job.checks { said::VERIFIED } else { wrote }).to_string(),
+        (Some(BackupEnd::Saved { .. }), _) => return l.pick(if job.checks { said::VERIFIED } else { wrote }).to_string(),
         (Some(BackupEnd::Restored { .. }), _) => return l.pick(wrote).to_string(),
         (_, None) => return l.pick(if ended { said::NOT_STARTED } else { texts::common::WAITING }).to_string(),
         (_, Some(a)) => a,
@@ -1778,6 +1779,43 @@ fn part_state(l: Lang, job: &BackupJob, k: usize) -> String {
         },
     };
     l.pick(state).to_string()
+}
+
+/// How many of the entries a backup left out for one reason are listed by
+/// where they are; its backup.toml lists them all.
+const LEFT_OUT_SHOWN: usize = 5;
+
+/// What of the phone's files a backup left out as it did not read, under
+/// its heading: where each is, by why it did not read, with what the
+/// system said of one it could not read, then what a restore makes of
+/// them. Nothing for a backup that left nothing out.
+fn left_out(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, y: f32, left_out: &[LeftOut]) -> f32 {
+    use texts::backup::left_out as said;
+    if left_out.is_empty() {
+        return y;
+    }
+    let mut facts = Vec::new();
+    for (kind, label) in [said::NO_KEY, said::CHANGED, said::FAILED].into_iter().enumerate() {
+        let of_kind: Vec<&LeftOut> = left_out.iter().filter(|o| o.why.kind() == kind).collect();
+        if of_kind.is_empty() {
+            continue;
+        }
+        let mut lines: Vec<String> = of_kind
+            .iter()
+            .take(LEFT_OUT_SHOWN)
+            .map(|o| match &o.why {
+                LeftOutWhy::Failed(why) => format!("{}\n{why}", o.path),
+                LeftOutWhy::NoKey | LeftOutWhy::Changed => o.path.clone(),
+            })
+            .collect();
+        if of_kind.len() > LEFT_OUT_SHOWN {
+            lines.push(said::more(l, (of_kind.len() - LEFT_OUT_SHOWN) as u64));
+        }
+        facts.push((l.pick(label), lines.join("\n")));
+    }
+    let y = widgets::section(c, t, f, y, l.pick(said::TITLE));
+    let y = widgets::info_card(c, t, f, y, &facts);
+    widgets::footnote(c, t, f, y, &said::note(l, left_out.len() as u64))
 }
 
 /// Backing up or restoring: how far it has come over all, each part and
@@ -1810,7 +1848,7 @@ pub fn backup_job(cx: &Ctx) -> Frame {
             let gone = l.pick(if job.restore { texts::installed::NOTHING_WRITTEN } else { said::NOTHING_SAVED });
             let failed = l.pick(if job.restore { said::RESTORE_FAILED } else { said::BACKUP_FAILED });
             let (title, color, detail) = match end {
-                BackupEnd::Saved(name) => {
+                BackupEnd::Saved { name, .. } => {
                     let saved = match job.place {
                         Place::Storage => said::saved_to_storage(l, name),
                         Place::UsbDrive => said::saved_to_usb_drive(l, name),
@@ -1868,6 +1906,9 @@ pub fn backup_job(cx: &Ctx) -> Frame {
             let next = widgets::list(&mut c, t, f, y + t.m.card_gap, &rows);
             out.extend(hits(&next.rows, &acts));
             y = next.bottom;
+            if let BackupEnd::Saved { left_out: out_of_it, .. } = end {
+                y = left_out(&mut c, t, f, l, y, out_of_it);
+            }
         }
     }
     // The parts come after what can be done, which a long list would push
@@ -1881,7 +1922,7 @@ pub fn backup_job(cx: &Ctx) -> Frame {
     }
     let title = l.pick(match (&job.outcome, job.restore) {
         (None, restore) => Pass::writing(restore).doing(),
-        (Some(BackupEnd::Saved(_)), _) => said::BACKUP_COMPLETE,
+        (Some(BackupEnd::Saved { .. }), _) => said::BACKUP_COMPLETE,
         (Some(BackupEnd::Restored { .. }), _) => said::RESTORE_COMPLETE,
         (Some(_), false) => said::BACKUP_INCOMPLETE,
         (Some(_), true) => said::RESTORE_INCOMPLETE,
@@ -3502,7 +3543,7 @@ mod tests {
         assert_eq!(states(&b), ["正在校验 25%", "已备份"]);
         b.outcome = Some(BackupEnd::Failed("the backup does not hold what was stored".into()));
         assert_eq!(states(&b), ["未完成", "未校验"]);
-        b.outcome = Some(BackupEnd::Saved("20261021-141639".into()));
+        b.outcome = Some(BackupEnd::Saved { name: "20261021-141639".into(), left_out: Vec::new() });
         assert_eq!(states(&b), ["已校验", "已校验"]);
         let mut r = job(true, true);
         r.at = Some(at(1, 0, 800, true));

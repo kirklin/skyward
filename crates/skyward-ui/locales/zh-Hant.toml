@@ -918,6 +918,18 @@ verify = "完成後驗證"
 verify_note = "確認備份檔案完整"
 note = "備份將儲存在 Skyward/backups 資料夾中，以開始備份的時間命名。"
 
+[backup.left_out]
+title = "未包含在備份中"
+no_key = "每次開機重新加密"
+changed = "備份期間發生變化"
+failed = "無法讀取"
+
+[backup.left_out.more]
+other = "以及另外 {n} 項"
+
+[backup.left_out.note]
+other = "有 {n} 項未包含在備份中，還原時保持手機上的現狀。備份資料夾中的 backup.toml 列出了全部項目。"
+
 [restore]
 backups = "備份"
 none = "沒有備份"

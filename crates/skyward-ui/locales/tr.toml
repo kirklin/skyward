@@ -924,6 +924,20 @@ verify = "Bitince doğrula"
 verify_note = "Yedek dosyalarının eksiksiz olduğunu denetler"
 note = "Yedekler, başladıkları zamana göre adlandırılarak Skyward/backups klasörüne kaydedilir."
 
+[backup.left_out]
+title = "Bu yedekte olmayanlar"
+no_key = "Her açılışta yeniden şifrelenenler"
+changed = "Yedekleme sırasında değişenler"
+failed = "Okunamayanlar"
+
+[backup.left_out.more]
+one = "ve {n} öğe daha"
+other = "ve {n} öğe daha"
+
+[backup.left_out.note]
+one = "{n} öğe bu yedekte yok; geri yükleme onu bu telefonda olduğu gibi bırakır. Yedeğin klasöründeki backup.toml bu öğeyi listeler."
+other = "{n} öğe bu yedekte yok; geri yükleme onları bu telefonda olduğu gibi bırakır. Yedeğin klasöründeki backup.toml hepsini listeler."
+
 [restore]
 backups = "Yedekler"
 none = "Yedek yok"

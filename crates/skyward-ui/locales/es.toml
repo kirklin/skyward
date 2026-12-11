@@ -930,6 +930,22 @@ verify = "Verificar al terminar"
 verify_note = "Comprueba que los archivos de la copia estén íntegros"
 note = "Las copias de seguridad se guardan en la carpeta Skyward/backups, con el nombre del momento en que empezaron."
 
+[backup.left_out]
+title = "Fuera de esta copia de seguridad"
+no_key = "Cifrado nuevo en cada arranque"
+changed = "Cambios durante la copia"
+failed = "No se pudo leer"
+
+[backup.left_out.more]
+one = "y {n} más"
+many = "y {n} más"
+other = "y {n} más"
+
+[backup.left_out.note]
+one = "{n} elemento no está en esta copia de seguridad, y al restaurar queda como está en este teléfono. El archivo backup.toml de la carpeta de la copia lo indica."
+many = "{n} elementos no están en esta copia de seguridad, y al restaurar quedan como están en este teléfono. El archivo backup.toml de la carpeta de la copia los enumera todos."
+other = "{n} elementos no están en esta copia de seguridad, y al restaurar quedan como están en este teléfono. El archivo backup.toml de la carpeta de la copia los enumera todos."
+
 [restore]
 backups = "Copias de seguridad"
 none = "Sin copias de seguridad"

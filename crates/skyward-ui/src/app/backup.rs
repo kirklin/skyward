@@ -42,6 +42,43 @@ pub struct Held {
     pub device: String,
     pub system: Option<String>,
     pub slot: Option<Slot>,
+    /// What of the phone's files did not read as it was made, and so is
+    /// not in it.
+    pub left_out: Vec<LeftOut>,
+}
+
+/// Something of the phone's files that did not read as a backup was made,
+/// and so is not in it: where it is on the phone, and why it did not.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LeftOut {
+    pub path: String,
+    pub why: LeftOutWhy,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LeftOutWhy {
+    /// The key it is encrypted with is not in the kernel: the system
+    /// encrypts it anew each time it starts.
+    NoKey,
+    /// It changed while the backup was made.
+    Changed,
+    /// The system could not read it: what it said.
+    Failed(String),
+}
+
+/// The reasons files are left out of a backup, in the order the pages
+/// tell of them.
+pub const LEFT_OUT_KINDS: usize = 3;
+
+impl LeftOutWhy {
+    /// Its place among the reasons, in the order the pages tell of them.
+    pub fn kind(&self) -> usize {
+        match self {
+            LeftOutWhy::NoKey => 0,
+            LeftOutWhy::Changed => 1,
+            LeftOutWhy::Failed(_) => 2,
+        }
+    }
 }
 
 /// Backing up or restoring, as its page shows it.
@@ -77,8 +114,9 @@ pub struct BackupAt {
 /// How backing up or restoring ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BackupEnd {
-    /// A backup made, in the folder of this name.
-    Saved(String),
+    /// A backup made, in the folder of this name, without what of the
+    /// phone's files did not read.
+    Saved { name: String, left_out: Vec<LeftOut> },
     /// A backup restored, but for what it held in the folders of users gone
     /// since, which only the system makes: where those were.
     Restored { unmade: Vec<String> },
@@ -230,6 +268,7 @@ mod tests {
             device: "ishtar".into(),
             system: Some("OS3.0.305.0.WMACNXM".into()),
             slot: Some(Slot::B),
+            left_out: Vec::new(),
         };
         BackupEntry { place, name: fmt::stamp(made, State::default().zone()), held: Ok(held) }
     }

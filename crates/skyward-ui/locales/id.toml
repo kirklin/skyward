@@ -918,6 +918,18 @@ verify = "Verifikasi di akhir"
 verify_note = "Memeriksa keutuhan file cadangan"
 note = "Cadangan disimpan di folder Skyward/backups, dinamai menurut waktu mulainya."
 
+[backup.left_out]
+title = "Tidak ada dalam cadangan ini"
+no_key = "Dienkripsi ulang setiap kali booting"
+changed = "Berubah selama pencadangan"
+failed = "Tidak dapat dibaca"
+
+[backup.left_out.more]
+other = "dan {n} lainnya"
+
+[backup.left_out.note]
+other = "{n} item tidak ada dalam cadangan ini, dan saat dipulihkan tetap seperti yang ada di ponsel ini. Semuanya tercantum di backup.toml dalam folder cadangan."
+
 [restore]
 backups = "Cadangan"
 none = "Tidak ada cadangan"

@@ -930,6 +930,22 @@ verify = "Vérifier à la fin"
 verify_note = "Contrôle l’intégrité des fichiers de la sauvegarde"
 note = "Les sauvegardes vont dans le dossier Skyward/backups, nommées d’après le moment où elles ont commencé."
 
+[backup.left_out]
+title = "Hors de cette sauvegarde"
+no_key = "Chiffrement renouvelé à chaque démarrage"
+changed = "Modification pendant la sauvegarde"
+failed = "Lecture impossible"
+
+[backup.left_out.more]
+one = "et {n} autre"
+many = "et {n} autres"
+other = "et {n} autres"
+
+[backup.left_out.note]
+one = "{n} élément est absent de cette sauvegarde, et la restauration le laisse inchangé sur ce téléphone. Le fichier backup.toml du dossier de la sauvegarde le mentionne."
+many = "{n} éléments sont absents de cette sauvegarde, et la restauration les laisse inchangés sur ce téléphone. Le fichier backup.toml du dossier de la sauvegarde les énumère tous."
+other = "{n} éléments sont absents de cette sauvegarde, et la restauration les laisse inchangés sur ce téléphone. Le fichier backup.toml du dossier de la sauvegarde les énumère tous."
+
 [restore]
 backups = "Sauvegardes"
 none = "Aucune sauvegarde"

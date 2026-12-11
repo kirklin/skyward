@@ -936,6 +936,24 @@ verify = "Zweryfikuj po zakończeniu"
 verify_note = "Sprawdza kompletność plików kopii"
 note = "Kopie zapasowe trafiają do folderu Skyward/backups i są nazywane czasem rozpoczęcia."
 
+[backup.left_out]
+title = "Pominięto w tej kopii zapasowej"
+no_key = "Szyfrowane na nowo przy każdym starcie"
+changed = "Zmienione w trakcie tworzenia kopii"
+failed = "Nie udało się odczytać"
+
+[backup.left_out.more]
+one = "i jeszcze {n}"
+few = "i jeszcze {n}"
+many = "i jeszcze {n}"
+other = "i jeszcze {n}"
+
+[backup.left_out.note]
+one = "W tej kopii zapasowej pominięto {n} element, a przywracanie pozostawia go na tym telefonie bez zmian. Wymienia go plik backup.toml w folderze kopii."
+few = "W tej kopii zapasowej pominięto {n} elementy, a przywracanie pozostawia je na tym telefonie bez zmian. Wszystkie wymienia plik backup.toml w folderze kopii."
+many = "W tej kopii zapasowej pominięto {n} elementów, a przywracanie pozostawia je na tym telefonie bez zmian. Wszystkie wymienia plik backup.toml w folderze kopii."
+other = "W tej kopii zapasowej pominięto {n} elementu, a przywracanie pozostawia je na tym telefonie bez zmian. Wszystkie wymienia plik backup.toml w folderze kopii."
+
 [restore]
 backups = "Kopie zapasowe"
 none = "Brak kopii zapasowych"

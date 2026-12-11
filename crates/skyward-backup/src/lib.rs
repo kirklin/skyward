@@ -26,6 +26,12 @@ pub const FORMAT: u32 = 2;
 /// partition's files hold nothing of internal storage.
 pub const FORMAT_WITHOUT_STORAGE: u32 = 1;
 
+/// The layout of a backup some of whose files did not read as they were
+/// archived: its manifest names them, and restoring it leaves each as the
+/// phone has it. A recovery that knows only the layouts before it restores
+/// no such backup, having no way to leave them.
+pub const FORMAT_WITH_UNREAD: u32 = 3;
+
 /// What a backup can hold, in the order the backup page lists it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -79,16 +85,25 @@ pub struct Item {
     pub name: String,
     #[serde(flatten)]
     pub stored: store::Stored,
+    /// What of its files did not read as they were archived, and so is not
+    /// in it, or only in part.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unread: Vec<archive::Unread>,
 }
 
 impl Manifest {
+    /// The layout a backup holding `items` is in.
+    pub fn layout(items: &[Item]) -> u32 {
+        if items.iter().all(|i| i.unread.is_empty()) { FORMAT } else { FORMAT_WITH_UNREAD }
+    }
+
     /// The manifest in the backup's `folder`.
     pub fn read(folder: &Path) -> Result<Manifest> {
         let path = folder.join(MANIFEST);
         let text = std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
         let manifest: Manifest = toml::from_str(&text).with_context(|| format!("read {}", path.display()))?;
         ensure!(
-            (FORMAT_WITHOUT_STORAGE..=FORMAT).contains(&manifest.format),
+            (FORMAT_WITHOUT_STORAGE..=FORMAT_WITH_UNREAD).contains(&manifest.format),
             "{} is in layout {}, which this recovery does not read",
             path.display(),
             manifest.format
@@ -126,7 +141,8 @@ mod tests {
         let at = std::env::temp_dir().join(format!("skyward-manifest-{}", std::process::id()));
         std::fs::create_dir_all(&at).unwrap();
         let stored = |name: &str, size| Stored { files: vec![format!("{name}.000")], size, stored: size / 2, compressed: true, sha256: "ab".repeat(32) };
-        let m = Manifest {
+        let item = |part, name: &str, size| Item { part, name: name.into(), stored: stored(name, size), unread: Vec::new() };
+        let mut m = Manifest {
             format: FORMAT,
             device: "ishtar".into(),
             made: 1_792_561_872,
@@ -134,16 +150,23 @@ mod tests {
             system: Some("OS3.0.305.0.WMACNXM".into()),
             android: Some("16".into()),
             data_key: Some("00112233445566778899aabbccddeeff".into()),
-            items: vec![
-                Item { part: Part::Boot, name: "boot".into(), stored: stored("boot", 201_326_592) },
-                Item { part: Part::Data, name: "data".into(), stored: stored("data", 9_000_000_000) },
-                Item { part: Part::Media, name: "media".into(), stored: stored("media", 40_000_000_000) },
-            ],
+            items: vec![item(Part::Boot, "boot", 201_326_592), item(Part::Data, "data", 9_000_000_000), item(Part::Media, "media", 40_000_000_000)],
         };
+        assert_eq!(Manifest::layout(&m.items), FORMAT);
         m.write(&at, Ownership::Kept).unwrap();
         assert_eq!(Manifest::read(&at).unwrap(), m);
         assert_eq!(m.parts(), [true, false, true, true, false]);
         assert_eq!(m.size(), 100_663_296 + 4_500_000_000 + 20_000_000_000);
+        // Some of the data partition's files did not read.
+        m.items[1].unread = vec![
+            archive::Unread { path: "extm".into(), why: archive::Why::NoKey, said: None },
+            archive::Unread { path: "misc/x".into(), why: archive::Why::Failed, said: Some("open it: Permission denied (os error 13)".into()) },
+        ];
+        m.format = Manifest::layout(&m.items);
+        assert_eq!(m.format, FORMAT_WITH_UNREAD);
+        std::fs::remove_file(at.join(MANIFEST)).unwrap();
+        m.write(&at, Ownership::Kept).unwrap();
+        assert_eq!(Manifest::read(&at).unwrap(), m);
         std::fs::remove_dir_all(&at).unwrap();
     }
 
@@ -155,9 +178,9 @@ mod tests {
         std::fs::write(at.join(MANIFEST), before).unwrap();
         let m = Manifest::read(&at).unwrap();
         assert_eq!((m.format, m.android.as_deref(), m.parts()), (FORMAT_WITHOUT_STORAGE, None, [false, false, true, false, false]));
-        std::fs::write(at.join(MANIFEST), before.replace("format = 1", "format = 3")).unwrap();
+        std::fs::write(at.join(MANIFEST), before.replace("format = 1", "format = 4")).unwrap();
         let e = Manifest::read(&at).unwrap_err();
-        assert!(e.to_string().ends_with("is in layout 3, which this recovery does not read"), "{e:#}");
+        assert!(e.to_string().ends_with("is in layout 4, which this recovery does not read"), "{e:#}");
         std::fs::remove_dir_all(&at).unwrap();
     }
 }

@@ -12,7 +12,8 @@ use skyward_systems::{Named, Other, Overview, Who};
 use skyward_ui::app::{
     Action, Adding, App, Asked, BackupAt, BackupEnd, BackupEntry, BackupJob, BackupRefusal, Choice, Clip, Damage, Data, DownloadEnd,
     DownloadJob, EraseStop, Field, FileKind, FileOp, FileRow, FileTask, FsAction, FsRow, Have, Held, Install, ItemEnd, JobEnd, Key, Keys,
-    MountFailure, MountRow, Part, PartKind, PartStop, Pick, Place, Region, Screen, SkywardEnd, SkywardJob, SkywardStage, Source, State,
+    LeftOut, LeftOutWhy, MountFailure, MountRow, Part, PartKind, PartStop, Pick, Place, Region, Screen, SkywardEnd, SkywardJob,
+    SkywardStage, Source, State,
     SystemChoice, SystemsWork, TermEnd, Touch, UsbDrive, UsbLink, SCREEN_OFF, listed,
 };
 use skyward_ui::canvas::Drawn;
@@ -361,8 +362,28 @@ fn main() -> Result<()> {
 
     // The pages the remaining features open, each with what it would show.
     let made = |place, made, size, parts, system: &str| {
-        let held = Held { made, size, parts, device: cfg.device.codename.clone(), system: Some(system.into()), slot: Some(Slot::B) };
+        let device = cfg.device.codename.clone();
+        let held = Held { made, size, parts, device, system: Some(system.into()), slot: Some(Slot::B), left_out: Vec::new() };
         BackupEntry { place, name: fmt::stamp(made, State::default().zone()), held: Ok(held) }
+    };
+    // What a backup left out: folders the system encrypts anew at each
+    // start, a file that went while it was read, and one that did not read.
+    let left_out = || -> Vec<LeftOut> {
+        let no_key = ["/data/extm", "/data/vendor/mem_reclaim", "/data/misc/swap_keys", "/data/vendor/extm", "/data/system/mcd", "/data/miuilog", "/data/vendor/zram"];
+        let mut out: Vec<LeftOut> = no_key.into_iter().map(|path| LeftOut { path: path.into(), why: LeftOutWhy::NoKey }).collect();
+        out.push(LeftOut { path: "/data/system/dropbox/system_app_anr@1792348011.txt.gz".into(), why: LeftOutWhy::Changed });
+        out.push(LeftOut {
+            path: "/data/media/0/DCIM/Camera/VID_20261019_183012.mp4".into(),
+            why: LeftOutWhy::Failed("read it: Input/output error (os error 5)".into()),
+        });
+        out
+    };
+    let partial = {
+        let mut entry = made(Place::Storage, 1_792_348_260, 58_214_000_000, [true; 5], "OS4.0.4.0.XPACNXM");
+        let held = entry.held.as_mut().expect("a backup made here reads");
+        held.left_out = left_out();
+        held.slot = Some(Slot::A);
+        entry
     };
     let backups = vec![
         made(Place::Storage, 1_792_348_260, 58_214_000_000, [true; 5], "OS4.0.4.0.XPACNXM"),
@@ -444,7 +465,7 @@ fn main() -> Result<()> {
     let adding = |app: &mut App, name: &str, security: Security, field: Field, choosing: bool| {
         app.state.adding = Some(Adding { name: name.into(), security, field, choosing });
     };
-    let pages: [PageShot; 185] = [
+    let pages: [PageShot; 187] = [
         ("11-install-light-locked", Screen::Install, false, &|app| {
             app.state.data = Data::Locked { user: 0, keys: Keys::Digits, checking: false };
         }),
@@ -559,6 +580,9 @@ fn main() -> Result<()> {
         ("48-restore-backup-light-unreadable", Screen::RestoreBackup, false, &|app| {
             app.state.restore = Some((backups[2].clone(), [false; 5]));
         }),
+        ("48-restore-backup-light-left-out", Screen::RestoreBackup, false, &|app| {
+            app.state.restore = Some((partial.clone(), [true, true, true, true, false]));
+        }),
         ("100-backup-job-light-measuring", Screen::BackupJob, false, &|app| app.state.backup_job = job(false, Vec::new(), None, None)),
         ("101-backup-job-light", Screen::BackupJob, false, &|app| {
             app.state.backup_job = job(false, plan(), Some(BackupAt { item: 9, done: 1_820_000_000, of: 4_312_031_232, checking: false }), None)
@@ -567,7 +591,12 @@ fn main() -> Result<()> {
             app.state.backup_job = job(false, plan(), Some(BackupAt { item: 11, done: 300_000_000, of: 1_420_455_936, checking: true }), None)
         }),
         ("103-backup-job-light-saved", Screen::BackupJob, false, &|app| {
-            app.state.backup_job = job(false, plan(), None, Some(BackupEnd::Saved("20261021-200110".into())))
+            let saved = BackupEnd::Saved { name: "20261021-200110".into(), left_out: Vec::new() };
+            app.state.backup_job = job(false, plan(), None, Some(saved))
+        }),
+        ("103-backup-job-light-saved-left-out", Screen::BackupJob, false, &|app| {
+            let saved = BackupEnd::Saved { name: "20261021-200110".into(), left_out: left_out() };
+            app.state.backup_job = job(false, plan(), None, Some(saved))
         }),
         ("104-backup-job-light-room", Screen::BackupJob, false, &|app| {
             let room = BackupRefusal::Room { needed: 52_400_000_000, free: 31_200_000_000 };

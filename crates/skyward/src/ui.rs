@@ -36,7 +36,8 @@ use skyward_sys::uevent;
 use skyward_systems::Who;
 use skyward_ui::app::{
     App, Asked, BackupAt, BackupEnd, BackupEntry, BackupRefusal, ClashChoice, Data, DownloadEnd, Effect, EraseStop, FileKind, FileOp,
-    FileRow, FileTask, FsAction, FsRow, Have, Held, ItemEnd, ItemState, JobEnd, Keys, MountFailure, Part, PartKind, PartStop, Place,
+    FileRow, FileTask, FsAction, FsRow, Have, Held, ItemEnd, ItemState, JobEnd, Keys, LeftOut, LeftOutWhy, MountFailure, Part,
+    PartKind, PartStop, Place,
     RenameRefused, Screen, Shot, SkywardEnd, SkywardStage, Target, UsbDrive, UsbLink, Wipe, DATA_OPENING, DATA_PARTITION, DOWNLOADS,
     INSTALL_UNFINISHED, USB_DRIVE,
 };
@@ -470,6 +471,7 @@ fn held(m: &skyward_backup::Manifest) -> Held {
         device: m.device.clone(),
         system: m.system.clone(),
         slot: skyward_vab::Slot::from_suffix(&m.slot),
+        left_out: left_out(backup::unread(m)),
     }
 }
 
@@ -504,12 +506,24 @@ fn delete_backup(place: Place, folder: &Path) -> Result<()> {
     deleted
 }
 
+/// What a backup left out as it did not read, as the pages tell it.
+fn left_out(unread: Vec<skyward_backup::archive::Unread>) -> Vec<LeftOut> {
+    use skyward_backup::archive::Why;
+    let why = |u: &skyward_backup::archive::Unread| match u.why {
+        Why::NoKey => LeftOutWhy::NoKey,
+        Why::Changed => LeftOutWhy::Changed,
+        Why::Failed => LeftOutWhy::Failed(u.said.clone().unwrap_or_default()),
+    };
+    unread.iter().map(|u| LeftOut { path: u.path.clone(), why: why(u) }).collect()
+}
+
 /// How backing up or restoring ended, as its page tells it.
 fn backup_end(end: backup::End) -> BackupEnd {
     match end {
-        backup::End::Saved(folder) => {
-            BackupEnd::Saved(folder.file_name().expect("a backup's folder has a name").to_string_lossy().into_owned())
-        }
+        backup::End::Saved { folder, unread } => BackupEnd::Saved {
+            name: folder.file_name().expect("a backup's folder has a name").to_string_lossy().into_owned(),
+            left_out: left_out(unread),
+        },
         backup::End::Restored { unmade } => BackupEnd::Restored { unmade: unmade.iter().map(|p| p.display().to_string()).collect() },
         backup::End::Stopped => BackupEnd::Stopped,
         backup::End::Refused(refusal) => BackupEnd::Refused(match refusal {

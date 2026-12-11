@@ -91,7 +91,9 @@ impl App {
     /// before, the editor's text to the lines before.
     pub(super) fn scroll_rows(&mut self, rows: isize) {
         if self.screen() == Screen::Editor {
-            self.state.editor.as_mut().expect("the editor page shows a file").scroll(-rows);
+            let ed = self.state.editor.as_mut().expect("the editor page shows a file");
+            ed.scroll(-rows);
+            ed.bubble = false;
             self.refresh_text();
         } else if let Some(term) = self.term.as_mut() {
             term.scroll(rows);
@@ -174,9 +176,10 @@ mod tests {
         for now in (1000..1500).step_by(8) {
             pixel(&mut app, now);
         }
+        let (x, y) = widgets::button_rect(&t, 1).centre();
         app.touch(Touch::Down(0, x, y), &f, 1500);
         pixel(&mut app, 1500);
-        assert_eq!(app.touch(Touch::Up(0), &f, 1550), vec![Effect::SaveText { path: "/data/adb/a.txt".into(), text: "ba".into() }]);
+        assert_eq!(app.touch(Touch::Up(0), &f, 1550), vec![Effect::SaveText { path: "/data/adb/a.txt".into(), bytes: b"ba".to_vec() }]);
     }
 
     #[test]

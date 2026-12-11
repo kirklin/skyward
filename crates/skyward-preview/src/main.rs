@@ -22,6 +22,7 @@ use skyward_ui::app::{
 };
 use skyward_ui::app::NotUnlocked;
 use skyward_ui::canvas::Drawn;
+use skyward_ui::editor::{EditAct, EditKey, EditPart};
 use skyward_ui::widgets::{self, Bar, Bolt, Cap, Layer};
 use skyward_ui::{editor, fmt, pages, Canvas, Ctx, Fonts, Lang, Theme};
 use skyward_vab::{BootSlots, FailureCode, Hold, Slot, SnapshotState, Standing};
@@ -63,6 +64,11 @@ for cpu in /sys/devices/system/cpu/cpu[0-7]; do\n\
 done\n\
 setprop persist.vendor.display.enable_optimize_refresh 1\n\
 echo \"调度器已调整，刷新率设置写入 /data/local/tmp/refresh.log\" >> /data/local/tmp/refresh.log\n";
+
+/// A settings file saved on Windows in an old encoding: a line end of
+/// CR LF among plain ones, a tab, a control character, and letters in
+/// Latin-1, which are not UTF-8.
+const EDITOR_STRAY: &[u8] = b"[caf\xe9]\r\nname = Fran\xe7ois\nmenu\t= cr\xe8me br\xfbl\xe9e\nbell = \x07\nprice = 4,50 \xa4\n";
 
 /// What fsck.f2fs says as it repairs a data partition with one check that
 /// failed and was fixed.
@@ -573,7 +579,7 @@ fn main() -> Result<()> {
     let adding = |app: &mut App, name: &str, security: Security, field: Field, choosing: bool| {
         app.state.adding = Some(Adding { name: name.into(), security, field, choosing });
     };
-    let pages: [PageShot; 208] = [
+    let pages: [PageShot; 209] = [
         ("11-install-light-locked", Screen::Install, false, &|app| {
             app.state.data = Data::Locked { user: 0, keys: Keys::Digits, checking: false };
         }),
@@ -760,10 +766,13 @@ fn main() -> Result<()> {
         ("124-editor-light", Screen::Files, false, &|app| {
             app.text_opened(&fonts, "/data/adb/service.d/tune.sh".into(), Ok(Some(EDITOR_SAMPLE.into())), 0);
         }),
-        ("125-editor-dark-symbols", Screen::Files, true, &|app| {
+        ("125-editor-dark-long", Screen::Files, true, &|app| {
             let path = "/vendor/etc/init/hw/init.target.performance.rc";
-            app.text_opened(&fonts, path.into(), Ok(Some(EDITOR_SAMPLE.into())), 0);
-            app.state.layer = Layer::Symbols;
+            app.text_opened(&fonts, path.into(), Ok(Some(editor_config().into_bytes())), 0);
+        }),
+        ("270-new-file-light", Screen::NewFile, false, &|app| {
+            app.set_files("/sdcard/Download".into(), Ok(sample_download()), LISTED);
+            app.state.new_name = "notes.txt".into();
         }),
         ("127-relabel-light", Screen::Relabel, false, &|_| {}),
         ("128-relabel-dark-closed", Screen::Relabel, true, &|app| app.state.data = Data::Closed),
@@ -1355,7 +1364,7 @@ fn main() -> Result<()> {
     }
 
     // The panel mid-gesture, to set beside recordings of the same moves.
-    let moments: [Moment; 38] = [
+    let moments: [Moment; 56] = [
         ("08-about-light", Screen::About, false, &|_, _| 2000),
         ("08-about-dark", Screen::About, true, &|_, _| 2000),
         ("08-about-light-later", Screen::About, false, &|_, _| 9000),
@@ -1511,11 +1520,162 @@ fn main() -> Result<()> {
         // round button to save comes up, and the cursor stands after it.
         ("126-editor-changed-light", Screen::Files, false, &|app, f| {
             app.text_opened(f, "/data/adb/service.d/tune.sh".into(), Ok(Some(EDITOR_SAMPLE.into())), 0);
-            let l = editor::layout(&app.theme(), f);
-            app.touch(Touch::Down(0, l.x0 + 30.0 * l.cell, l.y0 + l.pitch / 2.0), f, 100);
-            app.touch(Touch::Up(0), f, 150);
+            tap_text(app, f, 0, 30, 100);
             let keys = [Cap::Space, Cap::Show(Layer::Digits), Cap::Char('-'), Cap::Show(Layer::Letters), Cap::Char('x')];
-            type_keys(app, f, &info, &keys, 300)
+            let at = type_keys(app, f, &info, &keys, 600);
+            alone(app, at)
+        }),
+        // The keyboard up under the editor's keys on its symbols, with
+        // nothing typed: nothing is there to undo.
+        ("257-editor-dark-symbols", Screen::Files, true, &|app, f| {
+            app.text_opened(f, "/vendor/etc/init/hw/init.target.performance.rc".into(), Ok(Some(editor_config().into_bytes())), 0);
+            tap_text(app, f, 6, 12, 100);
+            let at = type_keys(app, f, &info, &[Cap::Show(Layer::Digits), Cap::Show(Layer::Symbols)], 600);
+            alone(app, at)
+        }),
+        // A word held while the file is read: it is selected between its
+        // two handles, with what can be done with it over it.
+        ("258-editor-selection-light", Screen::Files, false, &|app, f| {
+            app.text_opened(f, "/data/adb/service.d/tune.sh".into(), Ok(Some(EDITOR_SAMPLE.into())), 0);
+            let at = hold_text(app, f, 4, 12, 100);
+            alone(app, at)
+        }),
+        // A word copied, then another tapped twice with the keyboard up:
+        // putting in what was copied is offered too.
+        ("259-editor-selection-dark-paste", Screen::Files, true, &|app, f| {
+            app.text_opened(f, "/data/adb/service.d/tune.sh".into(), Ok(Some(EDITOR_SAMPLE.into())), 0);
+            let at = hold_text(app, f, 4, 12, 100);
+            let at = tap_on(app, f, &info, Action::Edit(EditPart::Do(EditAct::Copy)), at);
+            tap_text(app, f, 6, 2, at + 1000);
+            let at = tap_text(app, f, 6, 2, at + 1150);
+            alone(app, at + 200)
+        }),
+        // An end of the selection dragged down two rows and held there.
+        ("260-editor-handle-light", Screen::Files, false, &|app, f| {
+            app.text_opened(f, "/data/adb/service.d/tune.sh".into(), Ok(Some(EDITOR_SAMPLE.into())), 0);
+            let at = hold_text(app, f, 2, 5, 100);
+            let handle = app.frame(f, &info).hits.iter().find(|h| h.action == Action::Edit(EditPart::Handle(true))).expect("the selection has a handle").rect;
+            let (x, y) = handle.centre();
+            let pitch = text_spot(app, f, 1, 0).1 - text_spot(app, f, 0, 0).1;
+            app.touch(Touch::Down(0, x, y), f, at);
+            for k in 1..=8u64 {
+                app.touch(Touch::Move(0, x + 12.0 * k as f32, y + pitch * 2.0 * k as f32 / 8.0), f, at + 20 * k);
+            }
+            alone(app, at + 200)
+        }),
+        // The list the editor's round button opens, and with something
+        // copied and its last choice under a finger.
+        ("261-editor-menu-light", Screen::Files, false, &|app, f| {
+            app.text_opened(f, "/data/adb/service.d/tune.sh".into(), Ok(Some(EDITOR_SAMPLE.into())), 0);
+            tap_on(app, f, &info, Action::Edit(EditPart::Do(EditAct::Menu)), 100)
+        }),
+        ("262-editor-menu-dark-held", Screen::Files, true, &|app, f| {
+            app.text_opened(f, "/data/adb/service.d/tune.sh".into(), Ok(Some(EDITOR_SAMPLE.into())), 0);
+            let at = hold_text(app, f, 4, 12, 100);
+            let at = tap_on(app, f, &info, Action::Edit(EditPart::Do(EditAct::Copy)), at);
+            let at = tap_on(app, f, &info, Action::Edit(EditPart::Do(EditAct::Menu)), at);
+            alone(app, at);
+            let (x, y) = app.frame(f, &info).menu.as_ref().expect("the list is open").hits[3].rect.centre();
+            app.touch(Touch::Down(0, x, y), f, at);
+            at + 100
+        }),
+        // Finding: what is looked for typed, its matches marked and the
+        // first selected; then what matches nothing, with what to put in
+        // its place being typed.
+        ("263-editor-find-light", Screen::Files, false, &|app, f| {
+            app.text_opened(f, "/vendor/etc/init/hw/init.target.performance.rc".into(), Ok(Some(editor_config().into_bytes())), 0);
+            let at = tap_on(app, f, &info, Action::Edit(EditPart::Do(EditAct::Menu)), 100);
+            let at = tap_on(app, f, &info, Action::Edit(EditPart::Do(EditAct::Find)), at);
+            let at = type_keys(app, f, &info, &"sched".chars().map(Cap::Char).collect::<Vec<_>>(), at);
+            alone(app, at)
+        }),
+        ("264-editor-find-dark-none", Screen::Files, true, &|app, f| {
+            app.text_opened(f, "/vendor/etc/init/hw/init.target.performance.rc".into(), Ok(Some(editor_config().into_bytes())), 0);
+            let at = tap_on(app, f, &info, Action::Edit(EditPart::Do(EditAct::Menu)), 100);
+            let at = tap_on(app, f, &info, Action::Edit(EditPart::Do(EditAct::Find)), at);
+            let at = type_keys(app, f, &info, &"walt".chars().map(Cap::Char).collect::<Vec<_>>(), at);
+            let at = tap_on(app, f, &info, Action::Edit(EditPart::Do(EditAct::Into(editor::Field::With))), at);
+            let at = type_keys(app, f, &info, &"schedutil".chars().map(Cap::Char).collect::<Vec<_>>(), at);
+            alone(app, at)
+        }),
+        // Every match replaced at once, and how many there were.
+        ("265-editor-replaced-light", Screen::Files, false, &|app, f| {
+            app.text_opened(f, "/vendor/etc/init/hw/init.target.performance.rc".into(), Ok(Some(editor_config().into_bytes())), 0);
+            let at = tap_on(app, f, &info, Action::Edit(EditPart::Do(EditAct::Menu)), 100);
+            let at = tap_on(app, f, &info, Action::Edit(EditPart::Do(EditAct::Find)), at);
+            let at = type_keys(app, f, &info, &"schedutil".chars().map(Cap::Char).collect::<Vec<_>>(), at);
+            let at = tap_on(app, f, &info, Action::Edit(EditPart::Do(EditAct::Into(editor::Field::With))), at);
+            let at = type_keys(app, f, &info, &"walt".chars().map(Cap::Char).collect::<Vec<_>>(), at);
+            let at = tap_on(app, f, &info, Action::Edit(EditPart::Do(EditAct::ReplaceAll)), at);
+            alone(app, at)
+        }),
+        // Going to a line: the bar as it opens, asking for a number the
+        // file has, and with one typed.
+        ("266-editor-goto-light", Screen::Files, false, &|app, f| {
+            app.text_opened(f, "/vendor/etc/init/hw/init.target.performance.rc".into(), Ok(Some(editor_config().into_bytes())), 0);
+            let at = tap_on(app, f, &info, Action::Edit(EditPart::Do(EditAct::Menu)), 100);
+            let at = tap_on(app, f, &info, Action::Edit(EditPart::Do(EditAct::Goto)), at);
+            alone(app, at)
+        }),
+        ("267-editor-goto-dark-typed", Screen::Files, true, &|app, f| {
+            app.text_opened(f, "/vendor/etc/init/hw/init.target.performance.rc".into(), Ok(Some(editor_config().into_bytes())), 0);
+            let at = tap_on(app, f, &info, Action::Edit(EditPart::Do(EditAct::Menu)), 100);
+            let at = tap_on(app, f, &info, Action::Edit(EditPart::Do(EditAct::Goto)), at);
+            let at = type_keys(app, f, &info, &"187".chars().map(Cap::Char).collect::<Vec<_>>(), at);
+            alone(app, at)
+        }),
+        // A file with Windows line ends in part, a control character and
+        // bytes outside UTF-8: each shows as what stands for it, and the
+        // page tells of the bytes as it opens.
+        ("268-editor-stray-light", Screen::Files, false, &|app, f| {
+            app.text_opened(f, "/sdcard/Download/caf\u{e9}.ini".into(), Ok(Some(EDITOR_STRAY.to_vec())), 0);
+            1200
+        }),
+        // Going back from a file with changes not saved asks what to do
+        // with them.
+        ("269-unsaved-light", Screen::Files, false, &|app, f| unsaved(app, f, &info)),
+        ("271-unsaved-dark", Screen::Files, true, &|app, f| unsaved(app, f, &info)),
+        // A file just made, open and empty with the keyboard up; and one
+        // turned down where it would go.
+        ("272-editor-new-file-dark", Screen::Files, true, &|app, f| {
+            app.set_files("/sdcard/Download".into(), Ok(sample_download()), LISTED);
+            let at = tap_on(app, f, &info, Action::OpenFolderMenu, 100);
+            let at = tap_on(app, f, &info, Action::NewFile, at);
+            app.state.new_name = "notes.txt".into();
+            app.file_made(f, Ok("notes.txt".into()), at);
+            frames(app, f, &info, at, at + 1000);
+            alone(app, at + 1000)
+        }),
+        ("273-new-file-dark-read-only", Screen::NewFile, true, &|app, f| {
+            app.set_files("/mnt/usb/DCIM".into(), Ok(sample_download()), LISTED);
+            app.state.new_name = "notes.txt".into();
+            app.refresh();
+            app.file_made(f, Err(FolderRefused::ReadOnly), 1000);
+            1100
+        }),
+        // A key of the editor's rows under a finger, after something was
+        // typed and taken back: there is something to do again, and
+        // nothing more to undo.
+        ("274-editor-keys-held-light", Screen::Files, false, &|app, f| {
+            app.text_opened(f, "/data/adb/service.d/tune.sh".into(), Ok(Some(EDITOR_SAMPLE.into())), 0);
+            tap_text(app, f, 4, 4, 100);
+            let at = type_keys(app, f, &info, &[Cap::Char('x')], 600);
+            let at = tap_on(app, f, &info, Action::Edit(EditPart::Key(EditKey::Undo)), at);
+            alone(app, at);
+            finger_on(app, f, &info, Action::Edit(EditPart::Key(EditKey::PageDown)), at);
+            at + 100
+        }),
+        // The mark that shows where the view stands, dragged half way down
+        // a long file and held.
+        ("275-editor-thumb-dark", Screen::Files, true, &|app, f| {
+            app.text_opened(f, "/vendor/etc/init/hw/init.target.performance.rc".into(), Ok(Some(editor_config().into_bytes())), 0);
+            let thumb = app.frame(f, &info).hits.iter().find(|h| h.action == Action::Edit(EditPart::Thumb)).expect("a long file shows the mark").rect;
+            let (x, y) = thumb.centre();
+            app.touch(Touch::Down(0, x, y), f, 100);
+            for k in 1..=10u64 {
+                app.touch(Touch::Move(0, x, y + h as f32 * 0.035 * k as f32), f, 100 + 20 * k);
+            }
+            alone(app, 400)
         }),
         // Shift held by one finger, with a letter typed by another and a
         // second letter under that finger still: both keys show held, and
@@ -1632,6 +1792,108 @@ fn type_keys(app: &mut App, f: &Fonts, info: &DeviceInfo, keys: &[Cap], from: u6
         at += 120;
     }
     at
+}
+
+/// Tap the control doing `action` at `at`: a choice of the list open under
+/// a round button of the bar, such a button, or a control of the page.
+/// Returns a time just after.
+fn tap_on(app: &mut App, f: &Fonts, info: &DeviceInfo, action: Action, at: u64) -> u64 {
+    let t = app.theme();
+    let frame = app.frame(f, info);
+    let choice = frame.menu.as_ref().and_then(|menu| menu.hits.iter().find(|h| h.action == action)).map(|h| h.rect);
+    let button = frame.buttons().find(|&(_, _, does)| does == action).map(|(place, ..)| widgets::button_rect(&t, place));
+    let control = frame.hits.iter().find(|h| h.action == action).map(|h| h.rect);
+    let (x, y) = choice.or(button).or(control).expect("the control is on the page").centre();
+    app.touch(Touch::Down(0, x, y), f, at);
+    app.touch(Touch::Up(0), f, at + 60);
+    at + 120
+}
+
+/// Have the page drawn whole for its picture and forget the texts drawn on
+/// the way to it, which stood where the picture's own now stand: what is
+/// said of the picture is said of the texts it shows. Passes `at` on.
+fn alone(app: &mut App, at: u64) -> u64 {
+    skyward_ui::canvas::take_watched();
+    app.refresh();
+    at
+}
+
+/// Where the editor page shows the middle of column `col` of the row
+/// `row` of its view.
+fn text_spot(app: &App, f: &Fonts, row: usize, col: usize) -> (f32, f32) {
+    let t = app.theme();
+    let ed = app.state.editor.as_ref().expect("the editor page shows a file");
+    let l = editor::layout(&t, editor::cell(&t, f), ed.under());
+    (l.text_x(ed) + (col as f32 + 0.5) * l.cell, l.y0 + (row as f32 + 0.5) * l.pitch)
+}
+
+/// Tap the editor's text at column `col` of the row `row` of its view;
+/// returns a time just after.
+fn tap_text(app: &mut App, f: &Fonts, row: usize, col: usize, at: u64) -> u64 {
+    let (x, y) = text_spot(app, f, row, col);
+    app.touch(Touch::Down(0, x, y), f, at);
+    app.touch(Touch::Up(0), f, at + 60);
+    at + 120
+}
+
+/// Hold the editor's text at column `col` of the row `row` of its view
+/// until the word there is selected, then let it go; returns a time just
+/// after.
+fn hold_text(app: &mut App, f: &Fonts, row: usize, col: usize, at: u64) -> u64 {
+    let (x, y) = text_spot(app, f, row, col);
+    app.touch(Touch::Down(0, x, y), f, at);
+    app.tick(at + 500);
+    app.touch(Touch::Up(0), f, at + 560);
+    at + 620
+}
+
+/// Open the sample script in the editor, change it, and go back: the
+/// page that asks what to do with the changes comes up. Returns a time
+/// after it has.
+fn unsaved(app: &mut App, f: &Fonts, info: &DeviceInfo) -> u64 {
+    app.text_opened(f, "/data/adb/service.d/tune.sh".into(), Ok(Some(EDITOR_SAMPLE.into())), 0);
+    app.state.editor.as_mut().expect("the script opened").insert('#');
+    app.refresh();
+    frames(app, f, info, 0, 1000);
+    finger_on(app, f, info, Action::Back, 1000);
+    app.touch(Touch::Up(0), f, 1060);
+    frames(app, f, info, 1060, 2200);
+    alone(app, 2200)
+}
+
+/// A configuration file of some two hundred lines, as the editor shows a
+/// long file: an init script that sets up each processor core.
+fn editor_config() -> String {
+    let mut text = String::from("# Performance tuning applied once the system has started\non property:sys.boot_completed=1\n");
+    for cpu in 0..8 {
+        let cluster = match cpu {
+            0..=2 => "silver",
+            3..=6 => "gold",
+            _ => "prime",
+        };
+        text.push_str(&format!("\n    # cpu{cpu}, of the {cluster} cluster\n"));
+        for (file, value) in [
+            ("scaling_governor", "schedutil".to_string()),
+            ("scaling_min_freq", format!("{}", 300_000 + cpu * 76_800)),
+            ("scaling_max_freq", format!("{}", 2_016_000 + cpu * 167_300)),
+            ("schedutil/up_rate_limit_us", "500".to_string()),
+            ("schedutil/down_rate_limit_us", "20000".to_string()),
+            ("schedutil/hispeed_load", "90".to_string()),
+            ("schedutil/pl", "1".to_string()),
+        ] {
+            text.push_str(&format!("    write /sys/devices/system/cpu/cpu{cpu}/cpufreq/{file} {value}\n"));
+        }
+        for state in 0..4 {
+            text.push_str(&format!("    write /sys/devices/system/cpu/cpu{cpu}/cpuidle/state{state}/disable 0\n"));
+        }
+        text.push_str(&format!("    chown system system /sys/devices/system/cpu/cpu{cpu}/online\n"));
+        text.push_str(&format!("    chmod 0664 /sys/devices/system/cpu/cpu{cpu}/online\n"));
+        for group in ["top-app", "foreground", "background", "system-background", "restricted"] {
+            text.push_str(&format!("    write /dev/cpuset/{group}/cpus 0-{cpu}\n"));
+        }
+        text.push_str("    setprop vendor.perf.cluster.tuned 1\n");
+    }
+    text
 }
 
 /// Draw a frame every 8 ms from `from` to `to`, as the panel does.

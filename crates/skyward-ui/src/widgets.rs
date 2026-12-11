@@ -1852,7 +1852,7 @@ pub fn button_menu(t: &Theme, f: &Fonts, place: usize, names: &[&str], held: Opt
     let (_, cy, r) = button_disc(t, place);
     let measure = Canvas::new(0, 0);
     let widest = names.iter().map(|name| measure.text_width(&f.heading, name, m.dp(CHOICE_PX))).fold(0.0, f32::max);
-    let w = (widest + m.dp(CHOICE_TEXT_X) * 2.0).max(m.dp(MENU_MIN_W)).min(m.w as f32 - m.margin * 2.0).round();
+    let w = (widest + m.dp(CHOICE_TEXT_X) * 2.0).max(m.dp(MENU_MIN_W)).min(m.w as f32 - m.margin * 2.0).ceil();
     let h = choices_height(t, names.len()).round();
     let (x, y) = ((m.w as f32 - m.margin - w).round(), (cy + r + m.dp(MENU_DROP)).round());
     let reach = (m.dp(CHOICES_SHADOW) * crate::canvas::SHADOW_REACH).ceil();

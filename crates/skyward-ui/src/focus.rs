@@ -1,4 +1,5 @@
 use crate::app::{Action, Frame, Screen};
+use crate::editor::EditPart;
 use crate::geom::Rect;
 use crate::theme::Theme;
 use crate::widgets;
@@ -70,11 +71,12 @@ pub fn spots(t: &Theme, frame: &Frame) -> Vec<Spot> {
     }
     // The pattern grid is drawn on with a finger; the keys join its dots
     // one by one. Off a list open over the page a touch closes it, which
-    // the keys do going back.
+    // the keys do going back. The handles of the editor's selection and
+    // the mark that scrolls its text are dragged, which the keys cannot.
     let mut page: Vec<Spot> = frame
         .hits
         .iter()
-        .filter(|h| !matches!(h.action, Action::Pattern | Action::CloseChoices))
+        .filter(|h| !matches!(h.action, Action::Pattern | Action::CloseChoices | Action::Edit(EditPart::Handle(_) | EditPart::Thumb)))
         .map(|h| Spot { stop: Stop::Hit(h.action), group: Group::Page, rect: h.rect })
         .collect();
     if let Some((cx, cy, span)) = frame.pattern {
@@ -134,6 +136,7 @@ pub fn lit(t: &Theme, stop: Stop, r: Rect, keypad: bool) -> (Rect, f32) {
         Stop::Hit(Action::Type(_)) if keypad => (r, r.w.min(r.h) / 2.0),
         Stop::Hit(Action::Type(_)) => (r, m.dp(widgets::KEY_RADIUS_DP)),
         Stop::Hit(Action::TermKey(_)) => (r, m.dp(crate::term::KEY_RADIUS_DP)),
+        Stop::Hit(Action::Edit(_)) => (r, m.dp(crate::editor::KEY_RADIUS_DP)),
         // The swipe and slider tracks and the buttons are tinted already,
         // and lit as a halo round them.
         Stop::Hit(

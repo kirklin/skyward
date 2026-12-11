@@ -160,7 +160,7 @@ impl App {
                 // A list open over the folder closes first; then entries
                 // being ticked are let go, and the folder stays.
                 if climb && self.state.folder_menu {
-                    self.close_folder_menu();
+                    self.close_menu();
                     return false;
                 }
                 if climb && self.state.ticked.is_some() {
@@ -186,17 +186,34 @@ impl App {
                 self.state.file = None;
                 self.state.asking_delete = false;
             }
-            // Changes not saved are given up only by going back again while
-            // the warning shows.
+            // Going back from the editor first closes what is open over
+            // its text, one thing at a time: the list under its round
+            // button, the bar over the keyboard, then the keyboard. A file
+            // with changes not saved is left only from the page that asks
+            // what to do with them, which opens over the editor.
             Screen::Editor => {
-                let changed = self.state.editor.as_ref().expect("the editor page shows a file").changed;
-                if changed && self.unsaved_warned.is_none_or(|at| now >= at + TOAST_MS) {
-                    self.unsaved_warned = Some(now);
-                    self.say(l.pick(texts::toast::back::UNSAVED), now);
+                let ed = self.state.editor.as_ref().expect("the editor page shows a file");
+                let (menu, bar, keys, changed) = (ed.menu, ed.bar.is_some(), ed.keys, ed.changed());
+                if climb && menu {
+                    self.close_menu();
+                    return false;
+                }
+                if climb && bar {
+                    self.edit_part(EditPart::Do(EditAct::CloseBar), now);
+                    return false;
+                }
+                if climb && keys {
+                    self.edit_part(EditPart::Key(EditKey::HideKeys), now);
+                    return false;
+                }
+                if changed {
+                    if self.screen() != Screen::Unsaved {
+                        self.close_menu();
+                        self.open(Screen::Unsaved);
+                    }
                     return false;
                 }
                 self.state.editor = None;
-                self.unsaved_warned = None;
             }
             // Turning the choice down leaves the entry picked, for another
             // folder.

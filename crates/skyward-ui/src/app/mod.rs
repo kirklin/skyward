@@ -5,7 +5,7 @@
 use crate::canvas::{Canvas, Run};
 use crate::charge;
 use crate::color::Rgba;
-use crate::editor::{self, Editor};
+use crate::editor::{self, EditAct, EditKey, EditPart, Editor, Under};
 use crate::files::{self, FileType};
 use crate::fling::{Fling, Tracker};
 use crate::fmt;
@@ -41,6 +41,7 @@ mod backup;
 mod brightness;
 mod decrypt;
 mod draw;
+mod editing;
 mod entry;
 mod filesystem;
 mod frame;
@@ -125,8 +126,11 @@ pub enum Screen {
     FileInfo,
     /// The permission bits of the entry the file page shows, a switch each.
     Permissions,
-    /// A text file, changed on the screen's keyboard and then saved.
+    /// A text file, read, changed on the screen's keyboard and saved.
     Editor,
+    /// The file the editor shows has changes not saved, and is about to
+    /// be left: whether to save them first is the user's to choose.
+    Unsaved,
     Terminal,
     /// Giving the data partition's files the SELinux labels the installed
     /// system's rules give them: what it does and a swipe to start, then
@@ -185,6 +189,9 @@ pub enum Screen {
     /// The name of a folder to make in the folder the file manager shows,
     /// typed on the screen's keyboard.
     NewFolder,
+    /// The name of a file to make there and open in the editor, typed on
+    /// the screen's keyboard.
+    NewFile,
     /// The folder an entry is copied or moved to already holds that name;
     /// what to do is the user's to choose.
     Clash,
@@ -314,8 +321,11 @@ pub enum Action {
     SystemSize(usize),
     /// A key of the on-screen keyboard.
     Type(Cap),
-    /// A key of the row above the keyboard, the terminal's or the editor's.
+    /// A key of the terminal's row above the keyboard.
     TermKey(TermKey),
+    /// A part of the editor page: a key of its rows above the keyboard, a
+    /// handle of the selection, or another of its controls.
+    Edit(EditPart),
     /// Empty the search field.
     ClearSearch,
     /// Leave the search, by the round button beside its field.
@@ -342,6 +352,8 @@ pub enum Action {
     TickEntries,
     /// Open the page a folder to make in the folder shown is named on.
     NewFolder,
+    /// Open the page a file to make in the folder shown is named on.
+    NewFile,
     /// Tick the entry at this place in the folder, or take its tick away.
     TickEntry(usize),
     /// Tick every entry of the folder, or none once all are.
@@ -363,6 +375,9 @@ pub enum Action {
     InstallEntry,
     /// Write the file the editor page shows as it now stands.
     SaveText,
+    /// Leave the file the editor shows with its changes not saved: after
+    /// saving them, or without them.
+    LeaveEditor { save: bool },
     /// Open the page of the permissions of the entry the file page shows.
     OpenPermissions,
     /// Turn this permission bit of the entry the file page shows on or off.
@@ -574,6 +589,10 @@ pub enum Effect {
     /// Make a folder of this name in the folder `into`; how it went comes
     /// back with [`App::folder_made`], after the folder is listed again.
     MakeFolder { into: String, name: String },
+    /// Make an empty file of this name in the folder `into`; how it went
+    /// comes back with [`App::file_made`], after the folder is listed
+    /// again.
+    MakeFile { into: String, name: String },
     /// Give an entry these permission bits; how it went comes back with
     /// [`App::mode_set`].
     SetMode { path: String, mode: u32 },
@@ -581,10 +600,10 @@ pub enum Effect {
     /// [`editor::MAX_BYTES`] and one byte more, telling what it holds with
     /// [`App::text_opened`].
     OpenText(String),
-    /// Write `text` as the contents of the file at `path`, which keeps what
-    /// it has beside them; how it went comes back with
+    /// Write `bytes` as the contents of the file at `path`, which keeps
+    /// what it has beside them; how it went comes back with
     /// [`App::text_saved`].
-    SaveText { path: String, text: String },
+    SaveText { path: String, bytes: Vec<u8> },
     /// Delete entries, folders whole.
     Delete(Vec<String>),
     /// Stop the work on files under way.
@@ -679,6 +698,14 @@ enum Drag {
     /// Scrolling a terminal's screen back through what the shell wrote, or
     /// the editor's text, `carry` being the part of a row not yet scrolled.
     History { last: f32, carry: f32, pitch: f32 },
+    /// Moving an end of the editor's selection by its handle: how far the
+    /// finger is from the middle of the row's end it holds, where the
+    /// finger is on the page, and when the text next scrolls under a
+    /// finger held past the card's first or last row.
+    Handle { off: (f32, f32), at: (f32, f32), next: u64 },
+    /// Dragging the mark that shows how far down its text the editor's
+    /// view stands, held `grab` below the mark's top.
+    Thumb { grab: f32 },
     Pattern,
     /// A finger that landed just after the panel lit; nothing it does
     /// counts until it lifts.
@@ -799,9 +826,16 @@ const BEHIND_DIM: f32 = 0.47;
 /// The most lines of what an install script shows that its page keeps,
 /// the latest; the log keeps them all.
 const SCRIPT_LINES: usize = 500;
-/// How long a finger rests on an entry before it counts as held, as the
-/// system's long press does.
+/// How long a finger rests on an entry, or on the editor's text, before
+/// it counts as held, as the system's long press does.
 const LONG_PRESS_MS: u64 = 400;
+/// A second tap on the editor's text this soon after the first, and this
+/// near it, selects the word there.
+const DOUBLE_TAP_MS: u64 = 300;
+const DOUBLE_TAP_DP: f32 = 16.0;
+/// How often the editor's text scrolls a row under a handle of the
+/// selection held past the card's first or last row.
+const HANDLE_SCROLL_MS: u64 = 60;
 /// A finger lifted slower than this, in dp per second, leaves the page
 /// where it is.
 const MIN_FLING_DP: f32 = 50.0;
@@ -1228,9 +1262,15 @@ pub struct App {
     /// The folder the terminal page's shell last started in, where Enter
     /// starts it again once it has ended.
     shell_folder: String,
-    /// When leaving the editor with its changes unsaved was last warned
-    /// of: going back again while the warning shows leaves without them.
-    unsaved_warned: Option<u64>,
+    /// How wide a cell of the editor's text is, measured as a file opens.
+    text_cell: f32,
+    /// When and where on the page the editor's text was last tapped, and
+    /// the row and column of the text there: a second tap there soon
+    /// after selects the word.
+    last_tap: Option<(u64, f32, f32, usize, f32)>,
+    /// The file the editor shows is being saved to be left: once it is
+    /// written, its page goes.
+    leaving_saved: bool,
     /// The About page field's dither, made for the screen once.
     dither: Option<glow::Dither>,
     toast: Option<(String, u64)>,
@@ -1367,7 +1407,9 @@ impl App {
             chip: None,
             button_chip: None,
             shell_folder: "/".into(),
-            unsaved_warned: None,
+            text_cell: 0.0,
+            last_tap: None,
+            leaving_saved: false,
             dither: None,
             toast: None,
             pattern_wipe: None,
@@ -1546,6 +1588,8 @@ impl App {
         let easing = self.bright.moving(now).then_some(now + BACKLIGHT_STEP_MS);
         let held = match self.drag {
             Drag::Press { action: Some(Action::OpenEntry(_)), at, .. } => Some(at + LONG_PRESS_MS),
+            Drag::Press { action: None, at, .. } if self.screen() == Screen::Editor => Some(at + LONG_PRESS_MS),
+            Drag::Handle { at, off, next } if self.handle_past(off, at).is_some() => Some(next),
             _ => None,
         };
         let repeat = match self.button {
@@ -1611,6 +1655,24 @@ impl App {
         {
             self.drag = Drag::Held;
             fx.extend(self.held_entry(i));
+        }
+        // The editor's text held long enough has the word under the finger
+        // selected, with a tap of the motor.
+        if let Drag::Press { action: None, x, y, at, .. } = self.drag
+            && self.screen() == Screen::Editor
+            && now >= at + LONG_PRESS_MS
+        {
+            self.drag = Drag::Held;
+            fx.extend(self.held_text(x, y));
+        }
+        // A handle of the selection held past the card's first or last row
+        // scrolls the text under it, a row at a time.
+        if let Drag::Handle { off, at, next } = self.drag
+            && now >= next
+            && let Some(rows) = self.handle_past(off, at)
+        {
+            self.drag = Drag::Handle { off, at, next: now + HANDLE_SCROLL_MS };
+            self.pull_handle(rows, off, at);
         }
         if let Some((key, Press::Power { spot: Spot { stop: Stop::Hit(Action::OpenEntry(i)), .. }, at, .. })) = self.button
             && now >= at + LONG_PRESS_MS

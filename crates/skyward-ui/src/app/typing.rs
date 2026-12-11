@@ -6,16 +6,22 @@
 
 use super::*;
 
-/// Whether `action` is a key of the on-screen keyboard or of the row above
-/// it.
+/// Whether `action` is a key of the on-screen keyboard or of the rows above
+/// it, the terminal's or the editor's.
 pub(super) fn is_key(action: Action) -> bool {
-    matches!(action, Action::Type(_) | Action::TermKey(_))
+    matches!(action, Action::Type(_) | Action::TermKey(_) | Action::Edit(EditPart::Key(_)))
 }
 
-/// Whether a key held down types again and again: the one that erases, and
-/// those that move the cursor.
+/// Whether a key held down types again and again: those that erase, those
+/// that move the cursor, and the editor's undo and redo.
 fn repeats(action: Action) -> bool {
-    matches!(action, Action::Type(Cap::Backspace) | Action::TermKey(TermKey::Left | TermKey::Up | TermKey::Down | TermKey::Right))
+    use EditKey::{Delete, Down, Left, PageDown, PageUp, Redo, Right, Undo, Up};
+    matches!(
+        action,
+        Action::Type(Cap::Backspace)
+            | Action::TermKey(TermKey::Left | TermKey::Up | TermKey::Down | TermKey::Right)
+            | Action::Edit(EditPart::Key(Left | Up | Down | Right | Delete | PageUp | PageDown | Undo | Redo))
+    )
 }
 
 impl App {
@@ -166,15 +172,21 @@ impl App {
         self.show_held();
     }
 
-    /// The keys fingers rest on, and the choice of a list open over the
-    /// page a finger holds, show held down: what is newly held or let go is
-    /// drawn again.
+    /// The keys fingers rest on, the choice of a list open over the page a
+    /// finger holds, and the control of the editor page one holds, show
+    /// held down: what is newly held or let go is drawn again.
     pub(super) fn show_held(&mut self) {
         self.keep_keys_of_page();
-        let typing = self.key_holds.iter().filter(|hold| hold.stage != KeyStage::Spent && matches!(hold.action, Action::Type(_)));
+        let shown = |action: Action| matches!(action, Action::Type(_) | Action::Edit(EditPart::Key(_)));
+        let typing = self.key_holds.iter().filter(|hold| hold.stage != KeyStage::Spent && shown(hold.action));
         let mut held: Vec<Action> = typing.map(|hold| hold.action).collect();
-        if let Drag::Press { action: Some(choice @ (Action::PickSecurity(_) | Action::TickEntries | Action::NewFolder)), .. } = self.drag {
-            held.push(choice);
+        match self.drag {
+            Drag::Press {
+                action: Some(choice @ (Action::PickSecurity(_) | Action::TickEntries | Action::NewFolder | Action::NewFile | Action::Edit(EditPart::Do(_)))),
+                ..
+            } => held.push(choice),
+            Drag::Thumb { .. } => held.push(Action::Edit(EditPart::Thumb)),
+            _ => {}
         }
         if held == self.state.held {
             return;
@@ -229,12 +241,18 @@ mod tests {
         app
     }
 
-    /// The editor on a file of one line, the cursor at its start.
-    fn editing(f: &Fonts, text: &[u8]) -> App {
+    /// The editor on a file holding `text`, its start tapped: the cursor
+    /// is there, and the keyboard is up.
+    fn editing(f: &Fonts, i: &DeviceInfo, text: &[u8]) -> App {
         let mut app = App::new(Screen::Files, W, H, PPD);
         app.set_files("/tmp".into(), Ok(vec![entry("a.txt", FileKind::File)]), LISTED);
         app.text_opened(f, "/tmp/a.txt".into(), Ok(Some(text.to_vec())), 0);
+        tap_text(&mut app, f, i, 0, 0.0, 0);
         app
+    }
+
+    fn edit_key(key: EditKey) -> Action {
+        Action::Edit(EditPart::Key(key))
     }
 
     fn cursor(app: &App) -> (usize, usize) {
@@ -439,31 +457,58 @@ mod tests {
     #[test]
     fn the_editors_arrows_held_move_the_cursor_on_and_on() {
         let (f, i) = (fonts(), info());
-        let mut app = editing(&f, b"echo hi\necho ho\n");
+        let mut app = editing(&f, &i, b"echo hi\necho ho\n");
         assert_eq!(cursor(&app), (0, 0));
-        down(&mut app, &f, &i, 0, Action::TermKey(TermKey::Right), 1000);
+        down(&mut app, &f, &i, 0, edit_key(EditKey::Right), 1000);
         app.tick(1000 + REPEAT_DELAY_MS);
         app.tick(1000 + REPEAT_DELAY_MS + REPEAT_MS);
         app.tick(1000 + REPEAT_DELAY_MS + 2 * REPEAT_MS);
         assert_eq!(cursor(&app), (0, 3));
         app.touch(Touch::Up(0), &f, 1000 + REPEAT_DELAY_MS + 2 * REPEAT_MS + 10);
         assert_eq!(cursor(&app), (0, 3), "let go after repeating, it moves no further");
-        tap_at(&mut app, &f, &i, Action::TermKey(TermKey::Down), 3000);
+        tap_at(&mut app, &f, &i, edit_key(EditKey::Down), 3000);
         assert_eq!(cursor(&app), (1, 3), "tapped, an arrow moves once");
-        down(&mut app, &f, &i, 0, Action::TermKey(TermKey::Left), 4000);
+        down(&mut app, &f, &i, 0, edit_key(EditKey::Left), 4000);
         app.tick(4000 + REPEAT_DELAY_MS);
         app.tick(4000 + REPEAT_DELAY_MS + REPEAT_MS);
         app.touch(Touch::Up(0), &f, 4000 + REPEAT_DELAY_MS + REPEAT_MS + 10);
         assert_eq!(cursor(&app), (1, 1));
         // The editor's backspace repeats too.
-        tap_at(&mut app, &f, &i, Action::TermKey(TermKey::Right), 5000);
-        tap_at(&mut app, &f, &i, Action::TermKey(TermKey::Right), 5010);
-        tap_at(&mut app, &f, &i, Action::TermKey(TermKey::Right), 5020);
+        tap_at(&mut app, &f, &i, edit_key(EditKey::Right), 5000);
+        tap_at(&mut app, &f, &i, edit_key(EditKey::Right), 5010);
+        tap_at(&mut app, &f, &i, edit_key(EditKey::Right), 5020);
         down(&mut app, &f, &i, 0, Action::Type(Cap::Backspace), 6000);
         app.tick(6000 + REPEAT_DELAY_MS);
         app.tick(6000 + REPEAT_DELAY_MS + REPEAT_MS);
         app.touch(Touch::Up(0), &f, 6000 + REPEAT_DELAY_MS + REPEAT_MS + 10);
-        assert_eq!(app.state.editor.as_ref().unwrap().text(), "echo hi\nec ho\n");
+        assert_eq!(ed(&app).text(), "echo hi\nec ho\n");
+        // So do the key that takes away what is after the cursor, and the
+        // keys that take changes back and make them again.
+        down(&mut app, &f, &i, 0, edit_key(EditKey::Delete), 7000);
+        app.tick(7000 + REPEAT_DELAY_MS);
+        app.tick(7000 + REPEAT_DELAY_MS + REPEAT_MS);
+        app.touch(Touch::Up(0), &f, 7000 + REPEAT_DELAY_MS + REPEAT_MS + 10);
+        assert_eq!(ed(&app).text(), "echo hi\neco\n");
+        down(&mut app, &f, &i, 0, edit_key(EditKey::Undo), 8000);
+        app.tick(8000 + REPEAT_DELAY_MS);
+        app.tick(8000 + REPEAT_DELAY_MS + REPEAT_MS);
+        app.touch(Touch::Up(0), &f, 8000 + REPEAT_DELAY_MS + REPEAT_MS + 10);
+        assert_eq!(ed(&app).text(), "echo hi\necho ho\n", "what was deleted and what was erased are both back");
+        assert_eq!(app.state.held, [], "and no key shows held once let go");
+    }
+
+    #[test]
+    fn the_editors_keys_show_held_and_two_fingers_type_them_in_turn() {
+        let (f, i) = (fonts(), info());
+        let mut app = editing(&f, &i, b"ab\ncd\n");
+        down(&mut app, &f, &i, 0, edit_key(EditKey::Down), 1000);
+        assert_eq!(app.state.held, [edit_key(EditKey::Down)], "a key of the editor's rows shows held like the keyboard's");
+        assert_eq!(cursor(&app), (0, 0), "and does its work as the finger lifts");
+        down(&mut app, &f, &i, 1, key('x'), 1010);
+        assert_eq!(cursor(&app), (1, 0), "or as the next finger comes down");
+        app.touch(Touch::Up(0), &f, 1020);
+        app.touch(Touch::Up(1), &f, 1030);
+        assert_eq!(ed(&app).text(), "ab\nxcd\n");
     }
 
     #[test]

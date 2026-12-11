@@ -1266,12 +1266,57 @@ folder_info = "Folder info"
 # Under the field a new name is typed in.
 rename_note = "A name can't hold “/”. Tap Done to save it."
 # In the list the file manager's second round button opens: have the
-# entries ticked, and make a folder. The second is also the title of the
-# page the folder is named on.
+# entries ticked, make a folder, and make a file. The second and the third
+# are also the titles of the pages the folder and the file are named on.
 tick = "Select"
 new_folder = "New folder"
 # Under the field the new folder's name is typed in.
 new_folder_note = "A name can't hold “/”. Tap Done to make the folder."
+new_file = "New file"
+# Under the field the new file's name is typed in. Made, the file opens
+# in the text editor.
+new_file_note = "A name can't hold “/”. Tap Done to make the file and open it."
+
+# The text editor. What can be done with the text selected, or at the
+# cursor, offered beside it.
+[editor]
+cut = "Cut"
+copy = "Copy"
+paste = "Paste"
+select_all = "Select all"
+# In the list the editor's round button opens.
+find_and_replace = "Find and replace"
+go_to_line = "Go to line"
+# In the two fields of the bar that finds and replaces while they are
+# empty: what to look for, and what to put in its place.
+find = "Find"
+replace_with = "Replace with"
+# The bar's two buttons beside the second field: replace the match
+# selected, and replace every match. Both are short.
+replace = "Replace"
+replace_all = "All"
+# On the keyboard's Enter key while it types what to look for: go to the
+# next match.
+next = "Next"
+# The button that goes to the line whose number was typed, and the
+# keyboard's Enter key then.
+go = "Go"
+# Over the text, at the right: the line the cursor is on and how far along
+# it the cursor is, both counted from one. Kept short.
+position = "Ln {line}, Col {col}"
+# The page that asks before a file with changes not saved is left: its
+# title, what it says, and its two choices with what each does under it.
+unsaved_title = "Unsaved changes"
+unsaved = "“{name}” has changes that aren't saved."
+save = "Save"
+save_note = "Writes the changes to the file, then leaves it"
+discard = "Don't save"
+discard_note = "Leaves the file as it was last saved"
+
+# Every match was replaced at once: how many there were.
+[editor.replaced]
+one = "{n} match replaced"
+other = "{n} matches replaced"
 
 # The file manager's title while its entries are ticked: how many are.
 [files.ticked]
@@ -1553,6 +1598,9 @@ renamed = "Renamed"
 # system says it.
 new_folder_read_only = "A folder can't be made here: this location is read-only"
 new_folder_failed = "Couldn't make the folder: {why}"
+# So for a file that was not made.
+new_file_read_only = "A file can't be made here: this location is read-only"
+new_file_failed = "Couldn't make the file: {why}"
 inside_itself = "“{name}” can't go inside itself"
 already_there = "“{name}” is already in this folder"
 # Several entries picked to move are in the folder shown already.
@@ -1565,8 +1613,12 @@ deleted = "Deleted"
 saved = "Saved"
 save_failed = "Couldn't save it: {why}"
 read_failed = "Couldn't read it: {why}"
-too_big_to_edit = "Files over 2 MB can't be edited"
-not_text = "Only UTF-8 text files can be edited"
+too_big_to_edit = "Files over 16 MB can't be edited"
+# A file that holds what no text does, as a program or a picture does.
+not_text = "This file isn't text and can't be edited"
+# A text file opened that holds bytes outside UTF-8: each shows as its two
+# hex digits between angle brackets, and is written back as it was.
+stray_bytes = "Bytes that aren't UTF-8 show as <xx> and are saved unchanged"
 permissions_failed = "Couldn't change the permissions: {why}"
 permissions_unsupported = "Permissions can't be changed here"
 wep_unsupported = "WEP networks aren't supported"
@@ -1586,7 +1638,6 @@ installing = "Installing. Wait for it to finish"
 flashing = "Flashing. Wait for it to finish"
 wiping = "Wiping. Wait for it to finish"
 reading = "Reading the file. Try again shortly"
-unsaved = "Changes aren't saved. Go back again to discard them"
 
 # Skyward's own licence. The languages other than English read `notice`,
 # then the licence's own words in English under `original`.

@@ -295,13 +295,16 @@ impl App {
 
     /// The top of what the page showing holds at the bottom of the screen,
     /// its strip or its keyboard, which a message over the page stands
-    /// above.
+    /// above: on the editor, the keys or the bar over its keyboard too.
     fn held_below(&self) -> Option<f32> {
         let frame = self.frame.as_ref()?;
         let t = self.theme();
         let h = t.m.h as f32;
         if let Some(dock) = &frame.dock {
             return Some(h - dock.canvas.h as f32);
+        }
+        if self.screen() == Screen::Editor && self.state.editor.as_ref().is_some_and(|ed| ed.under() != Under::Nothing) {
+            return Some(self.editor_layout().strip);
         }
         frame.hits.iter().any(|hit| matches!(hit.action, Action::Type(_))).then(|| h - widgets::keyboard_height(&t))
     }

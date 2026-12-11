@@ -7,7 +7,7 @@ use crate::app::{
 };
 use crate::canvas::Canvas;
 use crate::color::Rgba;
-use crate::editor;
+use crate::editor::{self, EditAct, EditPart, Under};
 use crate::files;
 use crate::fmt::{self, Verb};
 use crate::font::Fonts;
@@ -86,6 +86,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::FileInfo => file_info(cx),
         Screen::Permissions => permissions(cx),
         Screen::Editor => editor(cx),
+        Screen::Unsaved => unsaved(cx),
         Screen::Terminal => terminal(cx),
         Screen::Relabel => relabel(cx),
         Screen::Filesystems => filesystems(cx),
@@ -107,6 +108,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::Unhandled => unhandled(cx),
         Screen::Rename => rename(cx),
         Screen::NewFolder => new_folder(cx),
+        Screen::NewFile => new_file(cx),
         Screen::Clash => clash(cx),
         Screen::FileJob => file_job(cx),
         Screen::DeleteEntries => delete_entries(cx),
@@ -3104,6 +3106,19 @@ pub fn new_folder(cx: &Ctx) -> Frame {
     Frame { caret: Some(caret), ..Frame::new(t, c, out, l.pick(texts::files::NEW_FOLDER), top) }
 }
 
+/// The name of a file to make in the folder the file manager shows and
+/// open in the editor, typed on the keyboard as a new folder's is.
+pub fn new_file(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = page(cx);
+    let mut out = Vec::new();
+    let top = t.m.content_top;
+    let (y, caret) = widgets::text_field(&mut c, t, f, top, &s.new_name);
+    widgets::footnote(&mut c, t, f, y, l.pick(texts::files::NEW_FILE_NOTE));
+    keyboard_hits(&mut c, t, f, s, l.pick(texts::common::DONE), &mut out);
+    Frame { caret: Some(caret), ..Frame::new(t, c, out, l.pick(texts::files::NEW_FILE), top) }
+}
+
 /// The list open under the file manager's second round button: what can
 /// be done in the folder shown, the choice a finger holds darkened.
 pub fn folder_menu(t: &Theme, f: &Fonts, s: &State) -> Menu {
@@ -3114,6 +3129,7 @@ pub fn folder_menu(t: &Theme, f: &Fonts, s: &State) -> Menu {
         .map(|item| match item {
             Action::TickEntries => l.pick(texts::files::TICK),
             Action::NewFolder => l.pick(texts::files::NEW_FOLDER),
+            Action::NewFile => l.pick(texts::files::NEW_FILE),
             other => unreachable!("{other:?} is not in the folder's list"),
         })
         .collect();
@@ -3276,22 +3292,75 @@ pub fn terminal(cx: &Ctx) -> Frame {
     Frame { scrollback: Some((l.card, l.pitch)), ..Frame::new(t, c, out, s.lang.pick(texts::page::TERMINAL), top) }
 }
 
-/// A text file being edited: where it is, its lines wrapped on a card, the
-/// keys a phone keyboard lacks for moving the cursor, and the keyboard.
-/// Once it is changed, the round button saves it.
+/// A text file being read or edited: its name in the bar, where it is and
+/// where the cursor stands, and its lines wrapped on a card beside their
+/// numbers. A tap on the text brings up the keyboard under the editor's
+/// own keys; the bar that finds and replaces, or the one that goes to a
+/// line, takes those keys' place. The round button opens a list of what
+/// else can be done, and once the text is changed, the one beside it
+/// saves it.
 pub fn editor(cx: &Ctx) -> Frame {
-    let (t, f, s) = (cx.t, cx.f, cx.state);
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let ed = s.editor.as_ref().expect("the editor page shows a file");
     let mut c = page(cx);
     let mut out = Vec::new();
-    keyboard_hits(&mut c, t, f, s, s.lang.pick(texts::keyboard::NEW_LINE), &mut out);
-    editor::caption(&mut c, t, f, &ed.path);
-    let l = editor::layout(t, f);
-    let caret = editor::draw(&mut c, t, f, &l, ed);
-    let keys = term::keys(&mut c, t, f, &l, &editor::EDITOR_KEYS, false);
-    out.extend(keys.into_iter().map(|(rect, key)| Hit { rect, action: Action::TermKey(key) }));
-    let button = ed.changed.then_some((widgets::Glyph::Done, Action::SaveText));
-    Frame { scrollback: Some((l.card, l.pitch)), caret, button, ..Frame::new(t, c, out, s.lang.pick(texts::files::EDIT), t.m.content_top) }
+    let under = ed.under();
+    if under != Under::Nothing {
+        let enter = match &ed.bar {
+            None => texts::keyboard::NEW_LINE,
+            Some(editor::Bar::Find { field: editor::Field::Query, .. }) => texts::editor::NEXT,
+            Some(editor::Bar::Find { field: editor::Field::With, .. }) => texts::editor::REPLACE,
+            Some(editor::Bar::Goto { .. }) => texts::editor::GO,
+        };
+        keyboard_hits(&mut c, t, f, s, l.pick(enter), &mut out);
+    }
+    let lay = editor::layout(t, editor::cell(t, f), under);
+    let held: Vec<EditPart> = s.held.iter().filter_map(|action| if let Action::Edit(part) = action { Some(*part) } else { None }).collect();
+    let look = editor::Look { lang: l, held: &held, clip: s.text_clip.is_some() };
+    let drawn = editor::draw(&mut c, t, f, &lay, ed, &look);
+    out.extend(drawn.parts.into_iter().map(|(rect, part)| Hit { rect, action: Action::Edit(part) }));
+    let button = Some((widgets::Glyph::More, Action::Edit(EditPart::Do(EditAct::Menu))));
+    let second = ed.changed().then_some((widgets::Glyph::Done, Action::SaveText));
+    let menu = ed.menu.then(|| editor_menu(t, f, s));
+    let title = editor::name(&ed.path).to_string();
+    Frame { header: false, scrollback: Some((lay.card, lay.pitch)), caret: drawn.caret, button, second, menu, ..Frame::new(t, c, out, title, 0.0) }
+}
+
+/// The list open under the editor's round button: what else can be done
+/// with the text, the choice a finger holds darkened.
+pub fn editor_menu(t: &Theme, f: &Fonts, s: &State) -> Menu {
+    let l = s.lang;
+    let items: Vec<Action> = s.editor_menu_items().into_iter().map(|act| Action::Edit(EditPart::Do(act))).collect();
+    let names: Vec<&str> = s
+        .editor_menu_items()
+        .into_iter()
+        .map(|act| match act {
+            EditAct::Find => l.pick(texts::editor::FIND_AND_REPLACE),
+            EditAct::Goto => l.pick(texts::editor::GO_TO_LINE),
+            EditAct::SelectAll => l.pick(texts::editor::SELECT_ALL),
+            EditAct::Paste => l.pick(texts::editor::PASTE),
+            other => unreachable!("{other:?} is not in the editor's list"),
+        })
+        .collect();
+    let held = items.iter().position(|item| s.held.contains(item));
+    let (canvas, at, rects) = widgets::button_menu(t, f, 0, &names, held);
+    Menu { canvas, at, hits: hits(&rects, &items) }
+}
+
+/// The file the editor shows has changes not saved and is about to be
+/// left: which file, and whether to save them first. Going back keeps
+/// editing.
+pub fn unsaved(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let ed = s.editor.as_ref().expect("the page asks about the file the editor shows");
+    let mut c = page(cx);
+    let top = t.m.content_top;
+    let y = widgets::paragraph(&mut c, t, f, top, &texts::editor::unsaved(l, editor::name(&ed.path)));
+    use texts::editor as said;
+    let rows = [(said::SAVE, said::SAVE_NOTE), (said::DISCARD, said::DISCARD_NOTE)].map(|(title, note)| Row::new(l.pick(title)).subtitle(l.pick(note)));
+    let list = widgets::list(&mut c, t, f, y + t.m.dp(12.0), &rows);
+    let out = hits(&list.rows, &[Action::LeaveEditor { save: true }, Action::LeaveEditor { save: false }]);
+    Frame::new(t, c, out, l.pick(said::UNSAVED_TITLE), top)
 }
 
 /// The languages the pages speak, each named in itself, to speak another.

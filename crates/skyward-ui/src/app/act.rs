@@ -177,14 +177,14 @@ impl App {
                 self.refresh();
             }
             Action::TickEntries => {
-                self.close_folder_menu();
+                self.close_menu();
                 self.set_ticking(true);
             }
-            Action::NewFolder => {
-                self.close_folder_menu();
+            Action::NewFolder | Action::NewFile => {
+                self.close_menu();
                 self.state.new_name.clear();
                 self.state.layer = Layer::Letters;
-                self.open(Screen::NewFolder);
+                self.open(if action == Action::NewFolder { Screen::NewFolder } else { Screen::NewFile });
             }
             Action::TickEntry(i) => {
                 let name = self.state.files.entry(i).name.clone();
@@ -253,10 +253,12 @@ impl App {
                 let size = self.state.file.as_ref().expect("the file page shows an entry").size;
                 return self.install_opened(self.entry_path(), size, now);
             }
-            Action::SaveText => {
+            Action::SaveText | Action::LeaveEditor { save: true } => {
+                self.leaving_saved = action != Action::SaveText;
                 let ed = self.state.editor.as_ref().expect("the editor page shows a file");
-                return vec![Effect::SaveText { path: ed.path.clone(), text: ed.text() }];
+                return vec![Effect::SaveText { path: ed.path.clone(), bytes: ed.bytes() }];
             }
+            Action::LeaveEditor { save: false } => self.leave_editor(),
             Action::OpenPermissions => self.open(Screen::Permissions),
             Action::ModeBit(bit) => {
                 let mode = self.state.file.as_ref().expect("the permissions page shows an entry").mode;
@@ -380,19 +382,7 @@ impl App {
             Action::Type(cap) if self.screen() == Screen::Terminal => return self.term_typed(cap),
             Action::Type(cap) if self.screen() == Screen::Editor => self.edit_typed(cap),
             Action::Type(cap) => return self.type_key(cap, now),
-            Action::TermKey(key) if self.screen() == Screen::Editor => {
-                let ed = self.state.editor.as_mut().expect("the editor page shows a file");
-                match key {
-                    TermKey::Tab => ed.insert('\t'),
-                    TermKey::Left => ed.left(),
-                    TermKey::Up => ed.up(),
-                    TermKey::Down => ed.down(),
-                    TermKey::Right => ed.right(),
-                    TermKey::Esc | TermKey::Ctrl => unreachable!("the editor's row has no {key:?}"),
-                }
-                self.edits += 1;
-                self.refresh_text();
-            }
+            Action::Edit(part) => self.edit_part(part, now),
             Action::TermKey(key) => {
                 let Some(term) = self.term.as_mut() else { return Vec::new() };
                 let bytes = term.key(key);
@@ -670,7 +660,7 @@ impl App {
         match self.screen() {
             Screen::Search => &mut self.state.search,
             Screen::Decrypt => &mut self.state.code,
-            Screen::Rename | Screen::NewFolder => &mut self.state.new_name,
+            Screen::Rename | Screen::NewFolder | Screen::NewFile => &mut self.state.new_name,
             Screen::WlanPassword => &mut self.state.password,
             Screen::WlanAdd => {
                 let a = self.state.adding.as_mut().expect("the page adds a network");
@@ -737,17 +727,19 @@ impl App {
                         _ => return vec![Effect::Rename { path: self.entry_path(), name }],
                     }
                 }
-                // So is the name of a folder to make, which the folder
-                // shown must not list already.
-                Screen::NewFolder => {
+                // So is the name of a folder or a file to make, which the
+                // folder shown must not list already.
+                screen @ (Screen::NewFolder | Screen::NewFile) => {
                     let name = self.state.new_name.clone();
                     let taken = self.state.files.entries.as_ref().is_ok_and(|entries| entries.iter().any(|e| e.name == name));
+                    let into = self.state.files.path.clone();
                     match name.as_str() {
                         "" => self.say(l.pick(texts::toast::ENTER_NAME), now),
                         "." | ".." => self.say(l.pick(texts::toast::NAME_DOTS), now),
                         _ if name.contains('/') => self.say(l.pick(texts::toast::NAME_SLASH), now),
                         _ if taken => self.say_taken(now),
-                        _ => return vec![Effect::MakeFolder { into: self.state.files.path.clone(), name }],
+                        _ if screen == Screen::NewFolder => return vec![Effect::MakeFolder { into, name }],
+                        _ => return vec![Effect::MakeFile { into, name }],
                     }
                 }
                 // A password the network's protection cannot take is turned

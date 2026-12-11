@@ -57,8 +57,9 @@ impl App {
 
     /// What the file at `path` holds, read to edit it: none if it holds
     /// more than [`editor::MAX_BYTES`]; or why it could not be read. Text
-    /// opens on the editor page, wrapped to its card; anything else is
-    /// turned down, saying why.
+    /// opens on the editor page, wrapped to its card and with the keyboard
+    /// away, to be read; a file that holds what no text does is turned
+    /// down, saying why. Bytes outside UTF-8 in a text are told of.
     pub fn text_opened(&mut self, f: &Fonts, path: String, read: Result<Option<Vec<u8>>, String>, now: u64) {
         let l = self.state.lang;
         let bytes = match read {
@@ -66,27 +67,73 @@ impl App {
             Ok(None) => return self.say(l.pick(texts::toast::TOO_BIG_TO_EDIT), now),
             Err(why) => return self.report(&texts::toast::read_failed(l, why), now),
         };
-        let Some(text) = String::from_utf8(bytes).ok().filter(|text| !text.contains('\0')) else {
+        let t = self.theme();
+        self.text_cell = editor::cell(&t, f);
+        let lay = editor::layout(&t, self.text_cell, Under::Nothing);
+        let Some(ed) = Editor::open(path, &bytes, lay.cols, lay.rows) else {
             return self.say(l.pick(texts::toast::NOT_TEXT), now);
         };
-        let l = editor::layout(&self.theme(), f);
-        self.state.editor = Some(Editor::new(path, &text, l.cols as usize, l.rows as usize));
+        let strays = ed.strays();
+        self.state.editor = Some(ed);
         self.state.layer = Layer::Letters;
-        self.unsaved_warned = None;
+        self.last_tap = None;
+        self.leaving_saved = false;
         self.open(Screen::Editor);
+        if strays {
+            self.say(l.pick(texts::toast::STRAY_BYTES), now);
+        }
     }
 
     /// How writing the file the editor page shows went: done, it stands as
-    /// saved; or why not.
+    /// saved, and a file saved to be left is left; or why not.
     pub fn text_saved(&mut self, outcome: Result<(), String>, now: u64) {
+        let leaving = std::mem::take(&mut self.leaving_saved);
         match outcome {
             Ok(()) => {
                 self.state.editor.as_mut().expect("the editor page shows a file").saved();
-                self.refresh();
+                if leaving {
+                    self.leave_editor();
+                } else {
+                    self.refresh();
+                }
                 self.say(self.state.lang.pick(texts::toast::SAVED), now);
             }
             Err(why) => self.report(&texts::toast::save_failed(self.state.lang, why), now),
         }
+    }
+
+    /// Leave the file the editor shows as it stands, from the page that
+    /// asked whether to save it: that page and the editor's both go.
+    pub(super) fn leave_editor(&mut self) {
+        self.leave(true);
+        while matches!(self.screen(), Screen::Unsaved | Screen::Editor) {
+            self.stack.pop();
+        }
+        self.state.editor = None;
+        self.settle_page();
+        self.refresh();
+    }
+
+    /// How making a file in the folder shown went, told once the folder is
+    /// listed again. Made, the page it was named on gives way to the
+    /// editor on the new file, empty and with the keyboard up; refused,
+    /// that page says why.
+    pub fn file_made(&mut self, f: &Fonts, outcome: Result<String, FolderRefused>, now: u64) {
+        let l = self.state.lang;
+        let name = match outcome {
+            Ok(name) => name,
+            Err(FolderRefused::Taken) => return self.say_taken(now),
+            Err(FolderRefused::ReadOnly) => return self.say(l.pick(texts::toast::NEW_FILE_READ_ONLY), now),
+            Err(FolderRefused::Failed(why)) => return self.report(&texts::toast::new_file_failed(l, why), now),
+        };
+        self.leave(false);
+        while self.screen() == Screen::NewFile {
+            self.stack.pop();
+        }
+        let path = self.state.files.inside(&name);
+        self.text_opened(f, path, Ok(Some(Vec::new())), now);
+        self.state.editor.as_mut().expect("an empty file is text").keys = true;
+        self.fit_editor();
     }
 
     /// The name typed for an entry is another entry's in the folder.
@@ -101,53 +148,6 @@ impl App {
         self.state.files.inside(&entry.name)
     }
 
-    /// A key of the keyboard on the editor page: a character or a space
-    /// goes in at the cursor, Enter breaks the line there and backspace
-    /// takes away what is before it; the layer keys change the keyboard.
-    pub(super) fn edit_typed(&mut self, cap: Cap) {
-        let layer = self.state.layer;
-        let ed = self.state.editor.as_mut().expect("the editor page shows a file");
-        match cap {
-            Cap::Char(ch) if layer == Layer::Shifted => {
-                ed.insert(ch.to_ascii_uppercase());
-                self.state.layer = Layer::Letters;
-            }
-            Cap::Char(ch) => ed.insert(ch),
-            Cap::Space => ed.insert(' '),
-            Cap::Backspace => ed.backspace(),
-            Cap::Enter => ed.newline(),
-            Cap::Shift => self.state.layer = if layer == Layer::Shifted { Layer::Letters } else { Layer::Shifted },
-            Cap::Show(shown) => self.state.layer = shown,
-        }
-        self.edits += 1;
-        // The keyboard stays as it was while its keys do.
-        if self.state.layer == layer {
-            self.refresh_text();
-        } else {
-            self.refresh();
-        }
-    }
-
-    /// The editor's text or cursor changed: draw again what lies above the
-    /// keyboard, which stays as it was.
-    pub(super) fn refresh_text(&mut self) {
-        let t = self.theme();
-        self.refresh_rows(0, (t.m.h as f32 - widgets::keyboard_height(&t)).floor() as u32);
-    }
-
-    /// A tap at page `x`, `y` on the editor's card puts the cursor between
-    /// the characters nearest it.
-    pub(super) fn place_caret(&mut self, f: &Fonts, x: f32, y: f32) {
-        let l = editor::layout(&self.theme(), f);
-        if !l.card.contains(x, y) {
-            return;
-        }
-        let ed = self.state.editor.as_mut().expect("the editor page shows a file");
-        let row = (((y - l.y0) / l.pitch).floor().max(0.0) as usize).min(l.rows as usize - 1);
-        ed.place(ed.top() + row, (x - l.x0) / l.cell);
-        self.edits += 1;
-        self.refresh_text();
-    }
 }
 
 #[cfg(test)]
@@ -224,47 +224,105 @@ mod tests {
         assert_eq!(tap(&mut app, &f, &i, Action::OpenEntry(0)), vec![Effect::OpenText("/data/adb/run.sh".into())]);
         app.text_opened(&f, "/data/adb/run.sh".into(), Ok(Some(b"echo hi\n".to_vec())), 0);
         assert_eq!(app.screen(), Screen::Editor);
+        let more = (widgets::Glyph::More, Action::Edit(EditPart::Do(EditAct::Menu)));
+        let save = (widgets::Glyph::Done, Action::SaveText);
         let frame = app.frame(&f, &i);
-        assert_eq!(frame.button, None, "nothing waits to be saved");
+        assert_eq!((&*frame.title, frame.button, frame.second), ("run.sh", Some(more), None), "nothing waits to be saved");
+        let typing = |h: &Hit| matches!(h.action, Action::Type(_) | Action::Edit(EditPart::Key(_)));
+        assert!(!frame.hits.iter().any(typing), "it opens to be read, the keyboard away");
+        let reading = app.editor_layout().rows;
+        tap_text(&mut app, &f, &i, 0, 0.0, 0);
+        let frame = app.frame(&f, &i);
         assert!(frame.caret.is_some());
-        let keys: Vec<Action> = frame.hits.iter().map(|h| h.action).filter(|a| matches!(a, Action::TermKey(_))).collect();
-        assert_eq!(keys, editor::EDITOR_KEYS.map(Action::TermKey));
+        let keys: Vec<Action> = frame.hits.iter().map(|h| h.action).filter(|a| matches!(a, Action::Edit(EditPart::Key(_)))).collect();
+        let rows: Vec<Action> = editor::KEYS.concat().into_iter().map(|key| Action::Edit(EditPart::Key(key))).collect();
+        assert_eq!(keys, rows, "a tap on the text brings the keyboard up under the editor's keys");
+        assert!(app.editor_layout().rows < reading, "and the text ends over them");
         tap(&mut app, &f, &i, Action::Type(Cap::Shift));
         tap(&mut app, &f, &i, Action::Type(Cap::Char('x')));
         assert_eq!(app.state.layer, Layer::Letters, "a capital lasts one letter");
         tap(&mut app, &f, &i, Action::Type(Cap::Space));
-        tap(&mut app, &f, &i, Action::TermKey(TermKey::Tab));
+        tap(&mut app, &f, &i, Action::Edit(EditPart::Key(EditKey::Tab)));
         tap(&mut app, &f, &i, Action::Type(Cap::Enter));
-        assert_eq!(app.frame(&f, &i).button, Some((widgets::Glyph::Done, Action::SaveText)));
-        let save = vec![Effect::SaveText { path: "/data/adb/run.sh".into(), text: "X \t\necho hi\n".into() }];
-        assert_eq!(tap_button(&mut app, &f, &i, 0), save);
+        let frame = app.frame(&f, &i);
+        assert_eq!((frame.button, frame.second), (Some(more), Some(save)), "the button that saves comes up beside the list's");
+        let saving = vec![Effect::SaveText { path: "/data/adb/run.sh".into(), bytes: b"X \t\necho hi\n".to_vec() }];
+        assert_eq!(tap(&mut app, &f, &i, Action::SaveText), saving);
         app.text_saved(Err("rename /data/adb/.run.sh.0.saving to /data/adb/run.sh: Read-only file system (os error 30)".into()), 0);
         assert!(toast(&app).is_some_and(|t| t.starts_with("保存失败：rename")), "{:?}", app.toast);
-        assert_eq!(app.frame(&f, &i).button, Some((widgets::Glyph::Done, Action::SaveText)), "still to save");
-        assert_eq!(tap_button(&mut app, &f, &i, 0), save);
+        assert_eq!(app.frame(&f, &i).second, Some(save), "still to save");
+        assert_eq!(tap(&mut app, &f, &i, Action::SaveText), saving);
         app.text_saved(Ok(()), 0);
         assert_eq!(toast(&app), Some("已保存"));
-        assert_eq!(app.frame(&f, &i).button, None);
+        assert_eq!((app.screen(), app.frame(&f, &i).second), (Screen::Editor, None), "saved, the file stays open");
         tap_back(&mut app, &f, &i, 0);
-        assert_eq!(app.screen(), Screen::Files, "a file saved leaves at once");
+        assert_eq!((app.screen(), ed(&app).keys), (Screen::Editor, false), "back first puts the keyboard away");
+        assert!(!app.frame(&f, &i).hits.iter().any(typing));
+        assert_eq!(app.editor_layout().rows, reading, "and the text has the page's height again");
+        tap_back(&mut app, &f, &i, 0);
+        assert_eq!(app.screen(), Screen::Files, "then a file saved leaves at once");
         assert_eq!(app.state.editor, None);
     }
 
-    #[test]
-    fn leaving_the_editor_with_changes_unsaved_takes_going_back_again() {
-        let (f, i) = (fonts(), info());
-        let mut app = App::new(Screen::Files, W, H, PPD);
+    /// The editor on a file holding "a", with "b" typed at its start.
+    fn changed(f: &Fonts, i: &DeviceInfo) -> App {
+        let mut app = App::new(Screen::Advanced, W, H, PPD);
+        tap(&mut app, f, i, Action::Open(Screen::Files));
         app.set_files("/tmp".into(), Ok(vec![entry("a.txt", FileKind::File)]), LISTED);
-        app.text_opened(&f, "/tmp/a.txt".into(), Ok(Some(b"a".to_vec())), 0);
-        tap(&mut app, &f, &i, Action::Type(Cap::Char('b')));
+        app.text_opened(f, "/tmp/a.txt".into(), Ok(Some(b"a".to_vec())), 0);
+        tap_text(&mut app, f, i, 0, 0.0, 0);
+        tap(&mut app, f, i, Action::Type(Cap::Char('b')));
+        app
+    }
+
+    #[test]
+    fn leaving_the_editor_with_changes_unsaved_asks_what_to_do_with_them() {
+        let (f, i) = (fonts(), info());
+        let mut app = changed(&f, &i);
         tap_back(&mut app, &f, &i, 1000);
-        assert_eq!(app.screen(), Screen::Editor, "the first back only warns");
-        assert_eq!(toast(&app), Some("修改尚未保存，再次返回将放弃修改"));
-        tap_back(&mut app, &f, &i, 1000 + TOAST_MS);
-        assert_eq!(app.screen(), Screen::Editor, "once the warning is gone, back warns again");
-        tap_back(&mut app, &f, &i, 1000 + TOAST_MS + 500);
-        assert_eq!(app.screen(), Screen::Files, "back again while it shows leaves");
-        assert_eq!(app.state.editor, None, "without the changes");
+        assert_eq!(app.screen(), Screen::Editor, "back first puts the keyboard away");
+        tap_back(&mut app, &f, &i, 2000);
+        assert_eq!(app.screen(), Screen::Unsaved, "and then asks before the file is left");
+        assert_eq!(&*app.frame(&f, &i).title, "修改尚未保存");
+        tap_back(&mut app, &f, &i, 3000);
+        assert_eq!((app.screen(), ed(&app).text().as_str(), ed(&app).changed()), (Screen::Editor, "ba", true), "back from there keeps editing");
+        tap_back(&mut app, &f, &i, 4000);
+        assert_eq!(app.screen(), Screen::Unsaved);
+        assert!(tap(&mut app, &f, &i, Action::LeaveEditor { save: false }).is_empty());
+        assert_eq!((app.screen(), &app.state.editor, toast(&app)), (Screen::Files, &None, None), "the file is left without the changes");
+        assert_eq!(press(&mut app, Key::Back, 5000), vec![Effect::ReadDir("/".into())], "and the pages that held it are gone");
+    }
+
+    #[test]
+    fn the_page_that_asks_about_changes_saves_them_and_leaves_once_they_are_written() {
+        let (f, i) = (fonts(), info());
+        let mut app = changed(&f, &i);
+        press(&mut app, Key::Back, 1000);
+        press(&mut app, Key::Back, 2000);
+        assert_eq!(app.screen(), Screen::Unsaved, "the key goes back as the bar's arrow does");
+        let saving = vec![Effect::SaveText { path: "/tmp/a.txt".into(), bytes: b"ba".to_vec() }];
+        assert_eq!(tap(&mut app, &f, &i, Action::LeaveEditor { save: true }), saving);
+        assert_eq!(app.screen(), Screen::Unsaved, "the page stays until it hears how that went");
+        app.text_saved(Err("write /tmp/.a.txt.0.saving: No space left on device (os error 28)".into()), 3000);
+        assert_eq!(app.screen(), Screen::Unsaved, "a file that could not be saved is not left");
+        assert!(toast(&app).is_some_and(|t| t.starts_with("保存失败：write")), "{:?}", app.toast);
+        assert!(ed(&app).changed());
+        assert_eq!(tap(&mut app, &f, &i, Action::LeaveEditor { save: true }), saving);
+        app.text_saved(Ok(()), 4000);
+        assert_eq!((app.screen(), &app.state.editor, toast(&app)), (Screen::Files, &None, Some("已保存")));
+
+        // Saved from the editor itself after the page was turned away
+        // from, the file stays open.
+        let mut app = changed(&f, &i);
+        press(&mut app, Key::Back, 1000);
+        press(&mut app, Key::Back, 2000);
+        tap(&mut app, &f, &i, Action::LeaveEditor { save: true });
+        app.text_saved(Err("write /tmp/.a.txt.0.saving: No space left on device (os error 28)".into()), 3000);
+        press(&mut app, Key::Back, 4000);
+        assert_eq!(app.screen(), Screen::Editor);
+        assert_eq!(tap(&mut app, &f, &i, Action::SaveText), saving);
+        app.text_saved(Ok(()), 5000);
+        assert_eq!((app.screen(), ed(&app).changed()), (Screen::Editor, false));
     }
 
     #[test]
@@ -272,9 +330,9 @@ mod tests {
         let (f, i) = (fonts(), info());
         let mut app = in_sdcard(&f, &i);
         let refused = [
-            (Ok(None), "暂不支持编辑超过 2 MB 的文件"),
-            (Ok(Some(vec![0xff, 0xfe, b'a'])), "仅支持编辑 UTF-8 编码的文本文件"),
-            (Ok(Some(b"\x7fELF\x02\x01\x01\0".to_vec())), "仅支持编辑 UTF-8 编码的文本文件"),
+            (Ok(None), "暂不支持编辑超过 16 MB 的文件"),
+            (Ok(Some(b"\x7fELF\x02\x01\x01\0".to_vec())), "该文件不是文本文件，无法编辑"),
+            (Ok(Some(b"\xff\xfea\0b\0".to_vec())), "该文件不是文本文件，无法编辑"),
         ];
         for (read, said) in refused {
             app.toast = None;
@@ -285,6 +343,22 @@ mod tests {
         app.text_opened(&f, "/sdcard/a.bin".into(), Err("open /sdcard/a.bin: Permission denied (os error 13)".into()), 0);
         assert_eq!(toast(&app), Some("读取失败：open /sdcard/a.bin: Permission denied (os error 13)"));
         assert_eq!(app.state.editor, None);
+    }
+
+    #[test]
+    fn a_file_with_bytes_that_are_not_text_opens_saying_so_and_saves_them_as_they_were() {
+        let (f, i) = (fonts(), info());
+        let mut app = in_sdcard(&f, &i);
+        let bytes = b"name=caf\xe9\nprice=4\n";
+        app.text_opened(&f, "/sdcard/menu.ini".into(), Ok(Some(bytes.to_vec())), 0);
+        assert_eq!((app.screen(), toast(&app)), (Screen::Editor, Some("非 UTF-8 的字节显示为 <xx>，保存时保持不变")));
+        tap_text(&mut app, &f, &i, 1, 40.0, 100);
+        tap(&mut app, &f, &i, Action::Type(Cap::Char('x')));
+        let saved = Effect::SaveText { path: "/sdcard/menu.ini".into(), bytes: b"name=caf\xe9\nprice=4x\n".to_vec() };
+        assert_eq!(tap(&mut app, &f, &i, Action::SaveText), vec![saved]);
+        app.toast = None;
+        app.text_opened(&f, "/sdcard/plain.ini".into(), Ok(Some("name=café\n".as_bytes().to_vec())), 0);
+        assert_eq!(toast(&app), None, "a file that is all text opens saying nothing");
     }
 
     #[test]
@@ -317,33 +391,31 @@ mod tests {
         let mut app = App::new(Screen::Files, W, H, PPD);
         let text: String = (0..200).map(|n| format!("line {n}\n")).collect();
         app.text_opened(&f, "/tmp/long.txt".into(), Ok(Some(text.into_bytes())), 0);
-        let (card, pitch) = app.frame(&f, &i).scrollback.expect("the editor's text scrolls");
-        let l = editor::layout(&app.theme(), &f);
-        let ed = |app: &App| app.state.editor.clone().expect("the editor page shows a file");
-        app.touch(Touch::Down(0, l.x0 + 4.2 * l.cell, l.y0 + 2.5 * l.pitch), &f, 0);
-        app.touch(Touch::Up(0), &f, 0);
+        tap_text(&mut app, &f, &i, 2, 4.2, 0);
         assert_eq!(ed(&app).cursor(), (2, 4), "after \"line\" on the third row");
+        let (card, pitch) = app.frame(&f, &i).scrollback.expect("the editor's text scrolls");
+        assert_eq!(card, app.editor_layout().card, "the card that ends over the keys");
         let (x, y) = (card.x + card.w / 2.0, card.y + card.h / 2.0);
-        app.touch(Touch::Down(0, x, y), &f, 100);
-        app.touch(Touch::Move(0, x, y - pitch * 5.5), &f, 110);
-        app.touch(Touch::Up(0), &f, 400);
+        app.touch(Touch::Down(0, x, y), &f, 1000);
+        app.touch(Touch::Move(0, x, y - pitch * 5.5), &f, 1010);
+        app.touch(Touch::Up(0), &f, 1400);
         assert_eq!(ed(&app).top(), 5, "up shows the lines after");
         assert_eq!(ed(&app).cursor(), (2, 4), "a drag leaves the cursor where it was");
         assert_eq!(app.top().1, 0.0, "the page itself stays put");
-        tap(&mut app, &f, &i, Action::TermKey(TermKey::Down));
+        tap_at(&mut app, &f, &i, Action::Edit(EditPart::Key(EditKey::Down)), 2000);
         assert_eq!((ed(&app).cursor(), ed(&app).top()), ((3, 4), 3), "moving the cursor brings it into view");
-        app.touch(Touch::Down(0, x, y), &f, 1000);
+        app.touch(Touch::Down(0, x, y), &f, 3000);
         for k in 1..=5 {
-            app.touch(Touch::Move(0, x, y - pitch * k as f32), &f, 1000 + k * 8);
+            app.touch(Touch::Move(0, x, y - pitch * k as f32), &f, 3000 + k * 8);
         }
-        app.touch(Touch::Up(0), &f, 1045);
+        app.touch(Touch::Up(0), &f, 3045);
         let lifted = ed(&app).top();
-        app.tick(1200);
+        app.tick(3200);
         let gliding = ed(&app).top();
         assert!(gliding > lifted + 5, "a flick glides on: {lifted} to {gliding}");
-        app.touch(Touch::Down(0, x, y), &f, 1210);
-        app.touch(Touch::Up(0), &f, 1220);
-        app.tick(2000);
+        app.touch(Touch::Down(0, x, y), &f, 3210);
+        app.touch(Touch::Up(0), &f, 3220);
+        app.tick(4000);
         assert_eq!(ed(&app).top(), gliding, "a finger on it stops it there");
         assert_eq!(ed(&app).cursor(), (3, 4), "and puts no cursor down");
     }

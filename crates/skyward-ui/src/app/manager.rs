@@ -277,18 +277,30 @@ impl App {
         self.refresh();
     }
 
-    /// Close the list open under the file manager's round button, if it is
-    /// open. The page under it stands as drawn with the list taken off it,
-    /// and the keys go back from a choice of the list to the button.
-    pub(super) fn close_folder_menu(&mut self) {
-        if !std::mem::take(&mut self.state.folder_menu) {
+    /// Whether a list is open under a round button of the bar: the file
+    /// manager's, or the editor's.
+    pub(super) fn menu_open(&self) -> bool {
+        self.state.folder_menu || self.state.editor.as_ref().is_some_and(|ed| ed.menu)
+    }
+
+    /// Close the list open under the file manager's round button or the
+    /// editor's, if one is open. The page under it stands as drawn with
+    /// the list taken off it, and the keys go back from a choice of the
+    /// list to the button.
+    pub(super) fn close_menu(&mut self) {
+        let (of, button) = if std::mem::take(&mut self.state.folder_menu) {
+            (Screen::Files, Action::OpenFolderMenu)
+        } else if let Some(ed) = self.state.editor.as_mut().filter(|ed| ed.menu) {
+            ed.menu = false;
+            (Screen::Editor, Action::Edit(EditPart::Do(EditAct::Menu)))
+        } else {
             return;
+        };
+        let page = self.stack.iter_mut().find(|(screen, _, _)| *screen == of);
+        if let Some((_, _, focus @ Focus::On(Spot { group: Group::Menu, .. }))) = page {
+            *focus = Focus::On(Spot { stop: Stop::Button(button), group: Group::Fixed, rect: Rect::new(0.0, 0.0, 0.0, 0.0) });
         }
-        let folder = self.stack.iter_mut().find(|(screen, _, _)| *screen == Screen::Files);
-        if let Some((_, _, focus @ Focus::On(Spot { group: Group::Menu, .. }))) = folder {
-            *focus = Focus::On(Spot { stop: Stop::Button(Action::OpenFolderMenu), group: Group::Fixed, rect: Rect::new(0.0, 0.0, 0.0, 0.0) });
-        }
-        if self.screen() == Screen::Files
+        if self.screen() == of
             && let Some(frame) = &mut self.frame
         {
             frame.menu = None;
@@ -799,7 +811,7 @@ mod tests {
         assert_eq!(fr.button.map(|b| b.1), Some(Action::TerminalHere));
         assert!(fr.dock.is_none() && fr.menu.is_none());
         assert!(tap(&mut app, &f, &i, Action::OpenFolderMenu).is_empty());
-        assert_eq!(offered(&mut app, &f, &i), [Action::TickEntries, Action::NewFolder]);
+        assert_eq!(offered(&mut app, &f, &i), [Action::TickEntries, Action::NewFolder, Action::NewFile]);
         assert!(tap(&mut app, &f, &i, Action::TickEntries).is_empty());
         assert!(!app.state.folder_menu, "the list closes as its choice is taken");
         assert_eq!(ticked(&app), [""; 0], "none is ticked to begin with");
@@ -844,12 +856,12 @@ mod tests {
         app.state.clip = Some(Clip { op: FileOp::Copy, paths: vec!["/tmp/a".into()] });
         app.refresh();
         tap(&mut app, &f, &i, Action::OpenFolderMenu);
-        assert_eq!(offered(&mut app, &f, &i), [Action::NewFolder], "the bar at the bottom is the paste bar's");
+        assert_eq!(offered(&mut app, &f, &i), [Action::NewFolder, Action::NewFile], "the bar at the bottom is the paste bar's");
         app.key(Key::Back, 0);
         app.state.clip = None;
         app.set_files("/sdcard/DCIM".into(), Ok(Vec::new()), LISTED);
         tap(&mut app, &f, &i, Action::OpenFolderMenu);
-        assert_eq!(offered(&mut app, &f, &i), [Action::NewFolder], "nothing to tick");
+        assert_eq!(offered(&mut app, &f, &i), [Action::NewFolder, Action::NewFile], "nothing to tick");
         app.key(Key::Back, 0);
         app.set_files("/sdcard/DCIM".into(), Err("Permission denied (os error 13)".into()), LISTED);
         assert_eq!(app.frame(&f, &i).second, None, "and nothing is done in a folder that could not be read");

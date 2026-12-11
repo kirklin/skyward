@@ -172,11 +172,14 @@ pub struct State {
     /// The entries picked to copy or move, while a folder for them is
     /// looked for.
     pub clip: Option<Clip>,
-    /// What is typed as an entry's new name, or as the name of a folder to
-    /// make.
+    /// What is typed as an entry's new name, or as the name of a folder or
+    /// a file to make.
     pub new_name: String,
     /// The text file the editor page shows, as typed so far.
     pub editor: Option<Editor>,
+    /// The text last cut or copied in the editor, kept to put in again
+    /// there or in another file.
+    pub text_clip: Option<String>,
     /// Deleting the entry the file page shows, or the backup the restore
     /// page shows, was asked for; a swipe confirms it.
     pub asking_delete: bool,
@@ -313,6 +316,7 @@ impl Default for State {
             clip: None,
             new_name: String::new(),
             editor: None,
+            text_clip: None,
             asking_delete: false,
             clash: None,
             job: None,
@@ -447,11 +451,20 @@ impl State {
 
     /// What the list open under the file manager's round button offers in
     /// the folder shown, from the top: having its entries ticked, where it
-    /// lists any and none is picked already, and making a folder in it.
+    /// lists any and none is picked already, and making a folder or a file
+    /// in it.
     pub fn folder_menu_items(&self) -> Vec<Action> {
         let listed = self.files.entries.as_ref().is_ok_and(|entries| !entries.is_empty());
         let tick = (listed && self.clip.is_none()).then_some(Action::TickEntries);
-        tick.into_iter().chain([Action::NewFolder]).collect()
+        tick.into_iter().chain([Action::NewFolder, Action::NewFile]).collect()
+    }
+
+    /// What the list open under the editor's round button offers, from
+    /// the top: finding and replacing, going to a line, selecting all the
+    /// text, and putting in what was cut or copied, once something was.
+    pub fn editor_menu_items(&self) -> Vec<EditAct> {
+        let paste = self.text_clip.is_some().then_some(EditAct::Paste);
+        [EditAct::Find, EditAct::Goto, EditAct::SelectAll].into_iter().chain(paste).collect()
     }
 
     /// Whether the phone has the page `screen`: the WLAN page where the

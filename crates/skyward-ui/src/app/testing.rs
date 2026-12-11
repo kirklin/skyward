@@ -83,6 +83,27 @@ pub(super) fn tap_at(app: &mut App, f: &Fonts, i: &DeviceInfo, action: Action, n
     fx
 }
 
+/// Where the editor page shows column `col` of the row `row` of its view,
+/// at the row's middle height.
+pub(super) fn text_spot(app: &App, row: usize, col: f32) -> (f32, f32) {
+    let l = app.editor_layout();
+    let ed = app.state.editor.as_ref().expect("the editor page shows a file");
+    (l.text_x(ed) + col * l.cell, l.y0 + (row as f32 + 0.5) * l.pitch)
+}
+
+/// Tap the editor's text at column `col` of the row `row` of its view.
+pub(super) fn tap_text(app: &mut App, f: &Fonts, i: &DeviceInfo, row: usize, col: f32, now: u64) {
+    app.frame(f, i);
+    let (x, y) = text_spot(app, row, col);
+    app.touch(Touch::Down(0, x, y), f, now);
+    app.touch(Touch::Up(0), f, now);
+}
+
+/// The file the editor shows, as it stands.
+pub(super) fn ed(app: &App) -> &Editor {
+    app.state.editor.as_ref().expect("the editor page shows a file")
+}
+
 /// Tap the `<`, which stays at the top of the screen.
 pub(super) fn tap_back(app: &mut App, f: &Fonts, i: &DeviceInfo, now: u64) {
     app.frame(f, i);

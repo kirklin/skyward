@@ -516,6 +516,23 @@ pub fn make_folder(into: &Path, name: &str, ownership: Ownership) -> Result<Path
     Ok(path)
 }
 
+/// Make an empty file named `name` in the folder `into`, given what
+/// `ownership` says as a copy into `into` would be, and say where it is. A
+/// name that is another entry's there already is [`Taken`], as the folder
+/// compares names.
+pub fn new_file(into: &Path, name: &str, ownership: Ownership) -> Result<PathBuf> {
+    nameable(name)?;
+    let path = into.join(name);
+    let give = give(into, ownership)?;
+    match OpenOptions::new().write(true).create_new(true).open(&path) {
+        Ok(_) => {}
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => return Err(Taken(path).into()),
+        Err(e) => return Err(e).with_context(|| format!("make {}", path.display())),
+    }
+    given(&path, &give, false)?;
+    Ok(path)
+}
+
 /// Whether `failed` says the filesystem it wrote to is shown read only, as
 /// a partition mounted to be read is.
 pub fn read_only(failed: &anyhow::Error) -> bool {
@@ -1267,6 +1284,27 @@ mod tests {
             assert!(!refused.is::<Taken>(), "{bad:?} is no name, taken or not");
         }
         assert_eq!(fs::read_dir(&at).unwrap().count(), 2, "nothing else was made");
+        fs::remove_dir_all(&at).unwrap();
+    }
+
+    #[test]
+    fn a_new_file_starts_empty_under_a_name_that_is_not_taken() {
+        let at = scratch("new-file");
+        fs::create_dir(at.join("scripts")).unwrap();
+        assert_eq!(new_file(&at, "run.sh", Ownership::Kept).unwrap(), at.join("run.sh"));
+        assert_eq!(fs::read(at.join("run.sh")).unwrap(), b"", "it starts empty");
+        fs::write(at.join("run.sh"), b"echo hi\n").unwrap();
+        let again = new_file(&at, "run.sh", Ownership::Kept).unwrap_err();
+        assert_eq!(again.downcast_ref::<Taken>().map(|taken| taken.0.clone()), Some(at.join("run.sh")), "a file's name is taken");
+        assert_eq!(fs::read(at.join("run.sh")).unwrap(), b"echo hi\n", "and the file stays as it was");
+        assert!(new_file(&at, "scripts", Ownership::Kept).unwrap_err().is::<Taken>(), "and so is a folder's");
+        for bad in ["", ".", "..", "x/y", "/x"] {
+            let refused = new_file(&at, bad, Ownership::Kept).unwrap_err();
+            assert!(!refused.is::<Taken>(), "{bad:?} is no name, taken or not");
+        }
+        assert_eq!(fs::read_dir(&at).unwrap().count(), 2, "nothing else was made");
+        let nowhere = new_file(&at.join("gone"), "x", Ownership::Kept).unwrap_err();
+        assert!(!nowhere.is::<Taken>() && !read_only(&nowhere), "a folder that is not there takes no file: {nowhere:#}");
         fs::remove_dir_all(&at).unwrap();
     }
 

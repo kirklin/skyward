@@ -690,8 +690,9 @@ fn ownership(into: &Path) -> Result<Ownership> {
     Ok(if shared { Ownership::Shared } else { Ownership::Folder })
 }
 
-/// Why a folder was not made, as its page tells it: its name is taken, the
-/// filesystem it goes on is shown read only, or what the system says.
+/// Why a folder or a file was not made, as its page tells it: its name is
+/// taken, the filesystem it goes on is shown read only, or what the system
+/// says.
 fn folder_refused(e: &anyhow::Error) -> FolderRefused {
     if e.is::<skyward_files::Taken>() {
         FolderRefused::Taken
@@ -2944,7 +2945,7 @@ impl Pages<'_> {
             }
             // The folder is listed again, for the file's new size
             // and time.
-            Effect::SaveText { path, text } => match skyward_files::replace(Path::new(&path), text.as_bytes()) {
+            Effect::SaveText { path, bytes } => match skyward_files::replace(Path::new(&path), &bytes) {
                 Ok(()) => {
                     self.app.text_saved(Ok(()), now);
                     let folder = self.app.state.files.path.clone();
@@ -2972,6 +2973,17 @@ impl Pages<'_> {
                         self.app.folder_made(Ok(name), now);
                     }
                     Err(e) => self.app.folder_made(Err(folder_refused(&e)), now),
+                }
+            }
+            // So is a new file, which then opens in the editor.
+            Effect::MakeFile { into, name } => {
+                let at = Path::new(&into);
+                match ownership(at).and_then(|ownership| skyward_files::new_file(at, &name, ownership)) {
+                    Ok(_) => {
+                        list(&mut self.app, into)?;
+                        self.app.file_made(&self.fonts, Ok(name), now);
+                    }
+                    Err(e) => self.app.file_made(&self.fonts, Err(folder_refused(&e)), now),
                 }
             }
             // A partition that will not mount, or is in use, is the

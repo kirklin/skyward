@@ -78,7 +78,7 @@ impl App {
                     sp.key_pane = Pane::Sidebar;
                     // A finger on the sidebar closes a list open over the
                     // page beside it.
-                    self.close_folder_menu();
+                    self.close_menu();
                     return self.touch_sidebar(ev, now);
                 }
                 Touch::Down(_, x, y) => {
@@ -128,7 +128,7 @@ impl App {
                     self.drag = match choice {
                         Some(action) => Drag::Press { x, y, action: Some(action), edge: None, at: now },
                         None => {
-                            self.close_folder_menu();
+                            self.close_menu();
                             Drag::Held
                         }
                     };
@@ -183,9 +183,13 @@ impl App {
                 // the finger lands on it, if the finger stays.
                 let row = hit
                     .filter(|&(a, r)| self.frame.as_ref().is_some_and(|fr| fr.hits.contains(&Hit { rect: r, action: a })))
-                    .filter(|&(a, r)| row_wide(&t, r) && !matches!(a, Action::Open(Screen::Search) | Action::Confirm(_) | Action::TypeInto(_)))
+                    .filter(|&(a, r)| {
+                        row_wide(&t, r) && !matches!(a, Action::Open(Screen::Search) | Action::Confirm(_) | Action::TypeInto(_) | Action::Edit(_))
+                    })
                     .map(|(_, r)| r);
                 self.drag = match hit {
+                    // A handle of the editor's selection is held at once.
+                    Some((Action::Edit(EditPart::Handle(end)), _)) => self.grab_handle(end, x, y + scroll, now),
                     Some((Action::Slider(which), track)) => {
                         self.set_slider(&t, which, track, x);
                         Drag::Slider(which, track)
@@ -243,7 +247,14 @@ impl App {
                         // A finger sliding off a choice of a list open
                         // over the page lets the choice go, and the page
                         // under the list stays where it is.
-                        _ if dy.abs() > slop && self.state.folder_menu => Drag::Held,
+                        _ if dy.abs() > slop && self.menu_open() => Drag::Held,
+                        // The mark that shows where the editor's view
+                        // stands is dragged from where the finger took it.
+                        _ if dy.abs() > slop && action == Some(Action::Edit(EditPart::Thumb)) => {
+                            let grab = self.thumb_grab(y0);
+                            self.drag_thumb(grab, y);
+                            Drag::Thumb { grab }
+                        }
                         _ if dy.abs() > slop => {
                             let history = self.frame.as_ref().and_then(|fr| fr.scrollback).filter(|(r, _)| r.contains(x0, y0 + scroll));
                             if let Some((_, pitch)) = history {
@@ -298,6 +309,14 @@ impl App {
                     self.tracker.add(now, y);
                     self.drag = self.scroll_history(last, y, carry, pitch);
                 }
+                Drag::Handle { off, next, .. } => {
+                    self.move_handle(off, (x, y));
+                    self.drag = Drag::Handle { off, at: (x, y), next };
+                }
+                Drag::Thumb { grab } => {
+                    self.drag_thumb(grab, y);
+                    self.drag = Drag::Thumb { grab };
+                }
                 Drag::Waking => self.drag = Drag::Waking,
                 Drag::Held => self.drag = Drag::Held,
                 Drag::Idle => {}
@@ -308,13 +327,18 @@ impl App {
                 }
             }
             Touch::Up(_) => match std::mem::replace(&mut self.drag, Drag::Idle) {
+                // A tap on the editor's text, the mark that scrolls it
+                // included, puts the cursor there.
+                Drag::Press { x, y, action: None | Some(Action::Edit(EditPart::Thumb)), .. } if self.screen() == Screen::Editor => {
+                    self.text_tapped(x, y + scroll, now)
+                }
                 Drag::Press { action: Some(a), .. } => {
                     if let Some(p) = &mut self.row_press {
                         p.lift(now);
                     }
                     fx.extend(self.act(a, now));
                 }
-                Drag::Press { x, y, action: None, .. } if self.screen() == Screen::Editor => self.place_caret(f, x, y + scroll),
+                Drag::Handle { .. } => self.drop_handle(),
                 Drag::History { pitch, .. } => {
                     // A finger lifted while still moving sends the rows
                     // gliding on.

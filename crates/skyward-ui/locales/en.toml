@@ -787,6 +787,19 @@ enter_lock = "Enter the screen lock"
 enter_lock_of = "Enter user {user}'s screen lock"
 checking = "Checking"
 to_see_files = "Decrypt to see the phone's files"
+# Under the title once the phone's secure hardware has turned down what
+# was entered: a pattern, or a PIN or password.
+wrong_pattern = "Wrong pattern"
+wrong_password = "Wrong PIN or password"
+# There too while the hardware takes no further try, for a time it did not
+# tell the length of.
+try_later = "Try again later"
+
+# There too while the hardware takes no further try for a time it told the
+# length of, which the page counts down by the second.
+[decrypt.retry_in]
+one = "Try again in {n} second"
+other = "Try again in {n} seconds"
 
 # The install page: the system on the phone now, and where a package can
 # come from.

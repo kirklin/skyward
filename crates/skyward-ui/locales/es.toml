@@ -696,6 +696,14 @@ enter_lock = "Escribe el bloqueo de pantalla"
 enter_lock_of = "Escribe el bloqueo de pantalla del usuario {user}"
 checking = "Comprobando"
 to_see_files = "Descifra para ver los archivos del teléfono"
+wrong_pattern = "Patrón incorrecto"
+wrong_password = "PIN o contraseña incorrectos"
+try_later = "Inténtalo de nuevo más tarde"
+
+[decrypt.retry_in]
+one = "Inténtalo de nuevo en {n} segundo"
+many = "Inténtalo de nuevo en {n} segundos"
+other = "Inténtalo de nuevo en {n} segundos"
 
 [install]
 current_system = "Sistema actual"

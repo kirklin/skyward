@@ -686,6 +686,12 @@ enter_lock = "輸入螢幕鎖定密碼"
 enter_lock_of = "輸入使用者 {user} 的螢幕鎖定密碼"
 checking = "正在驗證"
 to_see_files = "解密後可查看本機檔案"
+wrong_pattern = "圖案錯誤"
+wrong_password = "密碼錯誤"
+try_later = "請稍後再試"
+
+[decrypt.retry_in]
+other = "請在 {n} 秒後再試"
 
 [install]
 current_system = "目前系統"

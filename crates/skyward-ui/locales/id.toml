@@ -686,6 +686,12 @@ enter_lock = "Masukkan kunci layar"
 enter_lock_of = "Masukkan kunci layar pengguna {user}"
 checking = "Memeriksa"
 to_see_files = "Dekripsi untuk melihat file ponsel"
+wrong_pattern = "Pola salah"
+wrong_password = "PIN atau sandi salah"
+try_later = "Coba lagi nanti"
+
+[decrypt.retry_in]
+other = "Coba lagi dalam {n} detik"
 
 [install]
 current_system = "Sistem saat ini"

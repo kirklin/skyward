@@ -691,6 +691,13 @@ enter_lock = "Displaysperre eingeben"
 enter_lock_of = "Displaysperre von Nutzer {user} eingeben"
 checking = "Wird geprüft"
 to_see_files = "Entschlüsseln, um die Dateien zu sehen"
+wrong_pattern = "Falsches Muster"
+wrong_password = "PIN oder Passwort falsch"
+try_later = "Versuch es später noch einmal"
+
+[decrypt.retry_in]
+one = "Versuch es in {n} Sekunde noch einmal"
+other = "Versuch es in {n} Sekunden noch einmal"
 
 [install]
 current_system = "Aktuelles System"

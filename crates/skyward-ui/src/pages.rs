@@ -712,8 +712,13 @@ fn data_status(cx: &Ctx, mut c: Canvas, icon: Icon, title: &str, note: Option<&s
 }
 
 /// A user's own files wait on their screen lock: the control it is
-/// answered with, which takes nothing while what was entered is checked.
+/// answered with, which takes nothing while what was entered is checked,
+/// nor while the phone's secure hardware holds off further tries for a
+/// time the page counts down, the control drawn at rest meanwhile. Under
+/// the title the page says how the hardware turned the last try down, in
+/// the colour of what went wrong.
 fn code(cx: &Ctx, mut c: Canvas, user: u32, keys: Keys, checking: bool) -> Frame {
+    use crate::app::TurnedDown;
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let m = &t.m;
     let x = m.w as f32 / 2.0;
@@ -724,35 +729,56 @@ fn code(cx: &Ctx, mut c: Canvas, user: u32, keys: Keys, checking: bool) -> Frame
         (false, 0) => l.pick(texts::decrypt::ENTER_LOCK).to_string(),
         (false, user) => texts::decrypt::enter_lock_of(l, user),
     };
-    let note = l.pick(if checking { texts::decrypt::CHECKING } else { texts::decrypt::TO_SEE_FILES });
+    let held_off = matches!(s.turned_down, Some(TurnedDown::Wait { .. }));
+    let takes = !checking && !held_off;
+    let (note, ink) = match s.turned_down {
+        _ if checking => (l.pick(texts::decrypt::CHECKING).to_string(), t.pal.subtitle),
+        None => (l.pick(texts::decrypt::TO_SEE_FILES).to_string(), t.pal.subtitle),
+        Some(TurnedDown::Wrong) if keys == Keys::Pattern => (l.pick(texts::decrypt::WRONG_PATTERN).to_string(), t.pal.danger),
+        Some(TurnedDown::Wrong) => (l.pick(texts::decrypt::WRONG_PASSWORD).to_string(), t.pal.danger),
+        Some(TurnedDown::Later) => (l.pick(texts::decrypt::TRY_LATER).to_string(), t.pal.danger),
+        Some(TurnedDown::Wait { left, .. }) => (texts::decrypt::retry_in(l, left), t.pal.danger),
+    };
     let room = m.w as f32 - m.title_x * 2.0;
     let more = widgets::centred(&mut c, &f.heading, &title, x, m.dp(130.0), m.dp(24.0), m.dp(TITLE_PITCH), t.pal.text, room);
-    widgets::centred(&mut c, &f.body, note, x, m.dp(166.0) + more, m.sub_px, m.sub_pitch, t.pal.subtitle, room);
+    widgets::centred(&mut c, &f.body, &note, x, m.dp(166.0) + more, m.sub_px, m.sub_pitch, ink, room);
     let mut pattern = None;
     let bottom = match keys {
         Keys::Letters => {
             let top = m.h as f32 - widgets::keyboard_height(t);
             let caps = widgets::keyboard(&mut c, t, f, l, top, s.layer, &s.keys_held(), l.pick(texts::page::DECRYPT));
-            if !checking {
+            if takes {
                 out.extend(caps.into_iter().map(|(rect, cap)| Hit { rect, action: Action::Type(cap) }));
+            }
+            if held_off {
+                widgets::resting(&mut c, t, Rect::new(0.0, top, m.w as f32, widgets::keyboard_height(t)));
             }
             top
         }
         Keys::Pattern => {
             let span = m.dp(300.0);
             let cy = m.dp(300.0) + span / 2.0;
-            widgets::pattern_lock(&mut c, t, x, cy, span, &s.pattern);
-            if !checking {
+            widgets::pattern_lock(&mut c, t, x, cy, span, &s.pattern, s.turned_down.is_some());
+            if takes {
                 out.push(Hit { rect: Rect::new(x - span, cy - span, span * 2.0, span * 2.0), action: Action::Pattern });
                 pattern = Some((x, cy, span));
+            }
+            // A pattern turned down shows through until it is wiped; the
+            // grid rests once it is empty.
+            if held_off && s.pattern.is_empty() {
+                let reach = widgets::pattern_reach(t, span);
+                widgets::resting(&mut c, t, Rect::new(x - reach, cy - reach, reach * 2.0, reach * 2.0));
             }
             m.h as f32 - m.dp(26.0)
         }
         Keys::Digits => {
             let top = m.h as f32 - widgets::keypad_height(t);
             let caps = widgets::keypad(&mut c, t, f, l, top, &s.keys_held());
-            if !checking {
+            if takes {
                 out.extend(caps.into_iter().map(|(rect, cap)| Hit { rect, action: Action::Type(cap) }));
+            }
+            if held_off {
+                widgets::resting(&mut c, t, Rect::new(0.0, top, m.w as f32, widgets::keypad_height(t)));
             }
             top
         }

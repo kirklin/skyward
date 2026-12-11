@@ -691,6 +691,13 @@ enter_lock = "Nhập mã khóa màn hình"
 enter_lock_of = "Nhập mã khóa màn hình của người dùng {user}"
 checking = "Đang kiểm tra"
 to_see_files = "Giải mã để xem tệp của điện thoại"
+wrong_pattern = "Hình mở khóa không đúng"
+wrong_password = "Mã PIN hoặc mật khẩu không đúng"
+try_later = "Hãy thử lại sau"
+
+[decrypt.retry_in]
+one = "Hãy thử lại sau {n} giây"
+other = "Hãy thử lại sau {n} giây"
 
 [install]
 current_system = "Hệ thống hiện tại"

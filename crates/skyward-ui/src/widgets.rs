@@ -2087,24 +2087,45 @@ pub fn pattern_dots(cx: f32, cy: f32, span: f32) -> [(f32, f32); 9] {
     std::array::from_fn(|i| (cx - step + (i % 3) as f32 * step, cy - step + (i / 3) as f32 * step))
 }
 
-pub fn pattern_lock(c: &mut Canvas, t: &Theme, cx: f32, cy: f32, span: f32, path: &[usize]) {
+/// How far from the centre of a pattern grid `span` across its drawing
+/// reaches, up, down and to either side.
+pub fn pattern_reach(t: &Theme, span: f32) -> f32 {
+    span / 2.0 + t.m.dp(16.0)
+}
+
+/// The nine dots of a screen lock's pattern, `span` across around
+/// (`cx`, `cy`), with `path` joined through them: in the accent colour as
+/// it is drawn, or, turned down as `wrong`, in the colour of what went
+/// wrong.
+pub fn pattern_lock(c: &mut Canvas, t: &Theme, cx: f32, cy: f32, span: f32, path: &[usize], wrong: bool) {
     let m = &t.m;
+    let ink = if wrong { t.pal.danger } else { t.pal.accent };
     let dots = pattern_dots(cx, cy, span);
     let pos = |idx: usize| dots[idx];
     for w in path.windows(2) {
         let (ax, ay) = pos(w[0]);
         let (bx, by) = pos(w[1]);
-        c.line(ax, ay, bx, by, m.dp(3.0), t.pal.accent.with_alpha(200));
+        c.line(ax, ay, bx, by, m.dp(3.0), ink.with_alpha(200));
     }
     for i in 0..9 {
         let (px, py) = pos(i);
         if path.contains(&i) {
-            c.fill_circle(px, py, m.dp(14.0), t.pal.accent.with_alpha(60));
-            c.fill_circle(px, py, m.dp(6.0), t.pal.accent);
+            c.fill_circle(px, py, m.dp(14.0), ink.with_alpha(60));
+            c.fill_circle(px, py, m.dp(6.0), ink);
         } else {
             c.fill_circle(px, py, m.dp(5.0), t.pal.value);
         }
     }
+}
+
+/// How much of the page's own colour is laid over a control that takes
+/// nothing for now, of 255.
+const RESTING_ALPHA: u8 = 166;
+
+/// Lay the page's own colour thinly over `r`, so the control drawn there
+/// shows that it takes nothing for now.
+pub fn resting(c: &mut Canvas, t: &Theme, r: Rect) {
+    c.fill_round_rect(r.x, r.y, r.w, r.h, 0.0, t.pal.bg.with_alpha(RESTING_ALPHA));
 }
 
 /// The round keys a screen lock's code is typed on.

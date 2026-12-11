@@ -249,7 +249,9 @@ pub fn open_without_credential(keys: Option<&KeyMint>) -> Result<Opening> {
 
 /// Open the own files of `user` with what they typed at their screen lock
 /// and, where `user` is the owner, of each of `closed` whose credential
-/// the phone made up behind theirs; give those still closed.
+/// the phone made up behind theirs; give those still closed. A credential
+/// the secure hardware turns down fails as the
+/// [`Refused`](crate::refused::Refused) it is.
 pub fn unlock(service: &KeyMint, closed: &[Closed], user: u32, credential: &[u8]) -> Result<Vec<Closed>> {
     let note = open_user_files(service, user, Some(credential), None)?;
     let rest = closed.iter().filter(|c| c.user != user).cloned().collect();

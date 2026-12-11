@@ -701,6 +701,15 @@ enter_lock = "Podaj blokadę ekranu"
 enter_lock_of = "Podaj blokadę użytkownika {user}"
 checking = "Sprawdzanie"
 to_see_files = "Odszyfruj, aby zobaczyć pliki telefonu"
+wrong_pattern = "Nieprawidłowy wzór"
+wrong_password = "Nieprawidłowy kod PIN lub hasło"
+try_later = "Spróbuj ponownie później"
+
+[decrypt.retry_in]
+one = "Spróbuj ponownie za {n} sekundę"
+few = "Spróbuj ponownie za {n} sekundy"
+many = "Spróbuj ponownie za {n} sekund"
+other = "Spróbuj ponownie za {n} sekundy"
 
 [install]
 current_system = "Bieżący system"

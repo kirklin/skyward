@@ -686,6 +686,12 @@ enter_lock = "画面ロックを入力"
 enter_lock_of = "ユーザー {user} の画面ロックを入力"
 checking = "確認中"
 to_see_files = "復号するとデバイス内のファイルを表示できます"
+wrong_pattern = "パターンが正しくありません"
+wrong_password = "PIN またはパスワードが正しくありません"
+try_later = "しばらくしてからもう一度お試しください"
+
+[decrypt.retry_in]
+other = "{n} 秒後にもう一度お試しください"
 
 [install]
 current_system = "現在のシステム"

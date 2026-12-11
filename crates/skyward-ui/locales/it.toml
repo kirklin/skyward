@@ -696,6 +696,14 @@ enter_lock = "Inserisci il blocco schermo"
 enter_lock_of = "Inserisci il blocco schermo dell'utente {user}"
 checking = "Verifica in corso"
 to_see_files = "Decripta per vedere i file del telefono"
+wrong_pattern = "Sequenza errata"
+wrong_password = "PIN o password errati"
+try_later = "Riprova più tardi"
+
+[decrypt.retry_in]
+one = "Riprova tra {n} secondo"
+many = "Riprova tra {n} secondi"
+other = "Riprova tra {n} secondi"
 
 [install]
 current_system = "Sistema attuale"

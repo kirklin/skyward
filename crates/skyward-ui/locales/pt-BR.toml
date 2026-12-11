@@ -696,6 +696,14 @@ enter_lock = "Digite o bloqueio de tela"
 enter_lock_of = "Digite o bloqueio de tela do usuário {user}"
 checking = "Verificando"
 to_see_files = "Descriptografe para ver os arquivos"
+wrong_pattern = "Padrão incorreto"
+wrong_password = "PIN ou senha incorretos"
+try_later = "Tente novamente mais tarde"
+
+[decrypt.retry_in]
+one = "Tente novamente em {n} segundo"
+many = "Tente novamente em {n} segundos"
+other = "Tente novamente em {n} segundos"
 
 [install]
 current_system = "Sistema atual"

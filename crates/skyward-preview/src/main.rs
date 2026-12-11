@@ -20,6 +20,7 @@ use skyward_ui::app::{
     SkywardStage, Source, State,
     SystemChoice, SystemsWork, TermEnd, Touch, UsbDrive, UsbLink, SCREEN_OFF, listed,
 };
+use skyward_ui::app::NotUnlocked;
 use skyward_ui::canvas::Drawn;
 use skyward_ui::widgets::{self, Bar, Bolt, Cap, Layer};
 use skyward_ui::{editor, fmt, pages, Canvas, Ctx, Fonts, Lang, Theme};
@@ -1249,7 +1250,59 @@ fn main() -> Result<()> {
             app.erase_ended(Err(EraseStop::Locked(vec![0, 999])), 0);
         }),
     ];
-    for (name, screen, dark, set) in pages {
+    // The decrypt page once the phone's secure hardware has turned down
+    // what was entered: said wrong, a pattern still on the grid, and held
+    // off, for a time counted down or one it did not tell the length of.
+    let turned_down: [PageShot; 11] = [
+        ("210-decrypt-light-wrong-pattern", Screen::Decrypt, false, &|app| {
+            app.data_waiting(Some((0, Keys::Pattern)));
+            app.state.pattern = vec![0, 3, 4, 5, 8];
+            app.unlock_failed(NotUnlocked::Wrong, 0);
+        }),
+        ("210-decrypt-dark-wrong-pattern", Screen::Decrypt, true, &|app| {
+            app.data_waiting(Some((10, Keys::Pattern)));
+            app.state.pattern = vec![0, 3, 4, 5, 8];
+            app.unlock_failed(NotUnlocked::Wrong, 0);
+        }),
+        ("210-decrypt-light-wrong-digits", Screen::Decrypt, false, &|app| {
+            app.data_waiting(Some((0, Keys::Digits)));
+            app.unlock_failed(NotUnlocked::Wrong, 0);
+        }),
+        ("210-decrypt-dark-wrong-letters", Screen::Decrypt, true, &|app| {
+            app.data_waiting(Some((0, Keys::Letters)));
+            app.unlock_failed(NotUnlocked::Wrong, 0);
+        }),
+        ("211-decrypt-light-held-off-pattern", Screen::Decrypt, false, &|app| {
+            app.data_waiting(Some((0, Keys::Pattern)));
+            app.unlock_failed(NotUnlocked::HeldOff(Some(30_000)), 0);
+        }),
+        ("211-decrypt-dark-held-off-pattern-wrong", Screen::Decrypt, true, &|app| {
+            app.data_waiting(Some((0, Keys::Pattern)));
+            app.state.pattern = vec![0, 3, 4, 5, 8];
+            app.unlock_failed(NotUnlocked::HeldOff(Some(30_000)), 0);
+        }),
+        ("211-decrypt-light-held-off-digits", Screen::Decrypt, false, &|app| {
+            app.data_waiting(Some((0, Keys::Digits)));
+            app.unlock_failed(NotUnlocked::HeldOff(Some(30_000)), 0);
+        }),
+        ("211-decrypt-dark-held-off-digits-a-day", Screen::Decrypt, true, &|app| {
+            app.data_waiting(Some((10, Keys::Digits)));
+            app.unlock_failed(NotUnlocked::HeldOff(Some(86_400_000)), 0);
+        }),
+        ("211-decrypt-light-held-off-letters-a-second", Screen::Decrypt, false, &|app| {
+            app.data_waiting(Some((0, Keys::Letters)));
+            app.unlock_failed(NotUnlocked::HeldOff(Some(1000)), 0);
+        }),
+        ("211-decrypt-dark-held-off-letters", Screen::Decrypt, true, &|app| {
+            app.data_waiting(Some((0, Keys::Letters)));
+            app.unlock_failed(NotUnlocked::HeldOff(Some(30_000)), 0);
+        }),
+        ("212-decrypt-light-try-later-digits", Screen::Decrypt, false, &|app| {
+            app.data_waiting(Some((0, Keys::Digits)));
+            app.unlock_failed(NotUnlocked::HeldOff(None), 0);
+        }),
+    ];
+    for (name, screen, dark, set) in pages.into_iter().chain(turned_down) {
         let mut app = opened(screen, w, h, ppd);
         app.state.dark = dark;
         set(&mut app);

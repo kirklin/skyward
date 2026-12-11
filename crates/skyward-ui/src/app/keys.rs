@@ -110,6 +110,13 @@ impl App {
             return Vec::new();
         }
         let l = self.state.lang;
+        // A dot begins a pattern anew where the one before was turned down.
+        if matches!(spot.stop, Stop::Dot(_)) {
+            if !self.lock_takes() {
+                return Vec::new();
+            }
+            self.entering();
+        }
         match spot.stop {
             Stop::Back => self.act(Action::Back, now),
             Stop::Button(action) => self.act(action, now),
@@ -138,15 +145,16 @@ impl App {
 
     /// A pattern drawn to its end: four dots or more are sent to be
     /// checked, read as the number of each dot counted from one across the
-    /// rows; fewer are wiped and asked for again.
+    /// rows, and stay on the grid meanwhile; fewer are wiped and asked for
+    /// again.
     pub(super) fn drawn(&mut self, now: u64) -> Vec<Effect> {
-        let drawn = std::mem::take(&mut self.state.pattern);
-        self.repaint_pattern(&self.theme());
-        if drawn.len() < 4 {
+        if self.state.pattern.len() < 4 {
+            self.state.pattern.clear();
+            self.repaint_pattern(&self.theme());
             self.say(self.state.lang.pick(texts::toast::PATTERN_SHORT), now);
             return Vec::new();
         }
-        self.unlock(drawn.iter().map(|i| (b'1' + *i as u8) as char).collect())
+        self.unlock(self.state.pattern.iter().map(|i| (b'1' + *i as u8) as char).collect())
     }
 
     /// A volume key: the first lights the control the keys were last on

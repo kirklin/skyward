@@ -133,6 +133,10 @@ pub struct State {
     /// lock its users' own files wait on.
     pub data: Data,
     pub code: String,
+    /// How the phone's secure hardware turned down the last try at that
+    /// screen lock, until another is begun or the wait it asks for is
+    /// over.
+    pub turned_down: Option<TurnedDown>,
     /// What is typed in the search field.
     pub search: String,
     /// The on-screen keyboard's layer.
@@ -280,6 +284,7 @@ impl Default for State {
             system_notice: None,
             data: Data::Closed,
             code: String::new(),
+            turned_down: None,
             search: String::new(),
             layer: Layer::Letters,
             held: Vec::new(),

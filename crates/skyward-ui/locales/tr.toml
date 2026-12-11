@@ -691,6 +691,13 @@ enter_lock = "Ekran kilidini girin"
 enter_lock_of = "Kullanıcı {user} için ekran kilidini girin"
 checking = "Doğrulanıyor"
 to_see_files = "Telefonun dosyalarını görmek için şifreyi çözün"
+wrong_pattern = "Yanlış desen"
+wrong_password = "Yanlış PIN veya şifre"
+try_later = "Daha sonra tekrar deneyin"
+
+[decrypt.retry_in]
+one = "{n} saniye sonra tekrar deneyin"
+other = "{n} saniye sonra tekrar deneyin"
 
 [install]
 current_system = "Geçerli sistem"

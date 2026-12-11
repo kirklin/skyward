@@ -290,7 +290,12 @@ pub(super) fn slotted(names: &[&str]) -> Vec<FlashCandidate> {
 /// A partition an image is offered, with room for `capacity` bytes, which
 /// the image fits in or not.
 pub(super) fn offered(name: &str, place: FlashPlace, capacity: u64, fits: bool) -> FlashCandidate {
-    FlashCandidate { target: FlashTarget { name: name.to_string(), place }, capacity, fits }
+    FlashCandidate { target: FlashTarget { name: name.to_string(), place, likely: true }, capacity, fits }
+}
+
+/// A partition an image can go to that nothing about the image points to.
+pub(super) fn unpointed(name: &str, place: FlashPlace, capacity: u64, fits: bool) -> FlashCandidate {
+    FlashCandidate { target: FlashTarget { name: name.to_string(), place, likely: false }, capacity, fits }
 }
 
 pub(super) fn connected(name: &str) -> Wlan {

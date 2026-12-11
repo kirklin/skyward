@@ -917,6 +917,11 @@ overwrites = "Flashing writes over what the partition holds. Going back cancels 
 none_fits_ends_sideload = "No partition here has room for this image, so it can't be flashed. Going back ends adb sideload on the computer."
 none_fits_leaves_rescue = "No partition here has room for this image, so it can't be flashed. Going back leaves rescue mode."
 none_fits = "No partition here has room for this image, so it can't be flashed."
+# Under the partitions, in place of the swipe to flash, while none of them is
+# chosen: nothing about the image says which it is for.
+choose_ends_sideload = "Choose the partition to flash this image to. Going back ends adb sideload on the computer."
+choose_leaves_rescue = "Choose the partition to flash this image to. Going back leaves rescue mode."
+choose = "Choose the partition to flash this image to."
 writing = "Writing {p}%"
 verifying = "Verifying {p}%"
 flashing = "Flashing {partition}"

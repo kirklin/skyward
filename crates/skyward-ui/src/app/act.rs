@@ -817,7 +817,7 @@ impl App {
             }
             Confirm::Flash => {
                 if let Install::Choosing(choice) = &self.state.install
-                    && let Some(FlashTarget { name, place }) = choice.chosen().cloned()
+                    && let Some(FlashTarget { name, place, .. }) = choice.chosen().cloned()
                 {
                     fx.push(Effect::Flash { partition: name.clone(), place, pick: choice.pick });
                     self.state.install = Install::Flashing { partition: name, stage: None };

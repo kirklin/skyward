@@ -127,26 +127,32 @@ pub struct Choice {
     pub kind: ImageKind,
     /// The bytes it takes in a partition.
     pub size: u64,
-    /// The partitions it can go to, the likeliest first, each with the room
-    /// it has for the image.
+    /// The partitions it can go to, those the image points to first, each
+    /// with the room it has for the image.
     pub partitions: Vec<FlashCandidate>,
-    /// Which of them is chosen, one the image fits in: none where it fits
-    /// in none of them.
+    /// Which of them is chosen, one the image fits in: none until one is
+    /// tapped where the image points to none it fits in.
     pub partition: Option<usize>,
     pub pick: Pick,
 }
 
 impl Choice {
-    /// An image the installer holds, going to the likeliest partition it
-    /// fits in until another is chosen.
+    /// An image the installer holds, going to the first partition it points
+    /// to and fits in until another is chosen. Where it points to none of
+    /// those it fits in, it goes nowhere until one is chosen.
     pub fn new(kind: ImageKind, size: u64, partitions: Vec<FlashCandidate>) -> Choice {
-        let partition = partitions.iter().position(|p| p.fits);
+        let partition = partitions.iter().position(|p| p.target.likely && p.fits);
         Choice { kind, size, partitions, partition, pick: Pick::Current }
     }
 
     /// The partition chosen.
     pub fn chosen(&self) -> Option<&FlashTarget> {
         self.partition.map(|k| &self.partitions[k].target)
+    }
+
+    /// Whether the image fits in any of the partitions.
+    pub fn fits(&self) -> bool {
+        self.partitions.iter().any(|p| p.fits)
     }
 }
 
@@ -520,6 +526,70 @@ mod tests {
         assert!(matches!(app.state.install, Install::Choosing(_)), "nothing was sent to the installer");
         assert_eq!(app.key(Key::Back, 1000), vec![Effect::Cancel], "going back gives the image up");
         assert_eq!((app.screen(), &app.state.install), (Screen::Install, &Install::Ending));
+    }
+
+    #[test]
+    fn an_image_that_points_to_no_partition_waits_for_one_to_be_chosen() {
+        let (f, i) = (fonts(), info());
+        let mut app = sideloading(&f, &i);
+        // What adb sideload sent has no name, and nothing in it tells what
+        // it is.
+        let partitions = vec![
+            unpointed("boot", FlashPlace::Slotted, 100 << 20, true),
+            unpointed("dtbo", FlashPlace::Slotted, 8 << 20, false),
+            unpointed("modem", FlashPlace::Slotted, 400 << 20, true),
+            unpointed("vendor", FlashPlace::Logical, 2 << 30, true),
+        ];
+        app.install(Event::Image { kind: ImageKind::Other, size: 24 << 20, partitions }, 0);
+        assert_eq!(choice(&app).partition, None, "nothing says where it goes");
+        let shown: Vec<Action> = app.frame(&f, &i).hits.iter().map(|h| h.action).collect();
+        assert_eq!(
+            shown,
+            [Action::FlashPartition(0), Action::FlashPartition(2), Action::FlashPartition(3)],
+            "the partitions it fits in, with neither slots to pick nor a track to swipe"
+        );
+        assert!(app.confirmed(Confirm::Flash, 1000).is_empty());
+        assert!(matches!(app.state.install, Install::Choosing(_)), "nothing was sent to the installer");
+        tap_at(&mut app, &f, &i, Action::FlashPartition(2), 1000);
+        assert_eq!(choice(&app).partition, Some(2));
+        assert_eq!(swipe_to_flash(&mut app, &f, &i), vec![Effect::Flash { partition: "modem".into(), place: FlashPlace::Slotted, pick: Pick::Current }]);
+    }
+
+    #[test]
+    fn a_page_of_every_partition_the_phone_has_is_drawn_to_its_end() {
+        let (f, i) = (fonts(), info());
+        let mut app = sideloading(&f, &i);
+        let names: Vec<String> = (0..48).map(|k| format!("part{k}")).collect();
+        let partitions: Vec<FlashCandidate> = names.iter().map(|name| unpointed(name, FlashPlace::Slotted, 64 << 20, true)).collect();
+        app.install(Event::Image { kind: ImageKind::Other, size: 24 << 20, partitions }, 0);
+        app.act(Action::FlashPartition(47), 1000);
+        let screen = app.theme().m.h;
+        let frame = app.frame(&f, &i);
+        assert!(frame.canvas.h > screen * 3, "{} rows take more than three screens of {screen}", names.len());
+        let ends: Vec<f32> = frame.hits.iter().map(|h| h.rect.y + h.rect.h).collect();
+        assert_eq!(frame.hits.len(), 48 + 3 + 1, "each partition, the slots to pick and the track to swipe");
+        assert!(ends.iter().all(|&end| end <= frame.canvas.h as f32), "all of it is on the page: {ends:?} of {}", frame.canvas.h);
+        assert_eq!(frame.hits.last().map(|h| h.action), Some(Action::Confirm(Confirm::Flash)));
+    }
+
+    #[test]
+    fn an_image_too_large_for_the_partition_it_points_to_goes_to_no_other_unasked() {
+        let (f, i) = (fonts(), info());
+        let mut app = sideloading(&f, &i);
+        // A file named for vendor, which super cannot make as large as it.
+        let partitions = vec![
+            offered("vendor", FlashPlace::Logical, 1 << 30, false),
+            unpointed("odm", FlashPlace::Logical, 1 << 30, false),
+            unpointed("system", FlashPlace::Logical, 4 << 30, true),
+        ];
+        let kind = ImageKind::Filesystem(skyward_install::Filesystem::Erofs);
+        app.install(Event::Image { kind, size: 2 << 30, partitions }, 0);
+        assert_eq!(choice(&app).partition, None, "system has the room, but nothing says the image is for it");
+        assert!(!app.frame(&f, &i).hits.iter().any(|h| h.action == Action::Confirm(Confirm::Flash)));
+        app.act(Action::FlashPartition(0), 1000);
+        assert_eq!(choice(&app).partition, None);
+        tap_at(&mut app, &f, &i, Action::FlashPartition(2), 1000);
+        assert_eq!(swipe_to_flash(&mut app, &f, &i), vec![Effect::Flash { partition: "system".into(), place: FlashPlace::Logical, pick: Pick::Current }]);
     }
 
     #[test]

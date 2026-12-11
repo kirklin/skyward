@@ -216,30 +216,69 @@ fn main() -> Result<()> {
 
     // The sideload page through an install, as the installer tells it.
     let recovery = ImageKind::Boot { kernel: false, ramdisk: Ramdisk::Recovery };
-    let offered = |name: &str, place, capacity: u64, needs: u64| FlashCandidate {
-        target: FlashTarget { name: name.into(), place },
+    let candidate = |name: &str, place, capacity: u64, needs: u64, likely: bool| FlashCandidate {
+        target: FlashTarget { name: name.into(), place, likely },
         capacity,
         fits: needs <= capacity,
     };
+    let offered = |name: &str, place, capacity: u64, needs: u64| candidate(name, place, capacity, needs, true);
     // The logical partitions of a Xiaomi 13 Ultra with what each holds, a
-    // filesystem image named for vendor first, and what each can be made to
-    // hold for an image that needs `needs` bytes in a super with `free`
+    // filesystem image named for `named` first, and what each can be made
+    // to hold for an image that needs `needs` bytes in a super with `free`
     // bytes free.
-    let logical = |free: u64, needs: u64| -> Vec<FlashCandidate> {
-        [
-            ("vendor", 1_571_065_856),
+    let logical = |named: Option<&str>, free: u64, needs: u64| -> Vec<FlashCandidate> {
+        let mut all = [
+            ("mi_ext", 110_592),
             ("odm", 2_088_161_280),
             ("product", 296_919_040),
             ("system", 917_504_000),
             ("system_dlkm", 348_160),
             ("system_ext", 832_126_976),
+            ("vendor", 1_571_065_856),
             ("vendor_dlkm", 41_537_536),
-            ("mi_ext", 110_592),
         ]
-        .map(|(name, holds): (&str, u64)| offered(name, FlashPlace::Logical, holds + free, needs))
+        .map(|(name, holds): (&str, u64)| candidate(name, FlashPlace::Logical, holds + free, needs, named == Some(name)))
+        .to_vec();
+        all.sort_by_key(|c| !c.target.likely);
+        all
+    };
+    // The partitions a Xiaomi 13 Ultra has in both slots, by name, with
+    // what each holds.
+    let in_both_slots = |needs: u64| -> Vec<FlashCandidate> {
+        [
+            ("abl", 8_388_608),
+            ("aop", 524_288),
+            ("aop_config", 524_288),
+            ("bluetooth", 4_194_304),
+            ("boot", 201_326_592),
+            ("cpucp", 1_048_576),
+            ("devcfg", 131_072),
+            ("dsp", 67_108_864),
+            ("dtbo", 8_388_608),
+            ("featenabler", 131_072),
+            ("hyp", 8_388_608),
+            ("imagefv", 2_097_152),
+            ("init_boot", 8_388_608),
+            ("keymaster", 524_288),
+            ("modem", 419_430_400),
+            ("qupfw", 81_920),
+            ("recovery", 104_857_600),
+            ("shrm", 131_072),
+            ("tz", 4_194_304),
+            ("uefi", 5_242_880),
+            ("uefisecapp", 2_097_152),
+            ("vbmeta", 65_536),
+            ("vbmeta_system", 65_536),
+            ("vbmeta_vendor", 65_536),
+            ("vendor_boot", 104_857_600),
+            ("xbl", 6_291_456),
+            ("xbl_config", 524_288),
+            ("xbl_ramdump", 2_097_152),
+        ]
+        .map(|(name, holds): (&str, u64)| candidate(name, FlashPlace::Slotted, holds, needs, false))
         .to_vec()
     };
-    let installing: [(&str, bool, Install); 25] = [
+    let installing: [(&str, bool, Install); 27] = [
         ("30-sideload-waiting", false, Install::Waiting),
         ("31-sideload-checking", false, Install::Checking { size: 7_103_043_868, stage: None }),
         (
@@ -255,14 +294,40 @@ fn main() -> Result<()> {
         (
             "204-flash-choosing-logical",
             false,
-            Install::Choosing(Choice::new(ImageKind::Filesystem(Filesystem::Erofs), 1_610_612_736, logical(4_294_967_296, 1_610_612_736))),
+            Install::Choosing(Choice::new(
+                ImageKind::Filesystem(Filesystem::Erofs),
+                1_610_612_736,
+                logical(Some("vendor"), 4_294_967_296, 1_610_612_736),
+            )),
         ),
         // In a super with little left free, most of its partitions cannot
         // be made as large as the image.
         (
             "204-flash-choosing-logical-short-dark",
             true,
-            Install::Choosing(Choice::new(ImageKind::Filesystem(Filesystem::Erofs), 1_610_612_736, logical(62_914_560, 1_610_612_736))),
+            Install::Choosing(Choice::new(
+                ImageKind::Filesystem(Filesystem::Erofs),
+                1_610_612_736,
+                logical(Some("vendor"), 62_914_560, 1_610_612_736),
+            )),
+        ),
+        // A filesystem adb sideload sent, which has no name: it goes to no
+        // partition until one is chosen.
+        (
+            "204-flash-choosing-logical-unpicked-dark",
+            true,
+            Install::Choosing(Choice::new(ImageKind::Filesystem(Filesystem::Ext4), 943_718_400, logical(None, 4_294_967_296, 943_718_400))),
+        ),
+        // What adb sideload sent tells neither what it is nor a name, and
+        // can go to any partition a name could send it to.
+        (
+            "204-flash-choosing-unpicked",
+            false,
+            Install::Choosing(Choice::new(
+                ImageKind::Other,
+                5_242_880,
+                in_both_slots(5_242_880).into_iter().chain(logical(None, 4_294_967_296, 5_242_880)).collect(),
+            )),
         ),
         (
             "204-flash-choosing-super-dark",

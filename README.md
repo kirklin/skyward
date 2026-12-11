@@ -42,9 +42,14 @@ partition. One that holds an erofs, ext4 or f2fs filesystem goes to any logical
 partition the running slot has in super, which is first made as large as the
 image, as fastbootd makes it. An image that tells nothing of itself goes to the
 partition its file is named after, as `modem.img` goes to modem, where the phone
-has that partition in both slots or as a logical one in super. An image in the
-sparse format is expanded as it is written. While a system update waits to be
-merged, super and the logical partitions in it are not flashed.
+has that partition in both slots or as a logical one in super. The name is read
+up to its first dot and without a slot's suffix, so `system_a.sparse.img` is
+named after system. An image adb sideload sends has no file name: where what it
+holds does not tell its partition, the page lists every partition it can go to,
+and it goes to the one you choose. The page shows the room each partition has
+for the image, and a partition the image does not fit in can't be chosen. An
+image in the sparse format is expanded as it is written. While a system update
+waits to be merged, super and the logical partitions in it are not flashed.
 
 ### Online updates
 

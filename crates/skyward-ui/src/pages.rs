@@ -1022,8 +1022,22 @@ fn pick_title(l: Lang, pick: Pick, current: Option<Slot>) -> String {
 /// Installing a package step by step: receiving what the computer sends
 /// with `adb sideload`, or reading the file chosen, then installing it.
 pub fn installing(cx: &Ctx) -> Frame {
+    let (t, s) = (cx.t, cx.state);
+    // Three screens hold every step but one: an image that tells nothing of
+    // where it goes lists every partition of the phone, and is drawn again
+    // on a canvas as tall as the page came to.
+    let (mut c, mut out, mut rows, mut bottom) = installing_on(cx, long_page(cx));
+    if fitted(t, bottom) > c.h {
+        (c, out, rows, bottom) = installing_on(cx, sheet(cx, fitted(t, bottom), t.pal.bg));
+    }
+    Frame { rows, ..Frame::new(t, fit(c, t, bottom), out, install_title(s.lang, s.source), t.m.content_top) }
+}
+
+/// The installing page drawn on `c`, which is given back with what the page
+/// answers to, its long list where it has one, and where its content ends:
+/// past the end of `c`, where `c` is too short for it.
+fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f32) {
     let (t, f, s, i, l) = (cx.t, cx.f, cx.state, cx.info, cx.state.lang);
-    let mut c = long_page(cx);
     let (mut out, mut rows) = (Vec::new(), None);
     let top = t.m.content_top;
     let computer = s.source == Source::Computer;
@@ -1119,13 +1133,17 @@ pub fn installing(cx: &Ctx) -> Frame {
             let fitting = parts.rows.iter().zip(&choice.partitions).enumerate().filter(|(_, (_, p))| p.fits);
             out.extend(fitting.map(|(k, (&rect, _))| Hit { rect, action: Action::FlashPartition(k) }));
             match choice.chosen() {
-                // The image fits in none of them, and there is nothing to
-                // agree to.
+                // Nothing is there to agree to until a partition is chosen,
+                // and nothing at all where the image fits in none of them.
                 None => {
-                    let note = l.pick(match s.source {
-                        Source::Computer => texts::flash::NONE_FITS_ENDS_SIDELOAD,
-                        Source::Rescue => texts::flash::NONE_FITS_LEAVES_RESCUE,
-                        Source::File(_) | Source::Opened { .. } | Source::Asked { .. } => texts::flash::NONE_FITS,
+                    use texts::flash;
+                    let note = l.pick(match (choice.fits(), s.source) {
+                        (true, Source::Computer) => flash::CHOOSE_ENDS_SIDELOAD,
+                        (true, Source::Rescue) => flash::CHOOSE_LEAVES_RESCUE,
+                        (true, Source::File(_) | Source::Opened { .. } | Source::Asked { .. }) => flash::CHOOSE,
+                        (false, Source::Computer) => flash::NONE_FITS_ENDS_SIDELOAD,
+                        (false, Source::Rescue) => flash::NONE_FITS_LEAVES_RESCUE,
+                        (false, Source::File(_) | Source::Opened { .. } | Source::Asked { .. }) => flash::NONE_FITS,
                     });
                     widgets::footnote(&mut c, t, f, parts.bottom, note)
                 }
@@ -1299,7 +1317,7 @@ pub fn installing(cx: &Ctx) -> Frame {
         (Source::Asked { .. }, Some(reason)) => widgets::info_card(&mut c, t, f, bottom + t.m.dp(12.0), &[(l.pick(texts::installing::REASON), reason.clone())]),
         _ => bottom,
     };
-    Frame { rows, ..Frame::new(t, fit(c, t, bottom), out, install_title(l, s.source), top) }
+    (c, out, rows, bottom)
 }
 
 /// The package the system asked for, by the path it gave, at `y`.

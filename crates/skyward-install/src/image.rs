@@ -429,6 +429,10 @@ pub enum Place {
 pub struct Target {
     pub name: String,
     pub place: Place,
+    /// Whether what the image holds, or the name of its file, points to
+    /// this partition; an image goes just as well to one neither points
+    /// to, once it is chosen.
+    pub likely: bool,
 }
 
 /// A partition an image is offered, with the room it has for the image.
@@ -444,23 +448,44 @@ pub struct Candidate {
     pub fits: bool,
 }
 
-/// The partition the file `file_name` is named for: its name without
-/// what follows its last dot and without a slot's suffix, so that both
-/// `vendor_dlkm.img` and `vendor_dlkm_b.img` name vendor_dlkm.
+/// The partition the file `file_name` is named for: its name up to its
+/// first dot and without a slot's suffix, so that `vendor_dlkm.img`,
+/// `vendor_dlkm_b.img` and `vendor_dlkm_b.sparse.img` all name
+/// vendor_dlkm.
 pub fn named(file_name: &str) -> &str {
-    let stem = file_name.rsplit_once('.').map_or(file_name, |(stem, _)| stem);
+    let stem = file_name.split_once('.').map_or(file_name, |(stem, _)| stem);
     [Slot::A, Slot::B].iter().find_map(|slot| stem.strip_suffix(slot.suffix())).unwrap_or(stem)
 }
 
-/// The partitions of this phone an image of `kind` can go to, the
-/// likeliest first: `named` is the partition its file is named for, where
-/// the file has a name, `dir` holds the links to the phone's partitions,
-/// and `logical` lists the logical partitions of the slot the phone runs
-/// from. What the image holds decides where it can go, and its name which
-/// of those comes first. One that holds a filesystem fits any logical
-/// partition. Beyond that the name alone decides, and names only what the
-/// phone has in both slots or in super: those are the partitions an update
-/// writes, where one it has once is its own to keep.
+/// The partitions the phone has in both slots, by their names without a
+/// slot's suffix and in the order of those, among the links in `dir`.
+fn in_both_slots(dir: &Path) -> Result<Vec<String>> {
+    let mut names = Vec::new();
+    for entry in std::fs::read_dir(dir).with_context(|| format!("list {}", dir.display()))? {
+        let entry = entry.with_context(|| format!("list {}", dir.display()))?;
+        let name = entry.file_name();
+        let Some(base) = name.to_str().and_then(|name| name.strip_suffix(Slot::A.suffix())) else { continue };
+        let other = device(dir, base, Slot::B);
+        if other.try_exists().with_context(|| format!("look for {}", other.display()))? {
+            names.push(base.to_string());
+        }
+    }
+    names.sort_unstable();
+    Ok(names)
+}
+
+/// The partitions of this phone an image of `kind` can go to, those the
+/// image points to first and the likeliest of them before the others:
+/// `named` is the partition its file is named for, where the file has a
+/// name, `dir` holds the links to the phone's partitions, and `logical`
+/// lists the logical partitions of the slot the phone runs from. What the
+/// image holds decides where it can go, and its name which of those comes
+/// first. One that holds a filesystem fits any logical partition, and its
+/// name points to one of them at most. Beyond that the name alone decides,
+/// and names only what the phone has in both slots or in super: those are
+/// the partitions an update writes, where one it has once is its own to
+/// keep. An image that tells nothing of itself and has no name, as one the
+/// computer sends has none, can go to any of those, and points to none.
 pub fn targets(kind: ImageKind, named: Option<&str>, dir: &Path, logical: &[String]) -> Result<Vec<Target>> {
     let slotted = |name: &str| -> Result<bool> {
         for slot in [Slot::A, Slot::B] {
@@ -476,7 +501,7 @@ pub fn targets(kind: ImageKind, named: Option<&str>, dir: &Path, logical: &[Stri
         ImageKind::Boot { .. } | ImageKind::VendorBoot | ImageKind::Dtbo | ImageKind::Vbmeta => {
             for name in kind.partitions() {
                 if slotted(name)? {
-                    found.push(Target { name: name.to_string(), place: Place::Slotted });
+                    found.push(Target { name: name.to_string(), place: Place::Slotted, likely: true });
                 }
             }
             if let Some(first) = named.and_then(|named| found.iter().position(|t| t.name == named)) {
@@ -486,20 +511,23 @@ pub fn targets(kind: ImageKind, named: Option<&str>, dir: &Path, logical: &[Stri
         ImageKind::Super => {
             let path = dir.join(SUPER);
             if path.try_exists().with_context(|| format!("look for {}", path.display()))? {
-                found.push(Target { name: SUPER.to_string(), place: Place::Single });
+                found.push(Target { name: SUPER.to_string(), place: Place::Single, likely: true });
             }
         }
         ImageKind::Filesystem(_) | ImageKind::Other => {
             if let Some(named) = named {
                 if slotted(named)? {
-                    found.push(Target { name: named.to_string(), place: Place::Slotted });
+                    found.push(Target { name: named.to_string(), place: Place::Slotted, likely: true });
                 } else if logical.iter().any(|name| name == named) {
-                    found.push(Target { name: named.to_string(), place: Place::Logical });
+                    found.push(Target { name: named.to_string(), place: Place::Logical, likely: true });
                 }
             }
-            if matches!(kind, ImageKind::Filesystem(_)) {
-                let rest = logical.iter().filter(|name| Some(name.as_str()) != named);
-                found.extend(rest.map(|name| Target { name: name.clone(), place: Place::Logical }));
+            if kind == ImageKind::Other && named.is_none() {
+                found.extend(in_both_slots(dir)?.into_iter().map(|name| Target { name, place: Place::Slotted, likely: false }));
+            }
+            if matches!(kind, ImageKind::Filesystem(_)) || named.is_none() {
+                let rest: Vec<&String> = logical.iter().filter(|name| !found.iter().any(|t| t.name == **name)).collect();
+                found.extend(rest.into_iter().map(|name| Target { name: name.clone(), place: Place::Logical, likely: false }));
             }
         }
     }
@@ -958,7 +986,6 @@ mod tests {
     fn a_files_name_says_which_partition_comes_first_and_places_what_nothing_else_does() {
         assert_eq!(named("vendor_dlkm.img"), "vendor_dlkm");
         assert_eq!(named("vendor_dlkm_b.img"), "vendor_dlkm");
-        assert_eq!(named("system_a.sparse.img"), "system_a.sparse");
         assert_eq!(named("abl.elf"), "abl");
         assert_eq!(named("modem"), "modem");
 
@@ -984,7 +1011,6 @@ mod tests {
 
         assert_eq!(names(&of(ImageKind::Other, Some("modem"))), [("modem", Place::Slotted)]);
         assert_eq!(names(&of(ImageKind::Other, Some("system"))), [("system", Place::Logical)]);
-        assert!(of(ImageKind::Other, None).is_empty(), "nothing says where it goes");
         for kept in ["persist", "userdata", "sda", "super", "no_such"] {
             assert!(of(ImageKind::Other, Some(kept)).is_empty(), "{kept} is the phone's own to keep");
         }
@@ -993,6 +1019,88 @@ mod tests {
         assert_eq!(names(&of(ImageKind::Super, Some("vendor"))), [("super", Place::Single)]);
         let none = phone(&["boot_a", "boot_b"]);
         assert!(targets(ImageKind::Super, None, none.path(), &[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_files_name_is_read_up_to_its_first_dot_and_without_a_slots_suffix() {
+        assert_eq!(named("modem.img"), "modem");
+        assert_eq!(named("system_a.sparse.img"), "system");
+        assert_eq!(named("system.sparse.img"), "system");
+        assert_eq!(named("vendor_b.img"), "vendor");
+        assert_eq!(named("vendor_boot_a.img.bak"), "vendor_boot");
+        assert_eq!(named("system_ab.img"), "system_ab", "only a slot's own suffix comes off");
+        assert_eq!(named(".img"), "");
+
+        let dir = phone(&["modem_a", "modem_b", "vendor_boot_a", "vendor_boot_b"]);
+        let logical: Vec<String> = ["system", "vendor"].map(String::from).to_vec();
+        let of = |kind, file_name: &str| targets(kind, Some(named(file_name)), dir.path(), &logical).unwrap();
+        assert_eq!(names(&of(ImageKind::Other, "modem.img")), [("modem", Place::Slotted)]);
+        for system in ["system_a.sparse.img", "system.sparse.img"] {
+            assert_eq!(names(&of(ImageKind::Other, system)), [("system", Place::Logical)], "{system}");
+        }
+        assert_eq!(names(&of(ImageKind::Other, "vendor_b.img")), [("vendor", Place::Logical)]);
+        let erofs = ImageKind::Filesystem(Filesystem::Erofs);
+        assert_eq!(names(&of(erofs, "vendor_b.sparse.img")), [("vendor", Place::Logical), ("system", Place::Logical)]);
+        assert!(of(ImageKind::Other, ".img").is_empty());
+    }
+
+    /// The partitions among `targets` that the image points to.
+    fn likely(targets: &[Target]) -> Vec<&str> {
+        targets.iter().filter(|t| t.likely).map(|t| t.name.as_str()).collect()
+    }
+
+    #[test]
+    fn an_image_points_to_the_partitions_what_it_holds_or_its_name_tells_of() {
+        let dir = phone(&["boot_a", "boot_b", "recovery_a", "recovery_b", "modem_a", "modem_b", "super"]);
+        let logical: Vec<String> = ["odm", "system", "vendor"].map(String::from).to_vec();
+        let of = |kind, named| targets(kind, named, dir.path(), &logical).unwrap();
+        let both = ImageKind::Boot { kernel: true, ramdisk: Ramdisk::Recovery };
+        assert_eq!(likely(&of(both, None)), ["recovery", "boot"], "what it holds says so, with a name or without");
+        assert_eq!(likely(&of(ImageKind::Super, None)), ["super"]);
+        assert_eq!(likely(&of(ImageKind::Other, Some("modem"))), ["modem"]);
+
+        let erofs = ImageKind::Filesystem(Filesystem::Erofs);
+        assert_eq!(likely(&of(erofs, Some("vendor"))), ["vendor"], "of the logical partitions, the one it is named for");
+        assert_eq!(likely(&of(erofs, Some("modem"))), ["modem"]);
+        assert_eq!(names(&of(erofs, None)).len(), 3);
+        assert!(likely(&of(erofs, None)).is_empty(), "a filesystem with no name fits them all alike");
+        assert_eq!(names(&of(erofs, Some("userdata"))).len(), 3);
+        assert!(likely(&of(erofs, Some("userdata"))).is_empty(), "and so does one named for no partition it can go to");
+    }
+
+    #[test]
+    fn an_image_that_tells_nothing_and_has_no_name_can_go_wherever_a_name_could_send_it() {
+        let dir = phone(&[
+            "xbl_b", "xbl_a", "modem_a", "modem_b", "boot_a", "boot_b", "vbmeta_system_a", "vbmeta_system_b", "dtbo_a", "tz_b", "super", "persist",
+            "userdata", "sda",
+        ]);
+        let logical: Vec<String> = ["odm", "system", "vendor"].map(String::from).to_vec();
+        let all = targets(ImageKind::Other, None, dir.path(), &logical).unwrap();
+        assert_eq!(
+            names(&all),
+            [
+                ("boot", Place::Slotted),
+                ("modem", Place::Slotted),
+                ("vbmeta_system", Place::Slotted),
+                ("xbl", Place::Slotted),
+                ("odm", Place::Logical),
+                ("system", Place::Logical),
+                ("vendor", Place::Logical),
+            ],
+            "what the phone has in both slots, by name, then the logical partitions as super lists them"
+        );
+        assert!(likely(&all).is_empty(), "nothing says which");
+        for target in &all {
+            let named = targets(ImageKind::Other, Some(&target.name), dir.path(), &logical).unwrap();
+            assert_eq!(names(&named), [(target.name.as_str(), target.place)], "{} is where a file of that name goes", target.name);
+        }
+
+        let none = phone(&["super", "userdata"]);
+        assert!(targets(ImageKind::Other, None, none.path(), &[]).unwrap().is_empty(), "a phone with nothing to write");
+        // A partition super lists under the name of one in both slots is
+        // offered once, as a name sends an image to it.
+        let twice = targets(ImageKind::Other, None, dir.path(), &["modem".to_string(), "odm".to_string()]).unwrap();
+        assert_eq!(names(&twice).iter().filter(|(name, _)| *name == "modem").count(), 1);
     }
 
     /// A partition of `size` bytes filled with 0xAA, so untouched bytes
@@ -1011,7 +1119,7 @@ mod tests {
         }
         let held = |path: &Path| Ok(std::fs::metadata(path).with_context(|| format!("look at {}", path.display()))?.len());
         let rooms = [("odm".to_string(), 4096), ("vendor".to_string(), 20480)];
-        let target = |name: &str, place| Target { name: name.into(), place };
+        let target = |name: &str, place| Target { name: name.into(), place, likely: true };
         let targets = vec![
             target("boot", Place::Slotted),
             target("recovery", Place::Slotted),

@@ -106,6 +106,16 @@ enum Cmd {
     },
 }
 
+/// Older stock recoveries may have no AIDL service directory. Keep the
+/// fallback disabled until the recovery has mounted the installed system.
+fn add_service_bootstrap(rd: &mut Ramdisk) -> Result<()> {
+    if rd.find("system/bin/servicemanager").is_none() {
+        rd.add("system/etc/init/skyward-binder.rc", 0o644, include_bytes!("binder.rc").to_vec())?;
+        rd.add("system/etc/init/skyward-servicemanager.rc", 0o644, include_bytes!("servicemanager.rc").to_vec())?;
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
     match Cli::parse().cmd {
         Cmd::List { image } => list(&image),
@@ -145,6 +155,7 @@ fn main() -> Result<()> {
                 rd.link(command, recovery)?;
             }
             rd.add(paths::SYSTEM_INIT, 0o755, read(&system_init)?)?;
+            add_service_bootstrap(&mut rd)?;
             rd.add(paths::CONFIG, 0o644, read(&config)?)?;
             rd.add(paths::FONT, 0o644, read(&font)?)?;
             rd.add(paths::MONO, 0o644, read(&mono)?)?;
@@ -310,6 +321,20 @@ fn list(image: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_stock_without_a_service_directory_gets_the_disabled_fallback() {
+        let mut old = Ramdisk { entries: Vec::new() };
+        add_service_bootstrap(&mut old).unwrap();
+        assert!(old.find("system/etc/init/skyward-binder.rc").is_some());
+        let service = &old.find("system/etc/init/skyward-servicemanager.rc").unwrap().data;
+        assert!(std::str::from_utf8(service).unwrap().lines().any(|line| line.trim() == "disabled"));
+        let mut current = Ramdisk { entries: Vec::new() };
+        current.add("system/bin/servicemanager", 0o755, Vec::new()).unwrap();
+        add_service_bootstrap(&mut current).unwrap();
+        assert!(current.find("system/etc/init/skyward-servicemanager.rc").is_none());
+        assert!(current.find("system/etc/init/skyward-binder.rc").is_none());
+    }
 
     #[test]
     fn the_lines_that_set_a_name_are_the_only_ones_left_out() {

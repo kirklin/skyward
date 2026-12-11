@@ -982,6 +982,13 @@ verify = "Xác minh khi xong"
 verify_note = "Kiểm tra các tệp của bản sao lưu còn nguyên vẹn"
 note = "Bản sao lưu nằm trong thư mục Skyward/backups, đặt tên theo thời điểm bắt đầu."
 
+[backup.naming]
+title = "Tên và ghi chú"
+name = "Tên"
+note = "Ghi chú"
+unset = "Chưa nhập"
+how = "Có thể để trống cả hai: bản sao lưu không có tên được hiển thị theo thời điểm tạo. Thư mục của nó luôn đặt tên theo thời điểm bắt đầu. Nhấn Xong để lưu."
+
 [backup.left_out]
 title = "Không có trong bản sao lưu này"
 no_key = "Được mã hóa lại mỗi lần khởi động"

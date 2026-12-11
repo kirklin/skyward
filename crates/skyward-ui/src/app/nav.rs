@@ -262,6 +262,8 @@ impl App {
                 self.state.restore = None;
                 self.state.asking_delete = false;
             }
+            // What was typed and not done with is given up.
+            Screen::BackupName => self.state.naming = None,
             // The page stays while Skyward is updated: once downloaded, the
             // build is written at once, which nothing may cut short.
             Screen::SkywardUpdate => match self.state.skyward_job.as_ref().filter(|j| j.outcome.is_none()).map(|j| j.stage) {

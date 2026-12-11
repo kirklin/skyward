@@ -991,6 +991,13 @@ verify = "Vérifier à la fin"
 verify_note = "Contrôle l’intégrité des fichiers de la sauvegarde"
 note = "Les sauvegardes vont dans le dossier Skyward/backups, nommées d’après le moment où elles ont commencé."
 
+[backup.naming]
+title = "Nom et note"
+name = "Nom"
+note = "Note"
+unset = "Non renseigné"
+how = "Les deux peuvent rester vides\u00A0: une sauvegarde sans nom s’affiche d’après le moment de sa création. Son dossier est toujours nommé d’après le moment où elle a commencé. Appuyez sur «\u00A0Terminé\u00A0» pour enregistrer."
+
 [backup.left_out]
 title = "Hors de cette sauvegarde"
 no_key = "Chiffrement renouvelé à chaque démarrage"

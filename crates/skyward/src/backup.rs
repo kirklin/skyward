@@ -129,6 +129,9 @@ pub struct BackupTask {
     /// folder of its own there, called `stamp`.
     pub into: PathBuf,
     pub stamp: String,
+    /// What its user calls it, and what its user noted of it.
+    pub name: Option<String>,
+    pub note: Option<String>,
     pub ownership: Ownership,
     pub compress: bool,
     pub verify: bool,
@@ -511,6 +514,8 @@ fn backup(t: BackupTask, tell: &dyn Fn(Event), cancel: &AtomicBool) -> Result<(P
             system: t.system.clone(),
             android: t.android.clone(),
             data_key,
+            name: t.name.as_deref().and_then(skyward_backup::label),
+            note: t.note.as_deref().and_then(skyward_backup::label),
             items,
         };
         manifest.write(&folder, t.ownership)?;

@@ -982,6 +982,13 @@ verify = "Bitince doğrula"
 verify_note = "Yedek dosyalarının eksiksiz olduğunu denetler"
 note = "Yedekler, başladıkları zamana göre adlandırılarak Skyward/backups klasörüne kaydedilir."
 
+[backup.naming]
+title = "Ad ve not"
+name = "Ad"
+note = "Not"
+unset = "Belirtilmedi"
+how = "İkisi de boş bırakılabilir: adı olmayan yedek, oluşturulduğu zamanla listelenir. Klasörü her durumda başladığı zamana göre adlandırılır. Kaydetmek için Bitti'ye dokunun."
+
 [backup.left_out]
 title = "Bu yedekte olmayanlar"
 no_key = "Her açılışta yeniden şifrelenenler"

@@ -99,6 +99,12 @@ pub struct State {
     pub backup_to: Place,
     pub compress: bool,
     pub verify: bool,
+    /// What the backup made next is called, and what is noted of it; none
+    /// where nothing was typed.
+    pub backup_name: Option<String>,
+    pub backup_note: Option<String>,
+    /// A backup's name and note as they are typed on their page.
+    pub naming: Option<Naming>,
     /// The backups found, newest first, those that cannot be read last.
     pub backups: Vec<BackupEntry>,
     /// The backup the restore page shows, as it was found, and which of its
@@ -287,6 +293,9 @@ impl Default for State {
             backup_to: Place::Storage,
             compress: false,
             verify: true,
+            backup_name: None,
+            backup_note: None,
+            naming: None,
             backups: Vec::new(),
             restore: None,
             backup_job: None,

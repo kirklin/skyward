@@ -1000,6 +1000,13 @@ verify = "Zweryfikuj po zakończeniu"
 verify_note = "Sprawdza kompletność plików kopii"
 note = "Kopie zapasowe trafiają do folderu Skyward/backups i są nazywane czasem rozpoczęcia."
 
+[backup.naming]
+title = "Nazwa i notatka"
+name = "Nazwa"
+note = "Notatka"
+unset = "Nie podano"
+how = "Oba pola mogą pozostać puste: kopia bez nazwy jest pokazywana według czasu utworzenia. Jej folder zawsze jest nazywany czasem rozpoczęcia. Kliknij „Gotowe”, aby zapisać."
+
 [backup.left_out]
 title = "Pominięto w tej kopii zapasowej"
 no_key = "Szyfrowane na nowo przy każdym starcie"

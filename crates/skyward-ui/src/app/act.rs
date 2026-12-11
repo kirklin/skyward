@@ -357,6 +357,14 @@ impl App {
                 parts[k].toggle();
                 self.refresh();
             }
+            Action::NameBackup(field) => self.name_backup(field),
+            Action::TypeIntoBackup(field) => {
+                let naming = self.state.naming.as_mut().expect("the fields are on the page that names a backup");
+                if naming.field != field {
+                    naming.field = field;
+                    self.refresh();
+                }
+            }
             Action::StopBackup => {
                 let job = self.state.backup_job.as_mut().expect("only work under way is stopped");
                 if job.outcome.is_none() && !job.stopping {
@@ -679,6 +687,13 @@ impl App {
                     Field::Password => &mut self.state.password,
                 }
             }
+            Screen::BackupName => {
+                let naming = self.state.naming.as_mut().expect("the page names a backup");
+                match naming.field {
+                    BackupField::Name => &mut naming.name,
+                    BackupField::Note => &mut naming.note,
+                }
+            }
             s => panic!("{s:?} has no text field"),
         }
     }
@@ -752,6 +767,7 @@ impl App {
                         _ => return vec![Effect::MakeFile { into, name }],
                     }
                 }
+                Screen::BackupName => return self.backup_name_typed(now),
                 // A password the network's protection cannot take is turned
                 // down here; one it can goes, and the WLAN page shows how
                 // joining goes.
@@ -861,7 +877,8 @@ impl App {
                         (Place::UsbDrive, _) => USB_DRIVE_WANTED,
                     })
                 };
-                let backup = Effect::Backup { parts: s.backup, place: s.backup_to, compress: s.compress, verify: s.verify };
+                let (name, note) = (s.backup_name.clone(), s.backup_note.clone());
+                let backup = Effect::Backup { parts: s.backup, place: s.backup_to, compress: s.compress, verify: s.verify, name, note };
                 match refused {
                     Some(why) => self.say(l.pick(why), now),
                     None => fx.push(backup),

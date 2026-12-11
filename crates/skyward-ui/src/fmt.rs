@@ -1,5 +1,5 @@
 use crate::app::{
-    BackupRefusal, Data, EraseStop, FileKind, FileRow, ItemEnd, MountFailure, Part, PartKind, PartStop, Place, Source, TermEnd, BACKUP_PARTS,
+    BackupRefusal, Data, EraseStop, FileKind, FileRow, Held, ItemEnd, MountFailure, Part, PartKind, PartStop, Place, Source, TermEnd, BACKUP_PARTS,
     TIME_ZONES,
 };
 use crate::lang::{Lang, Text};
@@ -770,6 +770,19 @@ pub fn parts(l: Lang, held: &[bool; 5]) -> String {
     list(l, BACKUP_PARTS.iter().zip(held).filter(|&(_, &on)| on).map(|(name, _)| l.pick(*name)))
 }
 
+/// A backup found, as its row in the list of backups tells it: what it is
+/// called over when it was made, the parts it holds, the bytes it takes
+/// and `place`, where it is; one called nothing has when it was made in
+/// its name's place.
+pub fn backup_row(l: Lang, held: &Held, place: &str, zone: &TimeZone) -> (String, String) {
+    let made = datetime(l, held.made, zone);
+    let holds = format!("{} · {} · {place}", parts(l, &held.parts), bytes(held.size));
+    match &held.name {
+        Some(name) => (name.clone(), format!("{made} · {holds}")),
+        None => (made, holds),
+    }
+}
+
 /// What an image is, and what it holds.
 pub fn image_kind(l: Lang, kind: ImageKind) -> (&'static str, String) {
     use texts::image::{self, holds};
@@ -1286,6 +1299,25 @@ mod tests {
         assert_eq!(date(HANS, 1_709_164_800, china()), "2024年2月29日");
         assert_eq!(date(HANS, 1_709_164_800 - 8 * 3600 - 1, china()), "2024年2月28日");
         assert_eq!(patch(HANS, &PatchLevel { year: 2026, month: 4, day: 1 }), "2026年4月1日");
+    }
+
+    #[test]
+    fn a_backup_is_listed_by_its_name_and_one_with_none_by_when_it_was_made() {
+        let held = |name: Option<&str>| Held {
+            made: 1_792_348_260,
+            name: name.map(String::from),
+            note: Some("rooted".into()),
+            size: 6_200_000_000,
+            parts: [true, true, false, false, true],
+            device: "ishtar".into(),
+            system: None,
+            slot: None,
+            left_out: Vec::new(),
+        };
+        let holds = "启动分区、系统分区、基带与 EFS · 6.2GB · 内部存储";
+        assert_eq!(backup_row(HANS, &held(None), "内部存储", china()), ("2026年10月19日 02:31".into(), holds.into()));
+        let called = backup_row(HANS, &held(Some("升级前")), "内部存储", china());
+        assert_eq!(called, ("升级前".into(), format!("2026年10月19日 02:31 · {holds}")), "when it was made is still told");
     }
 
     #[test]

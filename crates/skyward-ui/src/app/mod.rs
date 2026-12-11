@@ -117,6 +117,10 @@ pub enum Screen {
     Restore,
     /// One backup, and what to restore from it.
     RestoreBackup,
+    /// A backup's name and note, typed on the screen's keyboard: those of
+    /// the one the backup page is about to make, or of the one the restore
+    /// page shows.
+    BackupName,
     /// Backing up or restoring under way, and how it ended.
     BackupJob,
     /// Tools for the experienced: files, a terminal, the logs.
@@ -307,6 +311,12 @@ pub enum Action {
     OpenBackup(usize),
     /// Tick or untick a part of the backup being restored.
     RestorePart(usize),
+    /// Open the page a backup's name and note are typed on, the keyboard
+    /// typing into this one of them: for the backup about to be made, on
+    /// the backup page, and for the one shown, on the restore page.
+    NameBackup(BackupField),
+    /// Type into this field of the page that names a backup.
+    TypeIntoBackup(BackupField),
     /// Stop backing up, or checking a backup before it is restored.
     StopBackup,
     /// Tick or untick a log to export, by its place in [`LOGS`].
@@ -637,10 +647,11 @@ pub enum Effect {
     /// now, telling with [`App::set_log_sources`].
     ReadLogSources,
     /// Back up the parts ticked, by their place in [`BACKUP_PARTS`], into
-    /// a folder of their own in `place`, telling how it goes with
+    /// a folder of their own in `place`, called `name` with `note` noted of
+    /// it where they were typed, telling how it goes with
     /// [`App::backup_started`], [`App::backup_plan`], [`App::backup_at`]
     /// and [`App::backup_ended`].
-    Backup { parts: [bool; 5], place: Place, compress: bool, verify: bool },
+    Backup { parts: [bool; 5], place: Place, compress: bool, verify: bool, name: Option<String>, note: Option<String> },
     /// Restore the parts ticked of the backup in the folder `name` of
     /// `place`, telling how it goes as a backup does.
     Restore { place: Place, name: String, parts: [bool; 5] },
@@ -650,6 +661,10 @@ pub enum Effect {
     /// Delete the backup in the folder `name` of `place`, telling how it
     /// went with [`App::backup_deleted`].
     DeleteBackup { place: Place, name: String },
+    /// Call the backup in the folder `folder` of `place` `name` and note
+    /// `note` of it, either none for a backup with none, telling how it
+    /// went with [`App::backup_named`]. Its folder keeps its name.
+    NameBackup { place: Place, folder: String, name: Option<String>, note: Option<String> },
     /// Stop the backup under way, or the check before a restore.
     StopBackup,
     /// Read where the update stands, telling it with [`App::set_update`].

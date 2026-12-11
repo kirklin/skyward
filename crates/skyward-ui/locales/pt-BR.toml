@@ -991,6 +991,13 @@ verify = "Verificar ao concluir"
 verify_note = "Confere se os arquivos do backup estão íntegros"
 note = "Os backups ficam na pasta Skyward/backups, com o nome do momento em que começaram."
 
+[backup.naming]
+title = "Nome e nota"
+name = "Nome"
+note = "Nota"
+unset = "Em branco"
+how = "Os dois podem ficar em branco: um backup sem nome aparece pelo momento em que foi criado. A pasta dele sempre leva o nome do momento em que começou. Toque em “Concluir” para salvar."
+
 [backup.left_out]
 title = "Fora deste backup"
 no_key = "Nova criptografia a cada inicialização"

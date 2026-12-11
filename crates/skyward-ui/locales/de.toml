@@ -982,6 +982,13 @@ verify = "Nach Abschluss prüfen"
 verify_note = "Prüft, ob die Dateien der Sicherung vollständig sind"
 note = "Sicherungen kommen in den Ordner Skyward/backups und sind nach ihrem Startzeitpunkt benannt."
 
+[backup.naming]
+title = "Name und Notiz"
+name = "Name"
+note = "Notiz"
+unset = "Nicht angegeben"
+how = "Beides darf leer bleiben: Eine Sicherung ohne Namen erscheint mit ihrem Erstellungszeitpunkt. Ihr Ordner ist in jedem Fall nach ihrem Startzeitpunkt benannt. Tippe zum Speichern auf „Fertig“."
+
 [backup.left_out]
 title = "Nicht in dieser Sicherung"
 no_key = "Bei jedem Start neu verschlüsselt"

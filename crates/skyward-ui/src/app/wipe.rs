@@ -211,6 +211,8 @@ mod tests {
     fn backup(place: Place, size: u64) -> BackupEntry {
         let held = Held {
             made: 1_792_348_260,
+            name: None,
+            note: None,
             size,
             parts: [true; 5],
             device: "ishtar".into(),

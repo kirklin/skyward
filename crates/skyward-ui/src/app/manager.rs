@@ -442,12 +442,15 @@ impl App {
         self.refresh();
         let gone = !self.state.place_open(Place::UsbDrive) && self.state.restore.as_ref().is_some_and(|(e, _)| e.place == Place::UsbDrive);
         match self.screen() {
-            Screen::RestoreBackup if gone => {
+            Screen::RestoreBackup | Screen::BackupName if gone => {
                 self.state.restore = None;
+                self.state.naming = None;
                 self.state.asking_delete = false;
                 self.state.confirm = 0.0;
                 self.leave(true);
-                self.stack.pop();
+                while matches!(self.screen(), Screen::RestoreBackup | Screen::BackupName) {
+                    self.stack.pop();
+                }
                 self.settle_page();
                 return vec![self.find_backups()];
             }

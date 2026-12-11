@@ -973,6 +973,13 @@ verify = "Verifikasi di akhir"
 verify_note = "Memeriksa keutuhan file cadangan"
 note = "Cadangan disimpan di folder Skyward/backups, dinamai menurut waktu mulainya."
 
+[backup.naming]
+title = "Nama dan catatan"
+name = "Nama"
+note = "Catatan"
+unset = "Belum diisi"
+how = "Keduanya boleh dikosongkan: cadangan tanpa nama ditampilkan menurut waktu pembuatannya. Foldernya tetap dinamai menurut waktu mulainya. Ketuk Selesai untuk menyimpannya."
+
 [backup.left_out]
 title = "Tidak ada dalam cadangan ini"
 no_key = "Dienkripsi ulang setiap kali booting"

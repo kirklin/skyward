@@ -73,7 +73,19 @@ pub struct Manifest {
     /// partition encrypts with: one made afresh, as a factory reset makes
     /// it, has another.
     pub data_key: Option<String>,
+    /// What its user calls it, and what its user noted of it; either may
+    /// be none. Its folder is named by when it was begun whatever it is
+    /// called, so that one called anew is found where it was.
+    pub name: Option<String>,
+    pub note: Option<String>,
     pub items: Vec<Item>,
+}
+
+/// A backup's name or note as it is kept: what was typed, on one line with
+/// its words a space apart and none around it; none if that leaves nothing.
+pub fn label(typed: &str) -> Option<String> {
+    let kept = typed.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!kept.is_empty()).then_some(kept)
 }
 
 /// One part of what a backup holds: a partition's image, or the files of
@@ -120,6 +132,20 @@ impl Manifest {
         file.sync_all().with_context(|| format!("write {}", path.display()))
     }
 
+    /// Call the backup in `folder` `name` and note `note` of it, either
+    /// none for a backup with none. Its manifest is written whole beside
+    /// the one there and then takes its place at once, as what it was made:
+    /// one cut short leaves the backup as it was. Gives the manifest as it
+    /// now reads.
+    pub fn call(folder: &Path, name: Option<&str>, note: Option<&str>) -> Result<Manifest> {
+        let mut manifest = Manifest::read(folder)?;
+        manifest.name = name.and_then(label);
+        manifest.note = note.and_then(label);
+        let text = toml::to_string(&manifest).context("write the manifest")?;
+        skyward_files::replace(&folder.join(MANIFEST), text.as_bytes())?;
+        Ok(manifest)
+    }
+
     /// Which of [`Part::ALL`] it holds.
     pub fn parts(&self) -> [bool; 5] {
         Part::ALL.map(|p| self.items.iter().any(|i| i.part == p))
@@ -150,6 +176,8 @@ mod tests {
             system: Some("OS3.0.305.0.WMACNXM".into()),
             android: Some("16".into()),
             data_key: Some("00112233445566778899aabbccddeeff".into()),
+            name: Some("Before OS4".into()),
+            note: Some("Stock, rooted; the banking app still signed in".into()),
             items: vec![item(Part::Boot, "boot", 201_326_592), item(Part::Data, "data", 9_000_000_000), item(Part::Media, "media", 40_000_000_000)],
         };
         assert_eq!(Manifest::layout(&m.items), FORMAT);
@@ -182,5 +210,53 @@ mod tests {
         let e = Manifest::read(&at).unwrap_err();
         assert!(e.to_string().ends_with("is in layout 4, which this recovery does not read"), "{e:#}");
         std::fs::remove_dir_all(&at).unwrap();
+    }
+
+    /// A manifest as a recovery that knew no names wrote it, in the layout
+    /// this one writes.
+    const UNNAMED: &str = "format = 2\ndevice = \"ishtar\"\nmade = 1792561872\nslot = \"_b\"\nsystem = \"OS3.0.305.0.WMACNXM\"\nandroid = \"16\"\n\n[[items]]\npart = \"boot\"\nname = \"boot\"\nfiles = [\"boot.img.000\"]\nsize = 9\nstored = 9\ncompressed = false\nsha256 = \"ab\"\n";
+
+    #[test]
+    fn a_backup_made_before_backups_had_names_reads_as_one_with_none() {
+        let at = std::env::temp_dir().join(format!("skyward-manifest-unnamed-{}", std::process::id()));
+        std::fs::create_dir_all(&at).unwrap();
+        std::fs::write(at.join(MANIFEST), UNNAMED).unwrap();
+        let m = Manifest::read(&at).unwrap();
+        assert_eq!((m.name, m.note), (None, None));
+        assert_eq!((m.format, m.made, m.items[0].name.as_str()), (FORMAT, 1_792_561_872, "boot"), "a part's own name is not the backup's");
+        std::fs::remove_dir_all(&at).unwrap();
+    }
+
+    #[test]
+    fn a_backup_is_called_anew_where_it_is_and_keeps_all_else() {
+        let at = std::env::temp_dir().join(format!("skyward-manifest-called-{}", std::process::id()));
+        std::fs::create_dir_all(&at).unwrap();
+        std::fs::write(at.join(MANIFEST), UNNAMED).unwrap();
+        let unnamed = Manifest::read(&at).unwrap();
+        let called = Manifest::call(&at, Some("  Before   OS4 "), Some("Stock,\nrooted")).unwrap();
+        assert_eq!((called.name.as_deref(), called.note.as_deref()), (Some("Before OS4"), Some("Stock, rooted")), "each on one line");
+        assert_eq!(Manifest::read(&at).unwrap(), called);
+        assert_eq!(Manifest { name: None, note: None, ..called }, unnamed, "nothing else of it changes");
+        let names: Vec<_> = std::fs::read_dir(&at).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(names, [MANIFEST], "nothing is left beside the manifest");
+        // The name changes and the note goes.
+        let called = Manifest::call(&at, Some("Daily"), Some(" ")).unwrap();
+        assert_eq!((called.name.as_deref(), called.note), (Some("Daily"), None));
+        let text = std::fs::read_to_string(at.join(MANIFEST)).unwrap();
+        assert!(text.contains("\nname = \"Daily\"\n") && !text.contains("note"), "{text}");
+        // With neither it reads as one never called anything.
+        assert_eq!(Manifest::call(&at, None, None).unwrap(), unnamed);
+        assert_eq!(Manifest::read(&at).unwrap(), unnamed);
+        std::fs::remove_file(at.join(MANIFEST)).unwrap();
+        assert!(Manifest::call(&at, Some("x"), None).is_err(), "a folder with no manifest holds no backup to call anything");
+        std::fs::remove_dir_all(&at).unwrap();
+    }
+
+    #[test]
+    fn a_name_is_kept_on_one_line_without_the_spaces_around_it() {
+        assert_eq!(label("  Before OS4  ").as_deref(), Some("Before OS4"));
+        assert_eq!(label("two\nlines\tand  spaces").as_deref(), Some("two lines and spaces"));
+        assert_eq!(label("升级前").as_deref(), Some("升级前"));
+        assert_eq!((label(""), label(" \n ")), (None, None));
     }
 }

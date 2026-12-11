@@ -973,6 +973,13 @@ verify = "完成后校验"
 verify_note = "确认备份文件完整"
 note = "备份将保存在 Skyward/backups 文件夹中，以开始备份的时间命名。"
 
+[backup.naming]
+title = "名称和备注"
+name = "名称"
+note = "备注"
+unset = "未填写"
+how = "名称和备注均可留空，未填写名称的备份按备份时间显示。备份的文件夹始终以开始备份的时间命名。点击「完成」保存。"
+
 [backup.left_out]
 title = "未包含在备份中"
 no_key = "每次开机重新加密"

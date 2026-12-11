@@ -184,7 +184,8 @@ impl App {
                 let row = hit
                     .filter(|&(a, r)| self.frame.as_ref().is_some_and(|fr| fr.hits.contains(&Hit { rect: r, action: a })))
                     .filter(|&(a, r)| {
-                        row_wide(&t, r) && !matches!(a, Action::Open(Screen::Search) | Action::Confirm(_) | Action::TypeInto(_) | Action::Edit(_))
+                        row_wide(&t, r)
+                            && !matches!(a, Action::Open(Screen::Search) | Action::Confirm(_) | Action::TypeInto(_) | Action::TypeIntoBackup(_) | Action::Edit(_))
                     })
                     .map(|(_, r)| r);
                 self.drag = match hit {

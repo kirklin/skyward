@@ -1,5 +1,5 @@
 use crate::app::{
-    Action, BackupAt, BackupEnd, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
+    Action, BackupAt, BackupEnd, BackupField, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
     FileOp, FileTask, Fold, Folder, Frame, FsAction, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, Keys, LeftOut, LeftOutWhy, Log,
     Menu, Missing, Pick, Place, Region, Rows,
     Screen, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, Target, UsbDrive, UsbLink, Wipe,
@@ -80,6 +80,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::Backup => backup(cx),
         Screen::Restore => restore(cx),
         Screen::RestoreBackup => restore_backup(cx),
+        Screen::BackupName => backup_name(cx),
         Screen::BackupJob => backup_job(cx),
         Screen::Advanced => advanced(cx),
         Screen::Files => files(cx),
@@ -1692,7 +1693,8 @@ pub fn backup(cx: &Ctx) -> Frame {
         Row::new(place_name(l, Place::UsbDrive)).subtitle(usb).trail(Trail::Check(s.backup_to == Place::UsbDrive)),
     ]);
     out.extend(hits(&places.rows, &[Action::BackupTo(Place::Storage), Action::BackupTo(Place::UsbDrive)]));
-    let y = widgets::section(&mut c, t, f, places.bottom, l.pick(texts::common::OPTIONS));
+    let named = name_rows(&mut c, cx, places.bottom, s.backup_name.as_deref(), s.backup_note.as_deref(), &mut out);
+    let y = widgets::section(&mut c, t, f, named, l.pick(texts::common::OPTIONS));
     let options = widgets::list(&mut c, t, f, y, &[
         Row::new(l.pick(texts::backup::COMPRESS)).subtitle(l.pick(texts::backup::COMPRESS_NOTE)).trail(Trail::Switch(s.compress)),
         Row::new(l.pick(texts::backup::VERIFY)).subtitle(l.pick(texts::backup::VERIFY_NOTE)).trail(Trail::Switch(s.verify)),
@@ -1705,8 +1707,49 @@ pub fn backup(cx: &Ctx) -> Frame {
     Frame::new(t, fit(c, t, track.y + track.h), out, l.pick(texts::page::BACKUP), top)
 }
 
-/// The backups found, newest first, to restore one; those that cannot be
-/// read are listed after them, to be deleted.
+/// A backup's name and note under their heading from `y`, each a row that
+/// opens the page they are typed on: what was typed, or that nothing was.
+/// Returns where the rows end.
+fn name_rows(c: &mut Canvas, cx: &Ctx, y: f32, name: Option<&str>, note: Option<&str>, out: &mut Vec<Hit>) -> f32 {
+    let (t, f, l) = (cx.t, cx.f, cx.state.lang);
+    use texts::backup::naming as said;
+    let y = widgets::section(c, t, f, y, l.pick(said::TITLE));
+    let unset = l.pick(said::UNSET);
+    let rows = [Row::new(l.pick(said::NAME)).subtitle(name.unwrap_or(unset)), Row::new(l.pick(said::NOTE)).subtitle(note.unwrap_or(unset))];
+    let list = widgets::list(c, t, f, y, &rows);
+    out.extend(hits(&list.rows, &[Action::NameBackup(BackupField::Name), Action::NameBackup(BackupField::Note)]));
+    list.bottom
+}
+
+/// A backup's name and note as they are typed, each in a field of its own
+/// under its heading, and the keyboard, which types into the field
+/// touched.
+pub fn backup_name(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let m = &t.m;
+    let naming = s.naming.as_ref().expect("the page names a backup");
+    use texts::backup::naming as said;
+    let mut c = page(cx);
+    let mut out = Vec::new();
+    let top = m.content_top;
+    let field = |y: f32| Rect::new(m.margin, y, m.w as f32 - m.margin * 2.0, m.dp(56.0));
+    let y = widgets::section_first(&mut c, t, f, top, l.pick(said::NAME));
+    let (below, mut caret) = widgets::text_field(&mut c, t, f, y, &naming.name);
+    out.push(Hit { rect: field(y), action: Action::TypeIntoBackup(BackupField::Name) });
+    let y = widgets::section(&mut c, t, f, below, l.pick(said::NOTE));
+    let (below, typed) = widgets::text_field(&mut c, t, f, y, &naming.note);
+    out.push(Hit { rect: field(y), action: Action::TypeIntoBackup(BackupField::Note) });
+    if naming.field == BackupField::Note {
+        caret = typed;
+    }
+    widgets::footnote(&mut c, t, f, below, l.pick(said::HOW));
+    keyboard_hits(&mut c, t, f, s, l.pick(texts::common::DONE), &mut out);
+    Frame { caret: Some(caret), ..Frame::new(t, c, out, l.pick(said::TITLE), top) }
+}
+
+/// The backups found, newest first, to restore one, each by its name or,
+/// with none, by when it was made; those that cannot be read are listed
+/// after them, to be deleted.
 pub fn restore(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let mut c = long_page(cx);
@@ -1720,7 +1763,7 @@ pub fn restore(cx: &Ctx) -> Frame {
             .backups
             .iter()
             .map(|b| match &b.held {
-                Ok(h) => (fmt::datetime(l, h.made, s.zone()), format!("{} · {} · {}", fmt::parts(l, &h.parts), fmt::bytes(h.size), place_name(l, b.place))),
+                Ok(h) => fmt::backup_row(l, h, place_name(l, b.place), s.zone()),
                 Err(_) => (b.name.clone(), format!("{} · {}", l.pick(texts::common::UNREADABLE), place_name(l, b.place))),
             })
             .collect();
@@ -1762,6 +1805,7 @@ pub fn restore_backup(cx: &Ctx) -> Frame {
                 facts.push((l.pick(texts::slot::TITLE), slot.letter().to_string()));
             }
             let y = widgets::info_card(&mut c, t, f, top, &facts);
+            let y = name_rows(&mut c, cx, y, held.name.as_deref(), held.note.as_deref(), &mut out);
             if held.device != i.codename {
                 widgets::footnote(&mut c, t, f, y, &texts::backup::refused::other_phone(l, &held.device))
             } else {

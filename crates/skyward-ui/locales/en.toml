@@ -1135,6 +1135,13 @@ note = "Backups go in the Skyward/backups folder, named by when they began."
 
 # What a backup left out as it could not be read: the heading, and why,
 # over the paths.
+[backup.naming]
+title = "Name and note"
+name = "Name"
+note = "Note"
+unset = "Not set"
+how = "Both can be left empty: a backup with no name is listed by when it was made. Its folder is named by when it began either way. Tap Done to save them."
+
 [backup.left_out]
 title = "Not in this backup"
 no_key = "Encrypted anew at each start"

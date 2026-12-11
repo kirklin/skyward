@@ -527,6 +527,8 @@ fn backups_at(place: Place) -> Result<Vec<BackupEntry>> {
 fn held(m: &skyward_backup::Manifest) -> Held {
     Held {
         made: m.made,
+        name: m.name.as_deref().and_then(skyward_backup::label),
+        note: m.note.as_deref().and_then(skyward_backup::label),
         size: m.size(),
         parts: m.parts(),
         device: m.device.clone(),
@@ -551,20 +553,34 @@ fn find_backups(app: &mut App, storage: bool, usb: bool, now: u64) {
     app.set_backups(found);
 }
 
-/// Delete the backup in `folder` of `place`; a USB drive, shown read-only,
-/// is made writable for it and read-only again after.
-fn delete_backup(place: Place, folder: &Path) -> Result<()> {
+/// Change the backups kept in `place` as `change` does; a USB drive, shown
+/// read-only, is made writable for it and read-only again after.
+fn change_backups(place: Place, change: impl FnOnce() -> Result<()>) -> Result<()> {
     let drive = Path::new(USB_DRIVE);
     if place == Place::UsbDrive {
         skyward_block::mount::remount_writable(drive, true)?;
     }
-    let deleted = fs::remove_dir_all(folder).with_context(|| format!("delete {}", folder.display()));
+    let changed = change();
     if place == Place::UsbDrive {
         let read_only = skyward_block::mount::remount_writable(drive, false);
-        deleted?;
+        changed?;
         return read_only;
     }
-    deleted
+    changed
+}
+
+/// Delete the backup in `folder` of `place`.
+fn delete_backup(place: Place, folder: &Path) -> Result<()> {
+    change_backups(place, || fs::remove_dir_all(folder).with_context(|| format!("delete {}", folder.display())))
+}
+
+/// Call the backup in `folder` of `place` `name` and note `note` of it,
+/// either none for a backup with none. Its folder keeps its name.
+fn name_backup(place: Place, folder: &Path, name: Option<&str>, note: Option<&str>) -> Result<()> {
+    change_backups(place, || {
+        let manifest = skyward_backup::Manifest::call(folder, name, note)?;
+        skyward_sys::kmsg(&format!("the backup in {} is called {:?}, with the note {:?}", folder.display(), manifest.name, manifest.note))
+    })
 }
 
 /// What a backup left out as it did not read, as the pages tell it.
@@ -2864,12 +2880,16 @@ impl Pages<'_> {
             // Partitions that cannot be read are the page's to say.
             Effect::ReadFilesystems => self.app.set_filesystems(read_filesystems().map_err(|e| format!("{e:#}"))),
             Effect::Filesystem { name, action } => self.filesystem(&name, action, now)?,
-            Effect::Backup { parts, place, compress, verify } => self.back_up(parts, place, compress, verify, now)?,
+            Effect::Backup { parts, place, compress, verify, name, note } => self.back_up(parts, place, compress, verify, (name, note), now)?,
             Effect::Restore { place, name, parts } => self.restore(place, &name, parts, now)?,
             Effect::FindBackups { storage, usb } => find_backups(&mut self.app, storage, usb, now),
             Effect::DeleteBackup { place, name } => {
                 let deleted = delete_backup(place, &backups_in(place).join(&name)).map_err(|e| format!("{e:#}"));
                 return Ok(self.app.backup_deleted(deleted, now));
+            }
+            Effect::NameBackup { place, folder, name, note } => {
+                let named = name_backup(place, &backups_in(place).join(&folder), name.as_deref(), note.as_deref()).map_err(|e| format!("{e:#}"));
+                self.app.backup_named(named, now);
             }
             Effect::StopBackup => self.backuper.as_ref().context("there is no backup or restore to stop")?.stop(),
             Effect::ReadUpdate => {
@@ -3211,9 +3231,10 @@ impl Pages<'_> {
         Ok(())
     }
 
-    /// Back the parts chosen up into `place`. An install still stopping may
+    /// Back the parts chosen up into `place`, the backup called and noted
+    /// as `called` gives its name and note. An install still stopping may
     /// yet write; a backup waits for it.
-    fn back_up(&mut self, parts: [bool; 5], place: Place, compress: bool, verify: bool, now: u64) -> Result<()> {
+    fn back_up(&mut self, parts: [bool; 5], place: Place, compress: bool, verify: bool, called: (Option<String>, Option<String>), now: u64) -> Result<()> {
         ensure!(self.backuper.is_none(), "a backup or restore is under way already");
         if self.installer.is_some() {
             self.app.report(self.app.state.lang.pick(INSTALL_UNFINISHED), now);
@@ -3229,9 +3250,12 @@ impl Pages<'_> {
             }
         };
         let made = unix_now()?;
+        let (name, note) = called;
         let task = backup::BackupTask {
             parts,
             stamp: skyward_ui::fmt::stamp(made, self.app.state.zone()),
+            name,
+            note,
             into,
             ownership,
             compress,

@@ -14,9 +14,9 @@ use skyward_net::supplicant::Security;
 use skyward_net::wlan::{Bands, Joined, Link, Network, Power, Stage as Joining, Traffic, Wlan};
 use skyward_systems::{Named, Other, Overview, Who};
 use skyward_ui::app::{
-    Action, Adding, App, Asked, BackupAt, BackupEnd, BackupEntry, BackupJob, BackupRefusal, Choice, Clip, Damage, Data, DownloadEnd,
+    Action, Adding, App, Asked, BackupAt, BackupEnd, BackupEntry, BackupField, BackupJob, BackupRefusal, Choice, Clip, Damage, Data, DownloadEnd,
     DownloadJob, EraseStop, Field, FileKind, FileOp, FileRow, FileTask, FolderRefused, FsAction, FsRow, Have, Held, Install, ItemEnd, JobEnd,
-    Key, Keys, LeftOut, LeftOutWhy, LogSources, Missing, MountFailure, MountRow, Part, PartKind, PartStop, Pick, Place, Region, Screen,
+    Key, Keys, LeftOut, LeftOutWhy, LogSources, Missing, MountFailure, MountRow, Naming, Part, PartKind, PartStop, Pick, Place, Region, Screen,
     SkywardEnd, SkywardJob, SkywardStage, Source, State,
     SystemChoice, SystemsWork, Target, TermEnd, Touch, UsbDrive, UsbLink, SCREEN_OFF, TARGETS, listed,
 };
@@ -488,8 +488,15 @@ fn main() -> Result<()> {
     // The pages the remaining features open, each with what it would show.
     let made = |place, made, size, parts, system: &str| {
         let device = cfg.device.codename.clone();
-        let held = Held { made, size, parts, device, system: Some(system.into()), slot: Some(Slot::B), left_out: Vec::new() };
+        let held = Held { made, name: None, note: None, size, parts, device, system: Some(system.into()), slot: Some(Slot::B), left_out: Vec::new() };
         BackupEntry { place, name: fmt::stamp(made, State::default().zone()), held: Ok(held) }
+    };
+    // The same backup as its user called it, with what was noted of it.
+    let called = |mut entry: BackupEntry, name: &str, note: Option<&str>| {
+        let held = entry.held.as_mut().expect("a backup made here reads");
+        held.name = Some(name.into());
+        held.note = note.map(String::from);
+        entry
     };
     // What a backup left out: folders the system encrypts anew at each
     // start, a file that went while it was read, and one that did not read.
@@ -519,6 +526,28 @@ fn main() -> Result<()> {
             held: Err("read /sdcard/Skyward/backups/20261020-221500/backup.toml: No such file or directory (os error 2)".into()),
         },
     ];
+    // Backups called something: in a word or two, at a length that takes
+    // more than one line, and in one word longer than a line; one with a
+    // long note; and one called nothing among them.
+    let long_note = "Stock OS4.0.4.0 with Magisk 28.1 and the LSPosed modules still on. The banking apps are signed in and the authenticator is not moved yet, so restore data and internal storage together.";
+    let named = vec![
+        called(made(Place::Storage, 1_792_348_260, 58_214_000_000, [true; 5], "OS4.0.4.0.XPACNXM"), "Before OS4", Some(long_note)),
+        called(
+            made(Place::Storage, 1_792_200_000, 9_480_000_000, [true, true, false, false, true], "OS4.0.4.0.XPACNXM"),
+            "Stock boot and system before trying the custom kernel and the camera patch from the forum",
+            None,
+        ),
+        called(
+            made(Place::UsbDrive, 1_792_100_000, 141_000_000, [true, false, false, false, false], "OS4.0.3.0.XPACNXM"),
+            "boot_init_boot_vendor_boot_dtbo_vbmeta_recovery_OS4.0.3.0.XPACNXM_untouched",
+            Some("rooted"),
+        ),
+        made(Place::UsbDrive, 1_791_830_000, 141_000_000, [true, false, false, false, false], "OS4.0.3.0.XPACNXM"),
+    ];
+    let naming = |app: &mut App, of: Option<&BackupEntry>, name: &str, note: &str, field| {
+        app.state.restore = of.map(|entry| (entry.clone(), [true; 5]));
+        app.state.naming = Some(Naming { of: of.map(|entry| (entry.place, entry.name.clone())), name: name.into(), note: note.into(), field });
+    };
     // What a backup of the slot's partitions and the baseband goes through.
     let plan = || -> Vec<(String, u64)> {
         [
@@ -590,7 +619,7 @@ fn main() -> Result<()> {
     let adding = |app: &mut App, name: &str, security: Security, field: Field, choosing: bool| {
         app.state.adding = Some(Adding { name: name.into(), security, field, choosing });
     };
-    let pages: [PageShot; 219] = [
+    let pages: [PageShot; 226] = [
         ("11-install-light-locked", Screen::Install, false, &|app| {
             app.state.data = Data::Locked { user: 0, keys: Keys::Digits, checking: false };
         }),
@@ -707,6 +736,22 @@ fn main() -> Result<()> {
         }),
         ("48-restore-backup-light-left-out", Screen::RestoreBackup, false, &|app| {
             app.state.restore = Some((partial.clone(), [true, true, true, true, false]));
+        }),
+        ("250-backup-light-named", Screen::Backup, false, &|app| {
+            app.state.backup_name = Some("Before OS4".into());
+            app.state.backup_note = Some(long_note.into());
+        }),
+        ("251-restore-light-named", Screen::Restore, false, &|app| app.set_backups(named.clone())),
+        ("252-restore-backup-light-named", Screen::RestoreBackup, false, &|app| {
+            app.state.restore = Some((named[0].clone(), [true; 5]));
+        }),
+        ("253-restore-backup-dark-long-name", Screen::RestoreBackup, true, &|app| {
+            app.state.restore = Some((named[2].clone(), [true, false, false, false, false]));
+        }),
+        ("254-backup-name-light-unnamed", Screen::BackupName, false, &|app| naming(app, None, "", "", BackupField::Name)),
+        ("255-backup-name-dark", Screen::BackupName, true, &|app| naming(app, None, "Before OS4", "rooted", BackupField::Name)),
+        ("256-backup-name-light-long-note", Screen::BackupName, false, &|app| {
+            naming(app, Some(&named[0]), "Before OS4", long_note, BackupField::Note)
         }),
         ("100-backup-job-light-measuring", Screen::BackupJob, false, &|app| app.state.backup_job = job(false, Vec::new(), None, None)),
         ("101-backup-job-light", Screen::BackupJob, false, &|app| {

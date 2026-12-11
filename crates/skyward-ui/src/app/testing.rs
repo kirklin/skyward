@@ -244,12 +244,16 @@ pub(super) fn light_on(app: &mut App, f: &Fonts, i: &DeviceInfo, stop: Stop) {
 
 /// Drag the knob of a swipe-to-confirm track all the way across.
 pub(super) fn swipe(app: &mut App, f: &Fonts, i: &DeviceInfo, which: Confirm) -> Vec<Effect> {
+    swipe_at(app, f, i, which, 0)
+}
+
+pub(super) fn swipe_at(app: &mut App, f: &Fonts, i: &DeviceInfo, which: Confirm, now: u64) -> Vec<Effect> {
     let track = app.frame(f, i).hits.iter().find(|h| h.action == Action::Confirm(which)).expect("the track is on the page").rect;
     let y = track.centre().1 - app.top().1;
-    let mut fx = app.touch(Touch::Down(0, track.x + track.h / 2.0, y), f, 0);
-    fx.extend(app.touch(Touch::Move(0, track.x + track.w / 2.0, y), f, 0));
-    fx.extend(app.touch(Touch::Move(0, track.x + track.w, y), f, 0));
-    fx.extend(app.touch(Touch::Up(0), f, 0));
+    let mut fx = app.touch(Touch::Down(0, track.x + track.h / 2.0, y), f, now);
+    fx.extend(app.touch(Touch::Move(0, track.x + track.w / 2.0, y), f, now));
+    fx.extend(app.touch(Touch::Move(0, track.x + track.w, y), f, now));
+    fx.extend(app.touch(Touch::Up(0), f, now));
     fx
 }
 

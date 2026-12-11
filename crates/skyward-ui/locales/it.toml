@@ -961,6 +961,7 @@ overwrites = "Il ripristino sovrascrive con il backup il contenuto attuale delle
 data_note = "La partizione data riottiene app e relativi dati, account e impostazioni, con la cartella Android della memoria interna, mentre i tuoi file nella memoria interna, blocco schermo e impronte restano come sono. Se dopo il backup la partizione data è stata ricreata, come avviene con un ripristino di fabbrica, dovrai accedere di nuovo ad alcune app."
 media_note = "La memoria interna riottiene i file del backup: i file con lo stesso nome vengono sostituiti, gli altri restano come sono."
 other_version = "Questo backup proviene da {was}, mentre questo telefono usa {now}. Ripristinare solo una tra le partizioni di avvio e quelle di sistema potrebbe impedire l'avvio del telefono."
+other_slot = "Questo backup è stato creato dallo slot {was}. Le sue partizioni di avvio e di sistema vengono scritte nello slot {now}, quello che questo telefono usa ora."
 delete = "Elimina backup"
 ask_delete = "Eliminare questo backup? Non potrà essere recuperato."
 

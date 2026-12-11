@@ -961,6 +961,7 @@ overwrites = "Restaurar grava o backup por cima do conteúdo atual das partes es
 data_note = "A partição data recupera seus apps e os dados deles, contas e configurações, com a pasta Android do armazenamento interno; seus arquivos no armazenamento interno, o bloqueio de tela e as impressões digitais ficam como estão. Se a partição data foi recriada depois do backup, como faz uma redefinição de fábrica, será preciso entrar de novo em alguns apps."
 media_note = "O armazenamento interno recupera os arquivos do backup: arquivos com o mesmo nome são substituídos e os outros ficam como estão."
 other_version = "Este backup é de {was}, e este telefone usa {now}. Restaurar só as partições de boot ou só as do sistema pode impedir o telefone de iniciar."
+other_slot = "Este backup foi criado a partir do slot {was}. As partições de boot e do sistema dele são gravadas no slot {now}, o que este telefone usa agora."
 delete = "Excluir backup"
 ask_delete = "Excluir este backup? Ele não poderá ser recuperado."
 

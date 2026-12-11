@@ -953,6 +953,7 @@ overwrites = "Geri yükleme, seçilen kısımların şu anki içeriğinin üzeri
 data_note = "Yedekteki uygulamalar ve verileri, hesaplar ve ayarlar, dahili depolamadaki Android klasörüyle birlikte data bölümüne geri yüklenir; dahili depolamadaki kendi dosyalarınız, ekran kilidi ve parmak izleri olduğu gibi kalır. data bölümü yedekten sonra, fabrika ayarlarına sıfırlamada olduğu gibi yeniden oluşturulduysa bazı uygulamalarda yeniden oturum açmanız gerekir."
 media_note = "Yedekteki dosyalar dahili depolamaya geri yüklenir: aynı adlı dosyaların üzerine yazılır, diğer dosyalar olduğu gibi kalır."
 other_version = "Bu yedek {was} sürümünden alınmış, bu telefonda ise {now} çalışıyor. Önyükleme ve sistem bölümlerinden yalnızca birini geri yüklemek telefonun açılmasını engelleyebilir."
+other_slot = "Bu yedek {was} slotundan alınmış. Yedekteki önyükleme ve sistem bölümleri, bu telefonun şu anda çalıştığı {now} slotuna yazılır."
 delete = "Yedeği sil"
 ask_delete = "Bu yedek silinsin mi? Geri getirilemez."
 

@@ -961,6 +961,7 @@ overwrites = "La restauration remplace le contenu actuel des parties choisies pa
 data_note = "La partition data retrouve ses applications et leurs données, ses comptes et ses paramètres, avec le dossier Android du stockage interne\u00A0; vos fichiers du stockage interne, le verrouillage de l’écran et les empreintes digitales restent inchangés. Si la partition data a été recréée après la sauvegarde, comme lors d’une réinitialisation d’usine, il faudra vous reconnecter à certaines applications."
 media_note = "Le stockage interne retrouve les fichiers de la sauvegarde. Les fichiers de même nom sont remplacés, les autres restent inchangés."
 other_version = "Cette sauvegarde provient de {was}, et ce téléphone exécute {now}. Ne restaurer que les partitions de démarrage ou que les partitions système peut empêcher le téléphone de démarrer."
+other_slot = "Cette sauvegarde a été créée depuis le slot {was}. Ses partitions de démarrage et ses partitions système sont écrites dans le slot {now}, celui que ce téléphone utilise actuellement."
 delete = "Supprimer la sauvegarde"
 ask_delete = "Supprimer cette sauvegarde\u00A0? Elle sera irrécupérable."
 

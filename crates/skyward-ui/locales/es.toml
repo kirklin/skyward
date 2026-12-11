@@ -961,6 +961,7 @@ overwrites = "Al restaurar, la copia de seguridad se escribe sobre lo que contie
 data_note = "La partición data recupera sus aplicaciones y sus datos, cuentas y ajustes, con la carpeta Android del almacenamiento interno; tus archivos del almacenamiento interno, el bloqueo de pantalla y las huellas digitales quedan como están. Si la partición data se creó de nuevo después de la copia, como ocurre al restablecer de fábrica, habrá que volver a iniciar sesión en algunas aplicaciones."
 media_note = "El almacenamiento interno recupera los archivos de la copia: los archivos con el mismo nombre se reemplazan y los demás quedan como están."
 other_version = "Esta copia de seguridad es de {was}, y este teléfono usa {now}. Restaurar solo las particiones de arranque o solo las del sistema puede impedir que el teléfono arranque."
+other_slot = "Esta copia de seguridad se creó desde la ranura {was}. Sus particiones de arranque y del sistema se escriben en la ranura {now}, la que este teléfono usa ahora."
 delete = "Eliminar copia"
 ask_delete = "¿Eliminar esta copia de seguridad? No se podrá recuperar."
 

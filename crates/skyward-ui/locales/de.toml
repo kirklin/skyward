@@ -953,6 +953,7 @@ overwrites = "Die Wiederherstellung überschreibt den jetzigen Inhalt der gewäh
 data_note = "Die data-Partition bekommt ihre Apps und deren Daten, Konten und Einstellungen zurück, mit dem Android-Ordner des internen Speichers; deine Dateien im internen Speicher, Displaysperre und Fingerabdrücke bleiben, wie sie sind. Wurde die data-Partition nach der Sicherung neu angelegt, wie bei einem Werksreset, musst du dich in manchen Apps neu anmelden."
 media_note = "Der interne Speicher bekommt die Dateien der Sicherung zurück: Dateien mit gleichem Namen werden ersetzt, die anderen bleiben, wie sie sind."
 other_version = "Diese Sicherung stammt von {was}, auf diesem Telefon läuft {now}. Wird nur eines von beiden wiederhergestellt, die Boot-Partitionen oder die Systempartitionen, startet das Telefon vielleicht nicht mehr."
+other_slot = "Diese Sicherung stammt von Slot {was}. Ihre Boot- und Systempartitionen werden in Slot {now} geschrieben, von dem dieses Telefon jetzt läuft."
 delete = "Sicherung löschen"
 ask_delete = "Diese Sicherung löschen? Das lässt sich nicht rückgängig machen."
 

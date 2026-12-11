@@ -1633,6 +1633,14 @@ pub fn restore_backup(cx: &Ctx) -> Frame {
                 if chosen[MEDIA_PART] {
                     y = widgets::footnote(&mut c, t, f, y, l.pick(texts::restore::MEDIA_NOTE));
                 }
+                // The partitions go to the slot the phone runs from, which
+                // a backup made from the other slot says.
+                if let (Some(was), Some(now)) = (held.slot, i.slot)
+                    && was != now
+                    && (chosen[0] || chosen[1])
+                {
+                    y = widgets::footnote(&mut c, t, f, y, &texts::restore::other_slot(l, was.letter(), now.letter()));
+                }
                 // The boot partitions' vbmeta checks the system's: one of
                 // another version without the other may not start.
                 if let (Some(was), Some(now)) = (&held.system, &i.os_version)

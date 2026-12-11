@@ -945,6 +945,7 @@ overwrites = "Pemulihan menimpa isi bagian yang dipilih dengan isi cadangan."
 data_note = "Aplikasi beserta datanya, akun, dan setelan di partisi data dikembalikan, termasuk folder Android di penyimpanan internal, sedangkan file Anda di penyimpanan internal, kunci layar, dan sidik jari tetap seperti semula. Jika partisi data dibuat ulang setelah pencadangan, seperti pada reset pabrik, Anda perlu login lagi di beberapa aplikasi."
 media_note = "File dalam cadangan dikembalikan ke penyimpanan internal: file dengan nama yang sama diganti, dan file lainnya tetap seperti semula."
 other_version = "Cadangan ini berasal dari {was}, sedangkan ponsel ini menjalankan {now}. Memulihkan hanya salah satu dari partisi boot dan partisi sistem dapat membuat ponsel tidak dapat booting."
+other_slot = "Cadangan ini dibuat dari slot {was}. Partisi boot dan partisi sistemnya ditulis ke slot {now}, slot tempat ponsel ini berjalan sekarang."
 delete = "Hapus cadangan"
 ask_delete = "Hapus cadangan ini? Yang dihapus tidak dapat dikembalikan."
 

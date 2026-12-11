@@ -969,6 +969,7 @@ overwrites = "Przywracanie nadpisuje kopią zapasową obecną zawartość wybran
 data_note = "Partycja data odzyskuje aplikacje i ich dane, konta i ustawienia, razem z folderem Android w pamięci wewnętrznej, a twoje pliki w pamięci wewnętrznej, blokada ekranu i odciski palców pozostają bez zmian. Jeśli po utworzeniu kopii partycja data została utworzona na nowo, jak przy przywróceniu ustawień fabrycznych, w niektórych aplikacjach trzeba będzie zalogować się ponownie."
 media_note = "Pamięć wewnętrzna odzyskuje pliki z kopii zapasowej: pliki o tych samych nazwach są zastępowane, a pozostałe zostają bez zmian."
 other_version = "Ta kopia zapasowa pochodzi z wersji {was}, a na tym telefonie działa {now}. Przywrócenie tylko partycji rozruchowych albo tylko systemowych może uniemożliwić uruchomienie telefonu."
+other_slot = "Ta kopia zapasowa pochodzi ze slotu {was}. Jej partycje rozruchowe i systemowe są zapisywane w slocie {now}, z którego telefon działa teraz."
 delete = "Usuń kopię zapasową"
 ask_delete = "Usunąć tę kopię zapasową? Nie da się jej odzyskać."
 

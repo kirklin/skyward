@@ -1079,6 +1079,7 @@ overwrites = "Restoring writes the backup over what the parts chosen hold now."
 data_note = "The data partition gets its apps and their data, accounts and settings back, with internal storage's Android folder; your own files in internal storage, the screen lock and fingerprints stay as they are. If the data partition was made anew after the backup, as a factory reset does, some apps need signing in to again."
 media_note = "Internal storage gets the backup's files back: a file of the same name is replaced, and the others stay as they are."
 other_version = "This backup is from {was}, and this phone runs {now}. Restoring only one of the boot and system partitions may keep the phone from starting."
+other_slot = "This backup was made from slot {was}. Its boot and system partitions are written to slot {now}, the one this phone runs from now."
 delete = "Delete backup"
 ask_delete = "Delete this backup? It can't be brought back."
 

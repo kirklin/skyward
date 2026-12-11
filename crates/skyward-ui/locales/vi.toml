@@ -953,6 +953,7 @@ overwrites = "Khôi phục sẽ ghi bản sao lưu đè lên nội dung hiện c
 data_note = "Phân vùng data nhận lại ứng dụng và dữ liệu của ứng dụng, tài khoản và cài đặt, gồm cả thư mục Android trong bộ nhớ trong, còn các tệp của bạn trong bộ nhớ trong, khóa màn hình và vân tay được giữ nguyên. Nếu phân vùng data đã được tạo lại sau khi sao lưu, như khi đặt lại dữ liệu gốc, bạn cần đăng nhập lại vào một số ứng dụng."
 media_note = "Bộ nhớ trong nhận lại các tệp trong bản sao lưu: tệp trùng tên bị thay thế, các tệp khác được giữ nguyên."
 other_version = "Bản sao lưu này thuộc {was}, còn điện thoại này đang chạy {now}. Chỉ khôi phục một trong hai loại phân vùng khởi động và phân vùng hệ thống có thể khiến điện thoại không khởi động được."
+other_slot = "Bản sao lưu này được tạo từ khe {was}. Phân vùng khởi động và phân vùng hệ thống trong bản sao lưu sẽ được ghi vào khe {now}, khe mà điện thoại này đang chạy."
 delete = "Xóa bản sao lưu"
 ask_delete = "Xóa bản sao lưu này? Không thể lấy lại sau khi xóa."
 

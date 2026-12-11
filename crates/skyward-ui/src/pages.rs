@@ -1096,44 +1096,72 @@ pub fn installing(cx: &Ctx) -> Frame {
             let detail = texts::installing::size_and_holds(l, fmt::bytes(choice.size), &holds);
             let y = widgets::list(&mut c, t, f, top, &[standing(name, GREEN, Icon::Install, &detail)]).bottom;
             let y = widgets::section(&mut c, t, f, y, l.pick(texts::flash::PARTITION));
+            // Each partition shows the room it has. One the image does not
+            // fit in says so in place of what it is for, and is not there
+            // to choose.
+            let rooms: Vec<String> = choice.partitions.iter().map(|p| fmt::partition_room(l, p)).collect();
             let rows: Vec<Row> = choice
                 .partitions
                 .iter()
+                .zip(&rooms)
                 .enumerate()
-                .map(|(k, p)| Row::new(&p.name).subtitle(fmt::partition_role(l, p)).trail(Trail::Check(k == choice.partition)))
+                .map(|(k, (p, room))| match p.fits {
+                    true => Row::new(&p.target.name)
+                        .subtitle(fmt::partition_role(l, &p.target))
+                        .trail(Trail::CheckValue(room, Some(choice.partition == Some(k)))),
+                    false => Row::new(&p.target.name)
+                        .subtitle(fmt::partition_short(l, &p.target))
+                        .tint(t.pal.placeholder)
+                        .trail(Trail::CheckValue(room, None)),
+                })
                 .collect();
             let parts = widgets::list(&mut c, t, f, y, &rows);
-            let choose: Vec<Action> = (0..choice.partitions.len()).map(Action::FlashPartition).collect();
-            out.extend(hits(&parts.rows, &choose));
-            // A partition the phone has in each slot goes to the slots
-            // picked, and a logical one to the slot the phone runs from,
-            // which is shown with nothing to pick; super is in no slot.
-            let bottom = match choice.partitions[choice.partition].place {
-                FlashPlace::Slotted => {
-                    let y = widgets::section(&mut c, t, f, parts.bottom, l.pick(texts::slot::TITLE));
-                    let titles = Pick::ALL.map(|p| pick_title(l, p, i.slot));
-                    let rows: Vec<Row> =
-                        Pick::ALL.iter().zip(&titles).map(|(p, title)| Row::new(title).trail(Trail::Check(*p == choice.pick))).collect();
-                    let picks = widgets::list(&mut c, t, f, y, &rows);
-                    out.extend(hits(&picks.rows, &Pick::ALL.map(Action::FlashSlots)));
-                    picks.bottom
+            let fitting = parts.rows.iter().zip(&choice.partitions).enumerate().filter(|(_, (_, p))| p.fits);
+            out.extend(fitting.map(|(k, (&rect, _))| Hit { rect, action: Action::FlashPartition(k) }));
+            match choice.chosen() {
+                // The image fits in none of them, and there is nothing to
+                // agree to.
+                None => {
+                    let note = l.pick(match s.source {
+                        Source::Computer => texts::flash::NONE_FITS_ENDS_SIDELOAD,
+                        Source::Rescue => texts::flash::NONE_FITS_LEAVES_RESCUE,
+                        Source::File(_) | Source::Opened { .. } | Source::Asked { .. } => texts::flash::NONE_FITS,
+                    });
+                    widgets::footnote(&mut c, t, f, parts.bottom, note)
                 }
-                FlashPlace::Logical => {
-                    let y = widgets::section(&mut c, t, f, parts.bottom, l.pick(texts::slot::TITLE));
-                    let title = pick_title(l, Pick::Current, i.slot);
-                    widgets::list(&mut c, t, f, y, &[Row::new(&title).trail(Trail::Check(true))]).bottom
+                Some(chosen) => {
+                    // A partition the phone has in each slot goes to the
+                    // slots picked, and a logical one to the slot the phone
+                    // runs from, which is shown with nothing to pick; super
+                    // is in no slot.
+                    let bottom = match chosen.place {
+                        FlashPlace::Slotted => {
+                            let y = widgets::section(&mut c, t, f, parts.bottom, l.pick(texts::slot::TITLE));
+                            let titles = Pick::ALL.map(|p| pick_title(l, p, i.slot));
+                            let rows: Vec<Row> =
+                                Pick::ALL.iter().zip(&titles).map(|(p, title)| Row::new(title).trail(Trail::Check(*p == choice.pick))).collect();
+                            let picks = widgets::list(&mut c, t, f, y, &rows);
+                            out.extend(hits(&picks.rows, &Pick::ALL.map(Action::FlashSlots)));
+                            picks.bottom
+                        }
+                        FlashPlace::Logical => {
+                            let y = widgets::section(&mut c, t, f, parts.bottom, l.pick(texts::slot::TITLE));
+                            let title = pick_title(l, Pick::Current, i.slot);
+                            widgets::list(&mut c, t, f, y, &[Row::new(&title).trail(Trail::Check(true))]).bottom
+                        }
+                        FlashPlace::Single => parts.bottom,
+                    };
+                    let (label, danger) = confirm_label(Confirm::Flash, cx.state);
+                    let track = widgets::confirm(&mut c, t, f, bottom + t.m.dp(28.0), label, danger, s.confirm);
+                    out.push(Hit { rect: track, action: Action::Confirm(Confirm::Flash) });
+                    let note = l.pick(match s.source {
+                        Source::Computer => texts::flash::OVERWRITES_ENDS_SIDELOAD,
+                        Source::Rescue => texts::flash::OVERWRITES_LEAVES_RESCUE,
+                        Source::File(_) | Source::Opened { .. } | Source::Asked { .. } => texts::flash::OVERWRITES,
+                    });
+                    widgets::footnote(&mut c, t, f, track.y + track.h, note)
                 }
-                FlashPlace::Single => parts.bottom,
-            };
-            let (label, danger) = confirm_label(Confirm::Flash, cx.state);
-            let track = widgets::confirm(&mut c, t, f, bottom + t.m.dp(28.0), label, danger, s.confirm);
-            out.push(Hit { rect: track, action: Action::Confirm(Confirm::Flash) });
-            let note = l.pick(match s.source {
-                Source::Computer => texts::flash::OVERWRITES_ENDS_SIDELOAD,
-                Source::Rescue => texts::flash::OVERWRITES_LEAVES_RESCUE,
-                Source::File(_) | Source::Opened { .. } | Source::Asked { .. } => texts::flash::OVERWRITES,
-            });
-            widgets::footnote(&mut c, t, f, track.y + track.h, note)
+            }
         }
         Install::Confirming { version, wipe } => {
             use texts::installing::confirm;

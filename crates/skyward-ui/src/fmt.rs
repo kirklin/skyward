@@ -9,7 +9,7 @@ pub use jiff::tz::TimeZone;
 use jiff::Timestamp;
 use skyward_info::{Battery, Charge, Cpu, PatchLevel, Storage};
 use skyward_install::ota::Trouble;
-use skyward_install::{Failure, ImageKind, Place as FlashPlace, Ramdisk, Refusal, Target as FlashTarget};
+use skyward_install::{Candidate as FlashCandidate, Failure, ImageKind, Place as FlashPlace, Ramdisk, Refusal, Target as FlashTarget};
 use skyward_net::download::Failure as DownloadFailure;
 use skyward_net::reach::Reach;
 use skyward_net::release::Unanswered;
@@ -804,6 +804,24 @@ pub fn partition_role(l: Lang, partition: &FlashTarget) -> &'static str {
         (FlashPlace::Slotted, "vbmeta_system") => role::VBMETA_SYSTEM,
         (FlashPlace::Slotted, "vbmeta_vendor") => role::VBMETA_VENDOR,
         (FlashPlace::Slotted, _) => role::PARTITION,
+    })
+}
+
+/// The room a partition has for an image: `96.0MB`, and for a logical
+/// partition, which is made as large as its image, `最大 1.6GB`.
+pub fn partition_room(l: Lang, partition: &FlashCandidate) -> String {
+    let size = bytes(partition.capacity);
+    match partition.target.place {
+        FlashPlace::Logical => texts::flash::up_to(l, &size),
+        FlashPlace::Slotted | FlashPlace::Single => size,
+    }
+}
+
+/// Why an image does not fit in a partition.
+pub fn partition_short(l: Lang, partition: &FlashTarget) -> &'static str {
+    l.pick(match partition.place {
+        FlashPlace::Logical => texts::flash::NO_ROOM,
+        FlashPlace::Slotted | FlashPlace::Single => texts::flash::TOO_SMALL,
     })
 }
 

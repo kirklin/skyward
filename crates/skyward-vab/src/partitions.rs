@@ -256,6 +256,15 @@ pub fn slot_names(slot: Slot) -> Result<Vec<String>> {
     Ok(md.partitions.iter().filter_map(|p| p.name.strip_suffix(slot.suffix())).map(str::to_string).collect())
 }
 
+/// The logical partitions [`slot_names`] lists for the slot, each with the
+/// most bytes [`remake`] can make it hold: what it holds and what super has
+/// free, as far as its group may grow.
+pub fn slot_rooms(slot: Slot) -> Result<Vec<(String, u64)>> {
+    let md = skyward_lp::read(&super_device(), slot.number())?;
+    let named = md.partitions.iter().filter_map(|p| Some((p, p.name.strip_suffix(slot.suffix())?)));
+    named.map(|(p, base)| Ok((base.to_string(), md.room(&p.name)?))).collect()
+}
+
 /// A logical partition [`remake`] readied for an image, mapped writable as
 /// `device` and as large as the image.
 #[derive(Debug)]

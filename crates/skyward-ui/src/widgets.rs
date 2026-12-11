@@ -1442,6 +1442,10 @@ pub enum Trail<'a> {
     Switch(bool),
     Badge(&'a str),
     Check(bool),
+    /// A value in grey, then the check of a choice; its room left empty on
+    /// a row that is not there to choose, whose value stays in line with
+    /// the others.
+    CheckValue(&'a str, Option<bool>),
     /// A WLAN network's padlock, where joining it takes a password, and the
     /// round button that opens its details.
     Network { locked: bool },
@@ -1566,6 +1570,7 @@ fn layout(c: &Canvas, t: &Theme, f: &Fonts, r: &Row) -> Layout {
         Trail::Switch(_) => m.inner + m.switch_w + m.value_gap,
         Trail::Badge(_) => m.inner + m.badge_w + m.value_gap,
         Trail::Check(_) => m.inner + m.dp(24.0) + m.value_gap,
+        Trail::CheckValue(..) => m.inner + m.dp(24.0) + m.value_gap * 2.0,
         Trail::Network { locked } => {
             m.inner + m.dp(ROUND_D) + m.value_gap + if locked { m.dp(LOCK_GAP + LOCK_W) } else { 0.0 }
         }
@@ -1581,7 +1586,7 @@ fn layout(c: &Canvas, t: &Theme, f: &Fonts, r: &Row) -> Layout {
     // the rest, and no less than half the row, on as many lines as it
     // takes there.
     let (value_lines, value_w, value_max) = match r.trail {
-        Trail::Value(s) | Trail::Text(s) | Trail::Choice(s) => {
+        Trail::Value(s) | Trail::Text(s) | Trail::Choice(s) | Trail::CheckValue(s, _) => {
             let room = card_w - text_x - end;
             let narrowest = if one_line {
                 title_w
@@ -1690,6 +1695,12 @@ fn draw_row(c: &mut Canvas, t: &Theme, f: &Fonts, r: &Row, lay: &Layout, top: f3
             c.text_center(&f.badge, s, bx + bw / 2.0, cy, m.badge_px, t.pal.accent);
         }
         Trail::Check(on) => check_circle(c, t, right - m.inner - m.dp(12.0), cy, on),
+        Trail::CheckValue(_, check) => {
+            if let Some(on) = check {
+                check_circle(c, t, right - m.inner - m.dp(12.0), cy, on);
+            }
+            lay.draw_value(c, t, f, right - m.inner - m.dp(24.0) - m.value_gap, cy, tone.value);
+        }
         Trail::Network { locked } => {
             let round = round_button(t, Rect::new(card_x, top, right - card_x, lay.h));
             let (rcx, rcy, rr) = (round.x + round.w / 2.0, round.y + round.h / 2.0, round.w / 2.0);

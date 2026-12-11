@@ -131,8 +131,10 @@ impl App {
                 _ => self.say(l.pick(INSTALL_UNFINISHED), now),
             },
             Action::FlashPartition(k) => {
-                if let Install::Choosing(choice) = &mut self.state.install {
-                    choice.partition = k;
+                if let Install::Choosing(choice) = &mut self.state.install
+                    && choice.partitions[k].fits
+                {
+                    choice.partition = Some(k);
                     self.refresh();
                 }
             }
@@ -814,8 +816,9 @@ impl App {
                 }
             }
             Confirm::Flash => {
-                if let Install::Choosing(choice) = &self.state.install {
-                    let FlashTarget { name, place } = choice.partitions[choice.partition].clone();
+                if let Install::Choosing(choice) = &self.state.install
+                    && let Some(FlashTarget { name, place }) = choice.chosen().cloned()
+                {
                     fx.push(Effect::Flash { partition: name.clone(), place, pick: choice.pick });
                     self.state.install = Install::Flashing { partition: name, stage: None };
                     self.refresh();

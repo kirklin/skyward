@@ -22,7 +22,7 @@ mod ffs;
 #[cfg(target_os = "android")]
 mod run;
 
-pub use image::{Filesystem, ImageKind, Place, Ramdisk, Target};
+pub use image::{Candidate, Filesystem, ImageKind, Place, Ramdisk, Target};
 #[cfg(target_os = "android")]
 pub use run::{Detach, Installer};
 use skyward_info::{Battery, Charge};
@@ -112,8 +112,9 @@ pub enum Event {
     Overwriting,
     /// A partition image, held until [`Command::Flash`] says where it goes:
     /// the bytes it takes in a partition, and the partitions of this phone
-    /// it can go to, the likeliest first.
-    Image { kind: ImageKind, size: u64, partitions: Vec<Target> },
+    /// it can go to, the likeliest first, each with the room it has for the
+    /// image.
+    Image { kind: ImageKind, size: u64, partitions: Vec<Candidate> },
     /// A zip that installs itself by running the script inside it, held
     /// until [`Command::Install`]: a script may write over any partition,
     /// so it always waits.

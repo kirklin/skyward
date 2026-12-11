@@ -189,6 +189,46 @@ fn a_partition_takes_no_more_than_super_or_its_group_holds() {
 }
 
 #[test]
+fn the_room_a_partition_has_is_the_most_it_can_be_made_to_hold() {
+    let md = read(fixture(), 1).unwrap();
+    let free = (FREE.end - FREE.start) * 512;
+    // In a super whose regions begin on whole mebibytes, system_b shrunk
+    // ends 1608 sectors short of where the next may begin, and those are
+    // its alone to take.
+    let mut shrunk = md.clone();
+    shrunk.block_devices[0].alignment = 1_048_576;
+    shrunk.resize("system_b", 104_857_600).unwrap();
+    for md in [&md, &shrunk] {
+        for partition in &md.partitions {
+            let room = md.room(&partition.name).unwrap();
+            md.clone().resize(&partition.name, room).unwrap_or_else(|e| panic!("{} at its room of {room}: {e:#}", partition.name));
+            assert!(md.clone().resize(&partition.name, room + 1).is_err(), "{} takes a block more than its room of {room}", partition.name);
+        }
+    }
+    let held = md.partition("vendor_b").unwrap().bytes();
+    assert_eq!(md.room("vendor_b").unwrap(), held + free, "what it holds and the hole");
+    // vendor_dlkm_b ends where a region begins, and has the free regions.
+    let regions = shrunk.room("vendor_dlkm_b").unwrap() - shrunk.partition("vendor_dlkm_b").unwrap().bytes();
+    assert_eq!(shrunk.room("system_b").unwrap(), 104_857_600 + 1608 * 512 + regions);
+    assert!(md.room("no_such_b").is_err());
+
+    // A group that holds all it may leaves its partitions what they hold,
+    // and one that holds more than it may no less.
+    let mut full = md.clone();
+    let group = full.partition("vendor_b").unwrap().group;
+    let grouped: u64 = full.partitions.iter().filter(|p| p.group == group).map(|p| p.bytes()).sum();
+    let held = full.partition("vendor_b").unwrap().bytes();
+    full.groups[group].maximum_size = grouped + 4096 + 100;
+    assert_eq!(full.room("vendor_b").unwrap(), held + 4096, "whole logical blocks of what its group has left");
+    full.groups[group].maximum_size = grouped;
+    assert_eq!(full.room("vendor_b").unwrap(), held);
+    full.groups[group].maximum_size = grouped - 4096;
+    assert_eq!(full.room("vendor_b").unwrap(), held);
+    full.groups[group].maximum_size = 0;
+    assert_eq!(full.room("vendor_b").unwrap(), held + free, "a group with no limit");
+}
+
+#[test]
 fn a_partition_that_shrinks_gives_up_its_last_sectors() {
     let mut md = read(fixture(), 1).unwrap();
     md.resize("system_b", 104_857_600).unwrap();

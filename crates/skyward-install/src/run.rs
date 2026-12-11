@@ -798,13 +798,14 @@ fn own_codename() -> Result<String> {
 }
 
 /// Write the image being served to the partition the screen picks among
-/// those it can go to; `file_name` is the name of its file, where it is
-/// one on the phone. A partition the phone has in each slot is written as
-/// it lies. A logical one is first made as large as the image, and super
-/// is written whole, both once the recovery has moved off the installed
-/// system, and neither while an update is in flight, whose partitions
-/// they are. Nothing is written on too little charge, as with a package,
-/// and Skyward packed for another phone goes nowhere.
+/// those it can go to, each of which it is told the room of; `file_name`
+/// is the name of its file, where it is one on the phone. A partition the
+/// phone has in each slot is written as it lies. A logical one is first
+/// made as large as the image, and super is written whole, both once the
+/// recovery has moved off the installed system, and neither while an
+/// update is in flight, whose partitions they are. Nothing is written on
+/// too little charge, as with a package, and Skyward packed for another
+/// phone goes nowhere.
 fn flash_image(ctx: &mut Context, image: &Image, file_name: Option<&str>) -> Result<Done> {
     if let Some(refusal) = short_of_charge(ctx.origin)? {
         return Ok(Done::Decided(Outcome::Refused(refusal)));
@@ -821,14 +822,15 @@ fn flash_image(ctx: &mut Context, image: &Image, file_name: Option<&str>) -> Res
     let dir = Path::new(skyward_block::BY_NAME);
     let slot = skyward_vab::current_slot()?.context("not an A/B phone")?;
     // A super that does not read lists no partition to write into.
-    let logical = skyward_vab::slot_names(slot).unwrap_or_else(|e| {
+    let rooms = skyward_vab::slot_rooms(slot).unwrap_or_else(|e| {
         let _ = kmsg(&format!("install: super lists no logical partitions: {e:#}"));
         Vec::new()
     });
+    let logical: Vec<String> = rooms.iter().map(|(name, _)| name.clone()).collect();
     let all = image::targets(image.kind, file_name.map(image::named), dir, &logical)?;
     let state = skyward_vab::snapshot_state()?;
-    let partitions: Vec<Target> = all.iter().filter(|t| state == SnapshotState::None || t.place == Place::Slotted).cloned().collect();
-    if partitions.is_empty() {
+    let offered: Vec<Target> = all.iter().filter(|t| state == SnapshotState::None || t.place == Place::Slotted).cloned().collect();
+    if offered.is_empty() {
         let refusal = match image.kind {
             _ if !all.is_empty() => Refusal::Pending(state),
             ImageKind::Other => Refusal::Unknown,
@@ -837,14 +839,16 @@ fn flash_image(ctx: &mut Context, image: &Image, file_name: Option<&str>) -> Res
         return Ok(Done::Decided(Outcome::Refused(refusal)));
     }
     let layout = &image.layout;
+    let mut file = BufReader::with_capacity(1 << 20, File::open(fuse::PACKAGE).context("open the package")?);
+    let needs = image::needs(&mut image::Expanded::new(&mut file, layout), image.kind, layout)?;
+    let partitions = image::candidates(offered, needs, dir, |device| skyward_block::size_bytes(device), &rooms)?;
     ctx.send(Event::Image { kind: image.kind, size: layout.size, partitions: partitions.clone() });
     let (partition, slots) = match ctx.commands.recv() {
         Ok(Command::Flash { partition, slots }) => (partition, slots),
         Ok(Command::Cancel) | Err(_) => return Ok(Done::Decided(Outcome::Cancelled)),
         Ok(other) => bail!("an image waiting for its partition was told {other:?}"),
     };
-    let target = partitions.iter().find(|t| t.name == partition).with_context(|| format!("{partition} is not among {partitions:?}"))?;
-    let mut file = BufReader::with_capacity(1 << 20, File::open(fuse::PACKAGE).context("open the package")?);
+    let target = &partitions.iter().find(|c| c.target.name == partition).with_context(|| format!("{partition} is not among {partitions:?}"))?.target;
     match target.place {
         Place::Slotted => {
             ensure!(!slots.is_empty(), "no slot chosen for {partition}");

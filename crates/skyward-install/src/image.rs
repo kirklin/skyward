@@ -431,6 +431,19 @@ pub struct Target {
     pub place: Place,
 }
 
+/// A partition an image is offered, with the room it has for the image.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Candidate {
+    pub target: Target,
+    /// The most bytes of an image it takes: what its block device holds,
+    /// the smaller of the two where the phone has it in each slot, and for
+    /// a logical partition, which is made as large as its image, what
+    /// super has room to make it hold.
+    pub capacity: u64,
+    /// Whether the image fits in it.
+    pub fits: bool,
+}
+
 /// The partition the file `file_name` is named for: its name without
 /// what follows its last dot and without a slot's suffix, so that both
 /// `vendor_dlkm.img` and `vendor_dlkm_b.img` name vendor_dlkm.
@@ -493,10 +506,37 @@ pub fn targets(kind: ImageKind, named: Option<&str>, dir: &Path, logical: &[Stri
     Ok(found)
 }
 
-/// Check that the image of a whole super in `image` is one for a super
-/// of `size` bytes: what its metadata gives its partitions lies within
-/// that.
-pub fn check_super<R: Read + Seek>(image: &mut R, size: u64) -> Result<()> {
+/// The room each of `targets` has for an image that needs `needs` bytes of
+/// its partition, in their order. `dir` holds the links to the phone's
+/// partitions, `held` gives the bytes the block device at a path holds,
+/// and `rooms` lists by name what super can make each logical partition of
+/// the slot the phone runs from hold.
+pub fn candidates(targets: Vec<Target>, needs: u64, dir: &Path, held: impl Fn(&Path) -> Result<u64>, rooms: &[(String, u64)]) -> Result<Vec<Candidate>> {
+    let offered = |target: Target| -> Result<Candidate> {
+        let capacity = match target.place {
+            Place::Slotted => held(&device(dir, &target.name, Slot::A))?.min(held(&device(dir, &target.name, Slot::B))?),
+            Place::Single => held(&dir.join(&target.name))?,
+            Place::Logical => rooms.iter().find(|(name, _)| *name == target.name).with_context(|| format!("super lists no {}", target.name))?.1,
+        };
+        Ok(Candidate { target, capacity, fits: needs <= capacity })
+    };
+    targets.into_iter().map(offered).collect()
+}
+
+/// The bytes the image `image` of `kind`, laid out as `layout`, needs its
+/// partition to hold: those it takes there, and for a whole super no fewer
+/// than the super it was made for holds, anywhere in which its metadata
+/// may have put a partition.
+pub fn needs<R: Read + Seek>(image: &mut R, kind: ImageKind, layout: &Layout) -> Result<u64> {
+    Ok(match kind {
+        ImageKind::Super => layout.size.max(made_for(image)?),
+        _ => layout.size,
+    })
+}
+
+/// The bytes of the super the image of a whole super in `image` was made
+/// for, as its metadata tells.
+fn made_for<R: Read + Seek>(image: &mut R) -> Result<u64> {
     let at = |offset: u64, len: usize| -> Result<Vec<u8>> {
         let mut buf = vec![0u8; len];
         image.seek(SeekFrom::Start(offset)).with_context(|| format!("seek to {offset} in the image"))?;
@@ -504,7 +544,14 @@ pub fn check_super<R: Read + Seek>(image: &mut R, size: u64) -> Result<()> {
         Ok(buf)
     };
     let md = skyward_lp::read_with(at, 0).context("read the image's metadata")?;
-    let made_for = md.block_devices.first().context("the image's metadata names no super")?.size;
+    Ok(md.block_devices.first().context("the image's metadata names no super")?.size)
+}
+
+/// Check that the image of a whole super in `image` is one for a super
+/// of `size` bytes: what its metadata gives its partitions lies within
+/// that.
+pub fn check_super<R: Read + Seek>(image: &mut R, size: u64) -> Result<()> {
+    let made_for = made_for(image)?;
     ensure!(made_for <= size, "the image is of a super of {made_for} bytes, and this phone's holds {size}");
     Ok(())
 }
@@ -775,6 +822,13 @@ mod tests {
         check_super(&mut image, 1 << 40).unwrap();
         let err = check_super(&mut image, 9_663_676_416 - 4096).unwrap_err();
         assert!(format!("{err:#}").contains("a super of 9663676416 bytes"), "{err:#}");
+        // Its partitions lie anywhere in the super it was made for, however
+        // short the file is.
+        let start = Layout::whole(ishtar.len() as u64);
+        assert_eq!(needs(&mut image, ImageKind::Super, &start).unwrap(), 9_663_676_416);
+        assert_eq!(needs(&mut image, ImageKind::Super, &Layout::whole(1 << 40)).unwrap(), 1 << 40, "a file longer than that super");
+        assert_eq!(needs(&mut image, ImageKind::Other, &start).unwrap(), ishtar.len() as u64, "any other image needs what it takes");
+        assert!(needs(&mut Cursor::new(vec![0u8; 16384]), ImageKind::Super, &Layout::whole(16384)).is_err(), "a super with no metadata to read");
     }
 
     /// A sparse image with 4096-byte blocks, made of `chunks`: each a
@@ -947,6 +1001,45 @@ mod tests {
         let path = dir.join(name);
         std::fs::write(&path, vec![0xaa; size]).unwrap();
         path
+    }
+
+    #[test]
+    fn each_partition_offered_tells_the_room_it_has_for_the_image() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, size) in [("boot_a", 8192), ("boot_b", 8192), ("recovery_a", 16384), ("recovery_b", 12288), ("super", 65536), ("dtbo_a", 4096)] {
+            partition(dir.path(), name, size);
+        }
+        let held = |path: &Path| Ok(std::fs::metadata(path).with_context(|| format!("look at {}", path.display()))?.len());
+        let rooms = [("odm".to_string(), 4096), ("vendor".to_string(), 20480)];
+        let target = |name: &str, place| Target { name: name.into(), place };
+        let targets = vec![
+            target("boot", Place::Slotted),
+            target("recovery", Place::Slotted),
+            target("super", Place::Single),
+            target("odm", Place::Logical),
+            target("vendor", Place::Logical),
+        ];
+        let rooms_for = |needs| -> Vec<(String, u64, bool)> {
+            let offered = candidates(targets.clone(), needs, dir.path(), held, &rooms).unwrap();
+            offered.into_iter().map(|c| (c.target.name, c.capacity, c.fits)).collect()
+        };
+        let told = |all: [(&str, u64, bool); 5]| all.map(|(name, capacity, fits)| (name.to_string(), capacity, fits)).to_vec();
+        assert_eq!(
+            rooms_for(12288),
+            told([("boot", 8192, false), ("recovery", 12288, true), ("super", 65536, true), ("odm", 4096, false), ("vendor", 20480, true)]),
+            "a partition in each slot holds what the smaller of the two does"
+        );
+        assert_eq!(
+            rooms_for(12289),
+            told([("boot", 8192, false), ("recovery", 12288, false), ("super", 65536, true), ("odm", 4096, false), ("vendor", 20480, true)]),
+            "a byte more than recovery holds in slot b"
+        );
+        assert!(rooms_for(65537).iter().all(|(_, _, fits)| !fits));
+        assert!(rooms_for(0).iter().all(|(_, _, fits)| *fits));
+
+        let err = candidates(vec![target("product", Place::Logical)], 1, dir.path(), held, &rooms).unwrap_err();
+        assert!(err.to_string().contains("super lists no product"), "{err:#}");
+        assert!(candidates(vec![target("dtbo", Place::Slotted)], 1, dir.path(), held, &rooms).is_err(), "a slot whose partition does not read");
     }
 
     fn flash_all(image: &[u8], devices: &[PathBuf]) -> Result<Vec<(u64, u64)>> {

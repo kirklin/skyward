@@ -900,9 +900,23 @@ current_slot = "Current slot {slot}"
 other_slot = "Other slot {slot}"
 other_slot_unnamed = "Other slot"
 both_slots = "Both slots"
+# At the end of a logical partition's row: the most super has room to make
+# it hold.
+up_to = "Up to {size}"
+# Under the name of a partition the image is larger than, which can't be
+# chosen.
+too_small = "Too small for this image"
+# Under the name of a logical partition that super can't make as large as
+# the image, which can't be chosen.
+no_room = "super has too little free space for this image"
 overwrites_ends_sideload = "Flashing writes over what the partition holds. Going back cancels it and ends adb sideload on the computer."
 overwrites_leaves_rescue = "Flashing writes over what the partition holds. Going back cancels it and leaves rescue mode."
 overwrites = "Flashing writes over what the partition holds. Going back cancels it."
+# Under the partitions, in place of the swipe to flash, where the image fits
+# in none of them.
+none_fits_ends_sideload = "No partition here has room for this image, so it can't be flashed. Going back ends adb sideload on the computer."
+none_fits_leaves_rescue = "No partition here has room for this image, so it can't be flashed. Going back leaves rescue mode."
+none_fits = "No partition here has room for this image, so it can't be flashed."
 writing = "Writing {p}%"
 verifying = "Verifying {p}%"
 flashing = "Flashing {partition}"

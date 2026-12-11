@@ -282,9 +282,15 @@ pub(super) fn joined(name: &str, stage: Joining) -> Wlan {
 }
 
 /// Partitions an image can go to, each of which the phone has in both
-/// slots.
-pub(super) fn slotted(names: &[&str]) -> Vec<FlashTarget> {
-    names.iter().map(|name| FlashTarget { name: name.to_string(), place: FlashPlace::Slotted }).collect()
+/// slots, with room for the image.
+pub(super) fn slotted(names: &[&str]) -> Vec<FlashCandidate> {
+    names.iter().map(|name| offered(name, FlashPlace::Slotted, 256 << 20, true)).collect()
+}
+
+/// A partition an image is offered, with room for `capacity` bytes, which
+/// the image fits in or not.
+pub(super) fn offered(name: &str, place: FlashPlace, capacity: u64, fits: bool) -> FlashCandidate {
+    FlashCandidate { target: FlashTarget { name: name.to_string(), place }, capacity, fits }
 }
 
 pub(super) fn connected(name: &str) -> Wlan {

@@ -1,7 +1,10 @@
 use anyhow::{anyhow, Result};
 use skyward_config::DeviceConfig;
 use skyward_info::{Battery, Boot, Charge, Cpu, DeviceInfo, PatchLevel, Storage};
-use skyward_install::{Failure, Filesystem, ImageKind, Outcome, Place as FlashPlace, Ramdisk, Reflash, Refusal, Stage, Target as FlashTarget};
+use skyward_install::{
+    Candidate as FlashCandidate, Failure, Filesystem, ImageKind, Outcome, Place as FlashPlace, Ramdisk, Reflash, Refusal, Stage,
+    Target as FlashTarget,
+};
 use skyward_net::download::{Failure as DownloadFailure, Progress};
 use skyward_net::github::{Build, Newest};
 use skyward_net::reach::Reach;
@@ -213,13 +216,30 @@ fn main() -> Result<()> {
 
     // The sideload page through an install, as the installer tells it.
     let recovery = ImageKind::Boot { kernel: false, ramdisk: Ramdisk::Recovery };
-    let slotted = |name: &str| FlashTarget { name: name.into(), place: FlashPlace::Slotted };
-    // A filesystem image named for vendor, which fits every logical
-    // partition of a Xiaomi 13 Ultra.
-    let logical: Vec<FlashTarget> = ["vendor", "odm", "product", "system", "system_dlkm", "system_ext", "vendor_dlkm", "mi_ext"]
-        .map(|name| FlashTarget { name: name.into(), place: FlashPlace::Logical })
-        .to_vec();
-    let installing: [(&str, bool, Install); 22] = [
+    let offered = |name: &str, place, capacity: u64, needs: u64| FlashCandidate {
+        target: FlashTarget { name: name.into(), place },
+        capacity,
+        fits: needs <= capacity,
+    };
+    // The logical partitions of a Xiaomi 13 Ultra with what each holds, a
+    // filesystem image named for vendor first, and what each can be made to
+    // hold for an image that needs `needs` bytes in a super with `free`
+    // bytes free.
+    let logical = |free: u64, needs: u64| -> Vec<FlashCandidate> {
+        [
+            ("vendor", 1_571_065_856),
+            ("odm", 2_088_161_280),
+            ("product", 296_919_040),
+            ("system", 917_504_000),
+            ("system_dlkm", 348_160),
+            ("system_ext", 832_126_976),
+            ("vendor_dlkm", 41_537_536),
+            ("mi_ext", 110_592),
+        ]
+        .map(|(name, holds): (&str, u64)| offered(name, FlashPlace::Logical, holds + free, needs))
+        .to_vec()
+    };
+    let installing: [(&str, bool, Install); 25] = [
         ("30-sideload-waiting", false, Install::Waiting),
         ("31-sideload-checking", false, Install::Checking { size: 7_103_043_868, stage: None }),
         (
@@ -230,34 +250,55 @@ fn main() -> Result<()> {
         (
             "32-sideload-choosing",
             false,
-            Install::Choosing(Choice { kind: recovery, size: 43_257_856, partitions: vec![slotted("recovery")], partition: 0, pick: Pick::Current }),
+            Install::Choosing(Choice::new(recovery, 43_257_856, vec![offered("recovery", FlashPlace::Slotted, 104_857_600, 43_257_856)])),
         ),
         (
             "204-flash-choosing-logical",
             false,
-            Install::Choosing(Choice {
-                kind: ImageKind::Filesystem(Filesystem::Erofs),
-                size: 1_610_612_736,
-                partitions: logical,
-                partition: 0,
-                pick: Pick::Current,
-            }),
+            Install::Choosing(Choice::new(ImageKind::Filesystem(Filesystem::Erofs), 1_610_612_736, logical(4_294_967_296, 1_610_612_736))),
+        ),
+        // In a super with little left free, most of its partitions cannot
+        // be made as large as the image.
+        (
+            "204-flash-choosing-logical-short-dark",
+            true,
+            Install::Choosing(Choice::new(ImageKind::Filesystem(Filesystem::Erofs), 1_610_612_736, logical(62_914_560, 1_610_612_736))),
         ),
         (
             "204-flash-choosing-super-dark",
             true,
-            Install::Choosing(Choice {
-                kind: ImageKind::Super,
-                size: 9_663_676_416,
-                partitions: vec![FlashTarget { name: "super".into(), place: FlashPlace::Single }],
-                partition: 0,
-                pick: Pick::Current,
-            }),
+            Install::Choosing(Choice::new(
+                ImageKind::Super,
+                9_663_676_416,
+                vec![offered("super", FlashPlace::Single, 9_663_676_416, 9_663_676_416)],
+            )),
         ),
         (
             "204-flash-choosing-named",
             false,
-            Install::Choosing(Choice { kind: ImageKind::Other, size: 314_572_800, partitions: vec![slotted("modem")], partition: 0, pick: Pick::Both }),
+            Install::Choosing(Choice {
+                pick: Pick::Both,
+                ..Choice::new(ImageKind::Other, 314_572_800, vec![offered("modem", FlashPlace::Slotted, 419_430_400, 314_572_800)])
+            }),
+        ),
+        // A recovery with a kernel of its own, larger than the recovery
+        // partition, goes to boot.
+        (
+            "204-flash-choosing-too-small",
+            false,
+            Install::Choosing(Choice::new(
+                ImageKind::Boot { kernel: true, ramdisk: Ramdisk::Recovery },
+                134_217_728,
+                vec![
+                    offered("recovery", FlashPlace::Slotted, 104_857_600, 134_217_728),
+                    offered("boot", FlashPlace::Slotted, 201_326_592, 134_217_728),
+                ],
+            )),
+        ),
+        (
+            "204-flash-choosing-none-fits",
+            false,
+            Install::Choosing(Choice::new(ImageKind::Dtbo, 25_165_824, vec![offered("dtbo", FlashPlace::Slotted, 8_388_608, 25_165_824)])),
         ),
         ("204-flash-resizing-dark", true, Install::Flashing { partition: "vendor".into(), stage: Some(Stage::Resizing) }),
         (

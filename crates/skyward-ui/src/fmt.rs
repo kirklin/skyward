@@ -850,6 +850,7 @@ pub fn refusal(l: Lang, r: &Refusal, codename: &str, source: Source, zone: &Time
         (Refusal::NotAb(kind), true) => refused::not_ab_send(l, kind),
         (Refusal::NotAb(kind), false) => refused::not_ab_choose(l, kind),
         (Refusal::OtherDevice(devices), _) => refused::other_device(l, devices, codename),
+        (Refusal::OtherSkyward(device), _) => refused::other_skyward(l, device, codename),
         (Refusal::OtherSerial, _) => said(refused::OTHER_SERIAL),
         (Refusal::Incremental, true) => said(refused::INCREMENTAL_SEND),
         (Refusal::Incremental, false) => said(refused::INCREMENTAL_CHOOSE),

@@ -352,6 +352,7 @@ untyped_choose = "Ta paczka nie podaje swojego typu. Wybierz pełną paczkę OTA
 not_ab_send = "Typ tej paczki: {kind}. Wyślij pełną paczkę OTA A/B."
 not_ab_choose = "Typ tej paczki: {kind}. Wybierz pełną paczkę OTA A/B."
 other_device = "Ta paczka jest przeznaczona dla: {devices}, a ten telefon to: {codename}."
+other_skyward = "Ten obraz Skyward jest przeznaczony dla: {device}, a ten telefon to: {codename}."
 other_serial = "Ta paczka jest przeznaczona tylko dla urządzeń o określonych numerach seryjnych, a ten telefon do nich nie należy."
 incremental_send = "Przyrostowej paczki OTA nie można zainstalować. Wyślij pełną paczkę OTA."
 incremental_choose = "Przyrostowej paczki OTA nie można zainstalować. Wybierz pełną paczkę OTA."

@@ -343,6 +343,7 @@ untyped_choose = "このパッケージには種類が記載されていませ�
 not_ab_send = "このパッケージの種類は {kind} です。A/B フル OTA パッケージを送信してください。"
 not_ab_choose = "このパッケージの種類は {kind} です。A/B フル OTA パッケージを選択してください。"
 other_device = "このパッケージは {devices} 用で、このデバイスは {codename} です。"
+other_skyward = "この Skyward イメージは {device} 用で、このデバイスは {codename} です。"
 other_serial = "このパッケージは特定のシリアル番号のデバイス専用で、このデバイスは対象外です。"
 incremental_send = "差分 OTA パッケージはインストールできません。フル OTA パッケージを送信してください。"
 incremental_choose = "差分 OTA パッケージはインストールできません。フル OTA パッケージを選択してください。"

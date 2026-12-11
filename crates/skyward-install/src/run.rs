@@ -789,16 +789,34 @@ fn lines(from: impl Read, mut each: impl FnMut(&str) -> io::Result<()>) -> io::R
     }
 }
 
+/// The phone this recovery is packed for, by the codename in the device
+/// configuration its own ramdisk carries.
+fn own_codename() -> Result<String> {
+    let path = Path::new("/").join(skyward_config::ramdisk::CONFIG);
+    let config = fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
+    skyward_config::codename(&config).with_context(|| format!("read {}", path.display()))
+}
+
 /// Write the image being served to the partition the screen picks among
 /// those it can go to; `file_name` is the name of its file, where it is
 /// one on the phone. A partition the phone has in each slot is written as
 /// it lies. A logical one is first made as large as the image, and super
 /// is written whole, both once the recovery has moved off the installed
 /// system, and neither while an update is in flight, whose partitions
-/// they are. Nothing is written on too little charge, as with a package.
+/// they are. Nothing is written on too little charge, as with a package,
+/// and Skyward packed for another phone goes nowhere.
 fn flash_image(ctx: &mut Context, image: &Image, file_name: Option<&str>) -> Result<Done> {
     if let Some(refusal) = short_of_charge(ctx.origin)? {
         return Ok(Done::Decided(Outcome::Refused(refusal)));
+    }
+    if matches!(image.kind, ImageKind::Boot { .. }) {
+        let mut package = BufReader::with_capacity(1 << 20, File::open(fuse::PACKAGE).context("open the package")?);
+        let own = own_codename()?;
+        if let Some(named) = crate::upgrade::made_for(&mut image::Expanded::new(&mut package, &image.layout))?
+            && named != own
+        {
+            return Ok(Done::Decided(Outcome::Refused(Refusal::OtherSkyward(named))));
+        }
     }
     let dir = Path::new(skyward_block::BY_NAME);
     let slot = skyward_vab::current_slot()?.context("not an A/B phone")?;

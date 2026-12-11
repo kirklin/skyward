@@ -343,6 +343,7 @@ untyped_choose = "该更新包未注明类型，请选择 A/B 完整更新包。
 not_ab_send = "该更新包的类型为 {kind}，请发送 A/B 完整更新包。"
 not_ab_choose = "该更新包的类型为 {kind}，请选择 A/B 完整更新包。"
 other_device = "该更新包适用于 {devices}，本机为 {codename}。"
+other_skyward = "该 Skyward 镜像适用于 {device}，本机为 {codename}。"
 other_serial = "该更新包仅适用于指定序列号的设备，不包括本机。"
 incremental_send = "无法安装增量更新包，请发送完整更新包。"
 incremental_choose = "无法安装增量更新包，请选择完整更新包。"

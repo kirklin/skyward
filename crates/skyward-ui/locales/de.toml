@@ -346,6 +346,7 @@ untyped_choose = "Dieses Paket gibt seinen Typ nicht an. Wähle ein vollständig
 not_ab_send = "Dieses Paket hat den Typ {kind}. Sende ein vollständiges A/B-OTA-Paket."
 not_ab_choose = "Dieses Paket hat den Typ {kind}. Wähle ein vollständiges A/B-OTA-Paket."
 other_device = "Dieses Paket ist für {devices}, dieses Telefon ist {codename}."
+other_skyward = "Dieses Skyward-Image ist für {device}, dieses Telefon ist {codename}."
 other_serial = "Dieses Paket ist nur für Geräte mit bestimmten Seriennummern, und dieses Telefon gehört nicht dazu."
 incremental_send = "Ein inkrementelles OTA-Paket kann nicht installiert werden. Sende ein vollständiges OTA-Paket."
 incremental_choose = "Ein inkrementelles OTA-Paket kann nicht installiert werden. Wähle ein vollständiges OTA-Paket."

@@ -7,7 +7,7 @@ use crate::image;
 use anyhow::{ensure, Context, Result};
 use skyward_vab::Slot;
 use std::fs::File;
-use std::io::{Cursor, Read};
+use std::io::{Cursor, Read, Seek};
 use std::path::{Path, PathBuf};
 
 const PARTITION: &str = "recovery";
@@ -24,11 +24,17 @@ pub fn unzip(path: &Path) -> Result<Vec<u8>> {
     Ok(image)
 }
 
+/// The phone the Skyward in `image` is packed for, by its codename; none
+/// where the image is no Skyward recovery.
+pub fn made_for<R: Read + Seek>(image: &mut R) -> Result<Option<String>> {
+    let Some(config) = image::device_config(image).context("look into the image")? else { return Ok(None) };
+    let config = std::str::from_utf8(&config).context("the image's device configuration is not text")?;
+    skyward_config::codename(config).context("read the image's device configuration").map(Some)
+}
+
 /// Check that `image` is Skyward, packed for the phone `codename` names.
 pub fn check(image: &[u8], codename: &str) -> Result<()> {
-    let config = image::device_config(&mut Cursor::new(image)).context("look into the image")?.context("the image is not Skyward")?;
-    let config = std::str::from_utf8(&config).context("the image's device configuration is not text")?;
-    let named = skyward_config::codename(config).context("read the image's device configuration")?;
+    let named = made_for(&mut Cursor::new(image))?.context("the image is not Skyward")?;
     ensure!(named == codename, "the image is Skyward for {named}, not for {codename}");
     Ok(())
 }

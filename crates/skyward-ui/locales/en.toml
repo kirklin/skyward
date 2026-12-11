@@ -404,6 +404,7 @@ untyped_choose = "This package doesn't say its type. Choose an A/B full OTA pack
 not_ab_send = "This package's type is {kind}. Send an A/B full OTA package."
 not_ab_choose = "This package's type is {kind}. Choose an A/B full OTA package."
 other_device = "This package is for {devices}, and this phone is {codename}."
+other_skyward = "This Skyward image is for {device}, and this phone is {codename}."
 other_serial = "This package is only for devices with certain serial numbers, and this phone isn't one of them."
 incremental_send = "An incremental OTA package can't be installed. Send a full OTA package."
 incremental_choose = "An incremental OTA package can't be installed. Choose a full OTA package."

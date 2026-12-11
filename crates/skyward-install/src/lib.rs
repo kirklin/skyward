@@ -227,6 +227,9 @@ pub enum Refusal {
     Panicked,
     /// Made for other devices: the ones it names.
     OtherDevice(String),
+    /// An image of Skyward packed for another phone, the one it names: it
+    /// carries that phone's configuration, and would not run this one.
+    OtherSkyward(String),
     /// Made for particular phones, not this one.
     OtherSerial,
     /// An incremental package, which needs snapshots that recovery cannot

@@ -343,6 +343,7 @@ untyped_choose = "這個更新檔未註明類型，請選擇 A/B 完整更新檔
 not_ab_send = "這個更新檔的類型為 {kind}，請傳送 A/B 完整更新檔。"
 not_ab_choose = "這個更新檔的類型為 {kind}，請選擇 A/B 完整更新檔。"
 other_device = "這個更新檔適用於 {devices}，本機為 {codename}。"
+other_skyward = "這個 Skyward 映像檔適用於 {device}，本機為 {codename}。"
 other_serial = "這個更新檔僅適用於指定序號的裝置，不包括本機。"
 incremental_send = "無法安裝增量更新檔，請傳送完整更新檔。"
 incremental_choose = "無法安裝增量更新檔，請選擇完整更新檔。"

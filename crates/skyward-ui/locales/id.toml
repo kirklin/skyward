@@ -343,6 +343,7 @@ untyped_choose = "Paket ini tidak menyebutkan jenisnya. Pilih paket OTA lengkap 
 not_ab_send = "Jenis paket ini adalah {kind}. Kirim paket OTA lengkap A/B."
 not_ab_choose = "Jenis paket ini adalah {kind}. Pilih paket OTA lengkap A/B."
 other_device = "Paket ini untuk {devices}, sedangkan ponsel ini adalah {codename}."
+other_skyward = "Image Skyward ini untuk {device}, sedangkan ponsel ini adalah {codename}."
 other_serial = "Paket ini hanya untuk perangkat dengan nomor seri tertentu, dan ponsel ini tidak termasuk."
 incremental_send = "Paket OTA inkremental tidak dapat diinstal. Kirim paket OTA lengkap."
 incremental_choose = "Paket OTA inkremental tidak dapat diinstal. Pilih paket OTA lengkap."

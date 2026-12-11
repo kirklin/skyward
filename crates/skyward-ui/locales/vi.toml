@@ -346,6 +346,7 @@ untyped_choose = "Gói này không ghi loại. Hãy chọn gói OTA đầy đủ
 not_ab_send = "Gói này thuộc loại {kind}. Hãy gửi gói OTA đầy đủ A/B."
 not_ab_choose = "Gói này thuộc loại {kind}. Hãy chọn gói OTA đầy đủ A/B."
 other_device = "Gói này dành cho {devices}, còn điện thoại này là {codename}."
+other_skyward = "Ảnh Skyward này dành cho {device}, còn điện thoại này là {codename}."
 other_serial = "Gói này chỉ dành cho các thiết bị có số sê-ri nhất định, không gồm điện thoại này."
 incremental_send = "Không thể cài gói OTA gia tăng. Hãy gửi gói OTA đầy đủ."
 incremental_choose = "Không thể cài gói OTA gia tăng. Hãy chọn gói OTA đầy đủ."

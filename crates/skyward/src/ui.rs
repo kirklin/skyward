@@ -605,6 +605,7 @@ fn look_for_drive(plugged: &mut Option<Plugged>, seen: &mut Option<String>) -> R
 fn clash_rule(choice: ClashChoice) -> skyward_files::Clash {
     match choice {
         ClashChoice::Replace => skyward_files::Clash::Replace,
+        ClashChoice::Merge => skyward_files::Clash::Merge,
         ClashChoice::Skip => skyward_files::Clash::Skip,
         ClashChoice::KeepBoth => skyward_files::Clash::KeepBoth,
     }
@@ -2863,7 +2864,10 @@ impl Pages<'_> {
                 Ok(taken) if taken.is_empty() => skyward_files::Clash::Refuse,
                 Ok(taken) => {
                     let names = taken.iter().map(|t| t.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())).collect();
-                    self.app.file_clash(op, path, into, names);
+                    // A folder can go into the folder of its name.
+                    let is_folder = |p: &Path| fs::symlink_metadata(p).is_ok_and(|m| m.is_dir());
+                    let folders = is_folder(Path::new(&path)) && taken.iter().all(|t| is_folder(t));
+                    self.app.file_clash(op, path, into, names, folders);
                     return Ok(());
                 }
                 Err(e) => {

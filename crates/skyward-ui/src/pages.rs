@@ -2894,7 +2894,8 @@ pub fn rename(cx: &Ctx) -> Frame {
 /// The folder an entry goes to already holds its name: what to do.
 pub fn clash(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
-    let (clip, into, _) = s.clash.as_ref().expect("the clash page shows a clash");
+    let clash = s.clash.as_ref().expect("the clash page shows a clash");
+    let (clip, into) = (&clash.clip, &clash.into);
     let name = Path::new(&clip.path).file_name().map_or_else(|| clip.path.clone(), |n| n.to_string_lossy().into_owned());
     use texts::files::clash as said;
     let skip = l.pick(match clip.op {
@@ -2904,16 +2905,26 @@ pub fn clash(cx: &Ctx) -> Frame {
     let mut c = page(cx);
     let top = t.m.content_top;
     let y = widgets::paragraph(&mut c, t, f, top, &said::there(l, into, name));
-    let choices = widgets::list(&mut c, t, f, y + t.m.dp(12.0), &[
-        Row::new(l.pick(said::REPLACE)).subtitle(l.pick(said::REPLACE_NOTE)),
+    // A folder can go into the folder of its name; replacing that one
+    // takes all it holds with it, which the choice says.
+    let (replace, merge) = match clash.folders {
+        true => (said::REPLACE_FOLDER_NOTE, Some((Row::new(l.pick(said::MERGE)).subtitle(l.pick(said::MERGE_NOTE)), ClashChoice::Merge))),
+        false => (said::REPLACE_NOTE, None),
+    };
+    let mut rows = Vec::new();
+    let mut choices = Vec::new();
+    if let Some((row, choice)) = merge {
+        rows.push(row);
+        choices.push(choice);
+    }
+    rows.extend([
+        Row::new(l.pick(said::REPLACE)).subtitle(l.pick(replace)),
         Row::new(l.pick(said::SKIP)).subtitle(skip),
         Row::new(l.pick(said::KEEP_BOTH)).subtitle(l.pick(said::KEEP_BOTH_NOTE)),
     ]);
-    let out = hits(&choices.rows, &[
-        Action::Resolve(ClashChoice::Replace),
-        Action::Resolve(ClashChoice::Skip),
-        Action::Resolve(ClashChoice::KeepBoth),
-    ]);
+    choices.extend([ClashChoice::Replace, ClashChoice::Skip, ClashChoice::KeepBoth]);
+    let list = widgets::list(&mut c, t, f, y + t.m.dp(12.0), &rows);
+    let out = hits(&list.rows, &choices.into_iter().map(Action::Resolve).collect::<Vec<_>>());
     Frame::new(t, c, out, l.pick(said::TITLE), top)
 }
 

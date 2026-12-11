@@ -20,8 +20,15 @@ const CHUNK: usize = 1 << 20;
 pub enum Clash {
     /// Write nothing, and say which name is taken.
     Refuse,
-    /// Put the new entry in place of the old one, which goes first.
+    /// Put the new entry in place of the old one, which goes only once the
+    /// new one is whole beside it.
     Replace,
+    /// A folder going where a folder is goes into it: the folder there
+    /// stays with what it alone holds, and each entry of the new one goes
+    /// into it the same way, a folder into a folder of its name, anything
+    /// else in place of what has its name. Any other entry is put in place
+    /// of the old one, as when replacing.
+    Merge,
     /// Leave the old entry, and leave out the new one.
     Skip,
     /// Give the new entry a name of its own, as "name (1).txt".
@@ -228,7 +235,7 @@ fn plan(sources: &[PathBuf], into: &Path, clash: Clash, moving: bool) -> Result<
         } else if exists(&target)? {
             match clash {
                 Clash::Refuse => return Err(Taken(target).into()),
-                Clash::Replace => {}
+                Clash::Replace | Clash::Merge => {}
                 Clash::Skip => continue,
                 Clash::KeepBoth => target = free_name(into, name(source)?)?,
             }
@@ -313,12 +320,138 @@ pub fn copy(
     progress(p);
     let give = give(into, ownership)?;
     for (from, to) in plan {
-        if exists(&to)? {
-            remove(&to, cancel, &mut Progress::default(), &mut |_| {})?;
-        }
-        copy_entry(&from, &to, &give, cancel, &mut p, progress)?;
+        copy_to(&from, &to, clash == Clash::Merge, &give, cancel, &mut p, progress)?;
     }
     Ok(())
+}
+
+/// What is at `path`, a link itself, if anything is.
+fn looked_at(path: &Path) -> Result<Option<fs::Metadata>> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => Ok(Some(meta)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).with_context(|| format!("look at {}", path.display())),
+    }
+}
+
+/// What the folder at `folder` holds, in the order of the names.
+fn held(folder: &Path) -> Result<Vec<PathBuf>> {
+    let mut entries: Vec<PathBuf> = fs::read_dir(folder)
+        .with_context(|| format!("read {}", folder.display()))?
+        .map(|e| e.map(|e| e.path()))
+        .collect::<std::io::Result<_>>()
+        .with_context(|| format!("read {}", folder.display()))?;
+    entries.sort();
+    Ok(entries)
+}
+
+/// A name beside the entry at `path` that is not taken, hidden and named
+/// after it: where an entry that takes its place is made whole first.
+fn aside(path: &Path) -> Result<PathBuf> {
+    let folder = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    for n in 0.. {
+        let mut temp = std::ffi::OsString::from(".");
+        temp.push(name(path)?);
+        temp.push(format!(".{n}.replacing"));
+        let temp = folder.join(temp);
+        if !exists(&temp)? {
+            return Ok(temp);
+        }
+    }
+    unreachable!("some number gives a name that is not taken")
+}
+
+/// Take away whatever is at `path`, a folder whole, to the end.
+fn clear(path: &Path) -> Result<()> {
+    remove(path, &AtomicBool::new(false), &mut Progress::default(), &mut |_| {})
+}
+
+/// Put the entry at `new`, which is whole, in place of the one at `to`. A
+/// file gives way to a file at once, and nothing is ever seen missing. A
+/// folder that holds anything, or an entry of another kind than the new
+/// one, does not give way: it goes first, and the new one then takes its
+/// name.
+fn put_in_place(new: &Path, to: &Path) -> Result<()> {
+    let renamed = match fs::rename(new, to) {
+        Err(e) if matches!(e.raw_os_error(), Some(libc::ENOTEMPTY | libc::EEXIST | libc::EISDIR | libc::ENOTDIR)) => {
+            clear(to)?;
+            fs::rename(new, to)
+        }
+        other => other,
+    };
+    renamed.with_context(|| format!("put {} in place of {}", new.display(), to.display()))
+}
+
+/// Whether what failed is a move to another filesystem, which a rename
+/// does not do.
+fn crosses(e: &anyhow::Error) -> bool {
+    e.chain().any(|cause| cause.downcast_ref::<std::io::Error>().is_some_and(|io| io.raw_os_error() == Some(libc::EXDEV)))
+}
+
+/// Copy the entry at `from` to `to`. Where nothing is, it is made there.
+/// Where an entry is, and with `merge` a folder goes where a folder is,
+/// that folder stays and each entry of the new one goes into it in turn,
+/// the same way. Any other entry is made whole beside the old one and then
+/// takes its place, so that a copy cut short leaves the old one as it was.
+fn copy_to(from: &Path, to: &Path, merge: bool, give: &Give, cancel: &AtomicBool, p: &mut Progress, progress: &mut dyn FnMut(Progress)) -> Result<()> {
+    let Some(there) = looked_at(to)? else { return copy_entry(from, to, give, cancel, p, progress) };
+    let meta = fs::symlink_metadata(from).with_context(|| format!("look at {}", from.display()))?;
+    if merge && meta.is_dir() && there.is_dir() {
+        going(cancel)?;
+        for entry in held(from)? {
+            copy_to(&entry, &to.join(name(&entry)?), merge, give, cancel, p, progress)?;
+        }
+        p.entries += 1;
+        progress(*p);
+        return Ok(());
+    }
+    let temp = aside(to)?;
+    if let Err(e) = copy_entry(from, &temp, give, cancel, p, progress) {
+        // A file cut short is gone already; a folder is there with what
+        // was copied into it.
+        if exists(&temp)? {
+            clear(&temp).with_context(|| format!("take away the part of {} written", to.display()))?;
+        }
+        return Err(e);
+    }
+    put_in_place(&temp, to)
+}
+
+/// Move the entry at `from` to `to`, as [`copy_to`] copies it: into a
+/// folder there with `merge`, in place of what is there otherwise. Within
+/// one filesystem it is moved at once, keeping all it has; to another, it
+/// is copied and then deleted.
+fn move_to(from: &Path, to: &Path, merge: bool, give: &Give, cancel: &AtomicBool, p: &mut Progress, progress: &mut dyn FnMut(Progress)) -> Result<()> {
+    going(cancel)?;
+    let meta = fs::symlink_metadata(from).with_context(|| format!("look at {}", from.display()))?;
+    let there = looked_at(to)?;
+    if merge && meta.is_dir() && there.as_ref().is_some_and(fs::Metadata::is_dir) {
+        for entry in held(from)? {
+            move_to(&entry, &to.join(name(&entry)?), merge, give, cancel, p, progress)?;
+        }
+        fs::remove_dir(from).with_context(|| format!("delete {}", from.display()))?;
+        p.entries += 1;
+        progress(*p);
+        return Ok(());
+    }
+    let (bytes, entries) = measure(&[from.to_path_buf()], true)?;
+    let moved = match there {
+        Some(_) => put_in_place(from, to),
+        None => fs::rename(from, to).with_context(|| format!("move {} to {}", from.display(), to.display())),
+    };
+    match moved {
+        Ok(()) => {
+            p.bytes += bytes;
+            p.entries += entries;
+            progress(*p);
+            Ok(())
+        }
+        Err(e) if crosses(&e) => {
+            copy_to(from, to, false, give, cancel, p, progress)?;
+            clear(from)
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// Move each of `sources` into the folder `into`. Within one filesystem an
@@ -339,23 +472,7 @@ pub fn move_into(
     progress(p);
     let give = give(into, ownership)?;
     for (from, to) in plan {
-        going(cancel)?;
-        if exists(&to)? {
-            remove(&to, cancel, &mut Progress::default(), &mut |_| {})?;
-        }
-        let (bytes, entries) = measure(std::slice::from_ref(&from), true)?;
-        match fs::rename(&from, &to) {
-            Ok(()) => {
-                p.bytes += bytes;
-                p.entries += entries;
-                progress(p);
-            }
-            Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {
-                copy_entry(&from, &to, &give, cancel, &mut p, progress)?;
-                remove(&from, cancel, &mut Progress::default(), &mut |_| {})?;
-            }
-            Err(e) => return Err(e).with_context(|| format!("move {} to {}", from.display(), to.display())),
-        }
+        move_to(&from, &to, clash == Clash::Merge, &give, cancel, &mut p, progress)?;
     }
     Ok(())
 }
@@ -694,13 +811,7 @@ fn copy_entry(from: &Path, to: &Path, give: &Give, cancel: &AtomicBool, p: &mut 
         std::os::unix::fs::symlink(&target, to).with_context(|| format!("make the link {}", to.display()))?;
     } else if kind.is_dir() {
         fs::create_dir(to).with_context(|| format!("make {}", to.display()))?;
-        let mut entries: Vec<PathBuf> = fs::read_dir(from)
-            .with_context(|| format!("read {}", from.display()))?
-            .map(|e| e.map(|e| e.path()))
-            .collect::<std::io::Result<_>>()
-            .with_context(|| format!("read {}", from.display()))?;
-        entries.sort();
-        for entry in entries {
+        for entry in held(from)? {
             copy_entry(&entry, &to.join(name(&entry)?), give, cancel, p, progress)?;
         }
     } else if kind.is_file() {
@@ -933,6 +1044,91 @@ mod tests {
         assert_eq!(fs::read(at.join("into/note (2).txt")).unwrap(), b"new");
         copy(&sources, &at.join("into"), Clash::Replace, Ownership::Kept, &cancel, &mut quiet()).unwrap();
         assert_eq!(fs::read(at.join("into/note.txt")).unwrap(), b"new");
+        fs::remove_dir_all(&at).unwrap();
+    }
+
+    /// The names in the folder at `folder`, in their order.
+    fn names_in(folder: &Path) -> Vec<String> {
+        held(folder).unwrap().iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect()
+    }
+
+    /// Two folders of one name: the one that comes, and the one that is
+    /// there, which holds a file the other does not.
+    fn two_albums(at: &Path) -> (PathBuf, PathBuf) {
+        let (new, old) = (at.join("album"), at.join("into/album"));
+        fs::create_dir_all(new.join("2026")).unwrap();
+        fs::write(new.join("cover.jpg"), vec![2u8; 2 * CHUNK]).unwrap();
+        fs::write(new.join("2026/a.jpg"), b"new a").unwrap();
+        fs::write(new.join("2026/c.jpg"), b"new c").unwrap();
+        fs::create_dir_all(old.join("2026")).unwrap();
+        fs::write(old.join("cover.jpg"), b"old cover").unwrap();
+        fs::write(old.join("2026/a.jpg"), b"old a").unwrap();
+        fs::write(old.join("2026/b.jpg"), b"old b").unwrap();
+        fs::write(old.join("notes.txt"), b"only here").unwrap();
+        (new, old)
+    }
+
+    #[test]
+    fn what_is_replaced_stays_whole_until_the_new_one_is() {
+        let at = scratch("in-place");
+        let (new, old) = two_albums(&at);
+        // Stopped once the first bytes of the new folder are written.
+        let stop = AtomicBool::new(false);
+        let stopped = copy(std::slice::from_ref(&new), &at.join("into"), Clash::Replace, Ownership::Kept, &stop, &mut |p| {
+            stop.store(p.bytes > 0, Ordering::Relaxed)
+        });
+        assert!(stopped.unwrap_err().is::<Cancelled>());
+        assert_eq!(names_in(&at.join("into")), ["album"], "nothing of the new one is left beside it");
+        assert_eq!(fs::read(old.join("cover.jpg")).unwrap(), b"old cover");
+        assert_eq!(names_in(&old.join("2026")), ["a.jpg", "b.jpg"]);
+        let mut last = Progress::default();
+        copy(std::slice::from_ref(&new), &at.join("into"), Clash::Replace, Ownership::Kept, &AtomicBool::new(false), &mut |p| last = p).unwrap();
+        assert_eq!(names_in(&at.join("into")), ["album"]);
+        assert_eq!(names_in(&old), ["2026", "cover.jpg"], "the folder is the new one, with nothing of the old");
+        assert_eq!(names_in(&old.join("2026")), ["a.jpg", "c.jpg"]);
+        assert_eq!(fs::read(old.join("2026/a.jpg")).unwrap(), b"new a");
+        assert_eq!((last.entries, last.total_entries), (5, 5));
+        // A file in place of a folder, and a folder in place of a file.
+        fs::write(at.join("2026"), b"a file of the folder's name").unwrap();
+        copy(&[at.join("2026")], &old, Clash::Replace, Ownership::Kept, &AtomicBool::new(false), &mut quiet()).unwrap();
+        assert_eq!(fs::read(old.join("2026")).unwrap(), b"a file of the folder's name");
+        fs::create_dir(at.join("cover.jpg")).unwrap();
+        move_into(&[at.join("cover.jpg")], &old, Clash::Replace, Ownership::Kept, &AtomicBool::new(false), &mut quiet()).unwrap();
+        assert!(old.join("cover.jpg").is_dir() && !at.join("cover.jpg").exists());
+        fs::remove_dir_all(&at).unwrap();
+    }
+
+    #[test]
+    fn a_folder_merged_into_one_of_its_name_leaves_what_only_that_one_holds() {
+        let at = scratch("merge");
+        let (new, old) = two_albums(&at);
+        let mut last = Progress::default();
+        copy(std::slice::from_ref(&new), &at.join("into"), Clash::Merge, Ownership::Kept, &AtomicBool::new(false), &mut |p| last = p).unwrap();
+        assert_eq!(names_in(&old), ["2026", "cover.jpg", "notes.txt"]);
+        assert_eq!(names_in(&old.join("2026")), ["a.jpg", "b.jpg", "c.jpg"]);
+        assert_eq!(fs::read(old.join("cover.jpg")).unwrap(), vec![2u8; 2 * CHUNK], "a file of the same name is the new one");
+        assert_eq!(fs::read(old.join("2026/a.jpg")).unwrap(), b"new a");
+        assert_eq!(fs::read(old.join("2026/b.jpg")).unwrap(), b"old b", "what only the old folder holds stays");
+        assert_eq!(fs::read(old.join("notes.txt")).unwrap(), b"only here");
+        assert_eq!(last, Progress { bytes: 2 * CHUNK as u64 + 10, total_bytes: 2 * CHUNK as u64 + 10, entries: 5, total_entries: 5 });
+        assert!(new.join("2026/c.jpg").exists(), "the original stays");
+
+        // Moved, the folder that came is gone once all it held is in.
+        fs::write(new.join("2026/a.jpg"), b"newer a").unwrap();
+        fs::write(new.join("later.txt"), b"later").unwrap();
+        let mut last = Progress::default();
+        move_into(std::slice::from_ref(&new), &at.join("into"), Clash::Merge, Ownership::Kept, &AtomicBool::new(false), &mut |p| last = p).unwrap();
+        assert!(!new.exists());
+        assert_eq!(names_in(&old), ["2026", "cover.jpg", "later.txt", "notes.txt"]);
+        assert_eq!(fs::read(old.join("2026/a.jpg")).unwrap(), b"newer a");
+        assert_eq!(fs::read(old.join("2026/b.jpg")).unwrap(), b"old b");
+        assert_eq!((last.entries, last.total_entries), (6, 6));
+
+        // A file has no folder to go into: it takes the place of the one
+        // of its name.
+        fs::write(at.join("notes.txt"), b"rewritten").unwrap();
+        copy(&[at.join("notes.txt")], &old, Clash::Merge, Ownership::Kept, &AtomicBool::new(false), &mut quiet()).unwrap();
+        assert_eq!(fs::read(old.join("notes.txt")).unwrap(), b"rewritten");
         fs::remove_dir_all(&at).unwrap();
     }
 

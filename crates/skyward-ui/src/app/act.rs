@@ -210,7 +210,7 @@ impl App {
                 self.refresh();
             }
             Action::Resolve(choice) => {
-                let (clip, into, _) = self.state.clash.take().expect("a choice answers a clash");
+                let Clash { clip, into, .. } = self.state.clash.take().expect("a choice answers a clash");
                 self.leave(true);
                 self.stack.pop();
                 self.settle_page();

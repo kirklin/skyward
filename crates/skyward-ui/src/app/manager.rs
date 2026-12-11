@@ -47,11 +47,28 @@ pub struct Clip {
     pub path: String,
 }
 
+/// A copy or move waiting on what to do with the names taken where it
+/// goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Clash {
+    pub clip: Clip,
+    /// The folder the entry goes to.
+    pub into: String,
+    /// The names taken there.
+    pub taken: Vec<String>,
+    /// The entry and the one of its name there are both folders.
+    pub folders: bool,
+}
+
 /// What to do with an entry of the same name already where one goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClashChoice {
     /// The new entry takes the old one's place.
     Replace,
+    /// A folder's entries go into the folder of its name, each taking the
+    /// place of the one of its name there; what only the old folder holds
+    /// stays.
+    Merge,
     /// The old entry stays, and the new one is left out.
     Skip,
     /// The new entry gets a name of its own beside the old one.
@@ -219,9 +236,10 @@ impl App {
     }
 
     /// Names are taken in `into` where a copy or move of `path` goes: what
-    /// to do with them is the user's to choose.
-    pub fn file_clash(&mut self, op: FileOp, path: String, into: String, taken: Vec<String>) {
-        self.state.clash = Some((Clip { op, path }, into, taken));
+    /// to do with them is the user's to choose. `folders` where the entry
+    /// and the one of its name there are both folders, which can be merged.
+    pub fn file_clash(&mut self, op: FileOp, path: String, into: String, taken: Vec<String>, folders: bool) {
+        self.state.clash = Some(Clash { clip: Clip { op, path }, into, taken, folders });
         self.open(Screen::Clash);
     }
 
@@ -547,19 +565,25 @@ mod tests {
         let (f, i) = (fonts(), info());
         let mut app = in_sdcard(&f, &i);
         app.state.clip = Some(Clip { op: FileOp::Move, path: "/tmp/a.zip".into() });
-        app.file_clash(FileOp::Move, "/tmp/a.zip".into(), "/sdcard".into(), vec!["a.zip".into()]);
+        app.file_clash(FileOp::Move, "/tmp/a.zip".into(), "/sdcard".into(), vec!["a.zip".into()], false);
         assert_eq!(app.screen(), Screen::Clash);
+        let merge = Action::Resolve(ClashChoice::Merge);
+        assert!(!app.frame(&f, &i).hits.iter().any(|h| h.action == merge), "a file is not merged into another");
         let paste = Effect::Paste { op: FileOp::Move, path: "/tmp/a.zip".into(), into: "/sdcard".into(), clash: Some(ClashChoice::KeepBoth) };
         assert_eq!(tap(&mut app, &f, &i, Action::Resolve(ClashChoice::KeepBoth)), vec![paste]);
         assert_eq!(app.screen(), Screen::Files);
-        app.file_clash(FileOp::Move, "/tmp/a.zip".into(), "/sdcard".into(), vec!["a.zip".into()]);
+        app.file_clash(FileOp::Move, "/tmp/a.zip".into(), "/sdcard".into(), vec!["a.zip".into()], false);
         app.key(Key::Back, 0);
         assert_eq!(app.screen(), Screen::Files, "turning the choice down goes back to the folder");
         assert!(app.state.clip.is_some(), "with the entry still picked, for another folder");
-        app.file_clash(FileOp::Move, "/tmp/a.zip".into(), "/sdcard".into(), vec!["a.zip".into()]);
+        app.file_clash(FileOp::Move, "/tmp/a.zip".into(), "/sdcard".into(), vec!["a.zip".into()], false);
         assert!(tap(&mut app, &f, &i, Action::Resolve(ClashChoice::Skip)).is_empty(), "skipping the entry leaves nothing to do");
         assert_eq!(app.screen(), Screen::Files);
         assert_eq!(app.state.clip, None, "and nothing picked");
+        app.state.clip = Some(Clip { op: FileOp::Copy, path: "/tmp/DCIM".into() });
+        app.file_clash(FileOp::Copy, "/tmp/DCIM".into(), "/sdcard".into(), vec!["DCIM".into()], true);
+        let paste = Effect::Paste { op: FileOp::Copy, path: "/tmp/DCIM".into(), into: "/sdcard".into(), clash: Some(ClashChoice::Merge) };
+        assert_eq!(tap(&mut app, &f, &i, merge), vec![paste], "a folder goes into the folder of its name");
     }
 
     #[test]

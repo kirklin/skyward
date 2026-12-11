@@ -22,6 +22,7 @@ use crate::widgets::{self, Caption, Detail, Fact, Outline, Row, Spec, SystemCard
 use skyward_info::{DeviceInfo, VERSION};
 use skyward_install::{Outcome, Place as FlashPlace, Reflash, Refusal, Stage};
 use skyward_net::download::Progress;
+use skyward_net::saved::Saved;
 use skyward_net::supplicant::Security;
 use skyward_net::wlan::{Bands, Network, Power, Stage as Joining};
 use skyward_systems::{Held, Overview, Who};
@@ -2635,7 +2636,7 @@ pub fn wlan(cx: &Ctx) -> Frame {
                 }
                 let joined = widgets::list_toned(&mut c, t, f, y + t.m.card_gap, &[row], &Tone::lit(t));
                 out.extend(hits(&joined.rows, &[Action::OpenJoined]));
-                out.push(Hit { rect: widgets::round_button(t, joined.rows[0]), action: Action::OpenJoined });
+                out.push(Hit { rect: widgets::round_button(t, joined.rows[0]), action: Action::JoinedDetails });
                 y = joined.bottom;
                 if let Joining::Connected(link) = &j.stage
                     && let Some(note) = link.reach.as_ref().and_then(|r| fmt::reach(l, r))
@@ -2656,7 +2657,12 @@ pub fn wlan(cx: &Ctx) -> Frame {
                 .iter()
                 .zip(&tags)
                 .map(|((_, n), tag)| {
-                    let row = Row::new(&n.name).fan(fmt::signal_level(n.signal)).trail(Trail::Network { locked: locked(n.security) });
+                    let mut row = Row::new(&n.name).fan(fmt::signal_level(n.signal)).trail(Trail::Network { locked: locked(n.security) });
+                    // One joined before is joined again with what is kept
+                    // of it.
+                    if s.saved.of(n).is_some() {
+                        row = row.subtitle(l.pick(texts::wlan::SAVED));
+                    }
                     match tag {
                         Some(tag) => row.tag(tag),
                         None => row,
@@ -2676,6 +2682,28 @@ pub fn wlan(cx: &Ctx) -> Frame {
                 out.push(Hit { rect: widgets::round_button(t, *rect), action: Action::NetworkDetails(*k) });
             }
             y = list.bottom;
+            // The networks kept that no scan finds come last, each to be
+            // looked at and forgotten.
+            let away: Vec<(usize, &Saved)> = s
+                .saved
+                .all()
+                .iter()
+                .enumerate()
+                .filter(|(_, k)| w.joined.as_ref().is_none_or(|j| j.ssid != k.ssid) && !w.networks.iter().any(|n| n.ssid == k.ssid && k.fits(n.security)))
+                .collect();
+            if !away.is_empty() {
+                y = widgets::section(&mut c, t, f, y, l.pick(texts::wlan::SAVED_NETWORKS));
+                let names: Vec<String> = away.iter().map(|(_, k)| k.name()).collect();
+                let rows: Vec<Row> = away
+                    .iter()
+                    .zip(&names)
+                    .map(|((_, k), name)| Row::new(name).fan(0).subtitle(l.pick(texts::wlan::OUT_OF_RANGE)).trail(Trail::Network { locked: locked(k.security) }))
+                    .collect();
+                let list = widgets::list(&mut c, t, f, y, &rows);
+                let picks: Vec<Action> = away.iter().map(|(k, _)| Action::SavedDetails(*k)).collect();
+                out.extend(hits(&list.rows, &picks));
+                y = list.bottom;
+            }
         }
     }
     Frame::new(t, fit(c, t, y), out, l.pick(texts::page::WLAN), top)
@@ -2745,27 +2773,39 @@ pub fn wlan_add(cx: &Ctx) -> Frame {
 }
 
 /// A network's details, in the stock page's grid: for the one chosen, how
-/// joining it goes and what it gave, and forgetting it; for any other, how
-/// strong and how protected it is.
+/// joining it goes and what it gave, leaving it where it is kept, and
+/// forgetting it; for any other, how strong and how protected it is, or
+/// that it is out of range, and forgetting it where it is kept.
 pub fn wlan_network(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let mut c = long_page(cx);
     let mut out = Vec::new();
     let top = t.m.content_top;
     let network = s.details.as_ref().expect("the details page is of a network");
-    let joined = s.wlan.as_ref().and_then(|w| w.joined.as_ref()).filter(|j| j.ssid == network.ssid);
+    let w = s.wlan.as_ref().expect("the details page shows on a phone whose WLAN is brought up");
+    let joined = w.joined.as_ref().filter(|j| j.ssid == network.ssid);
     let y = widgets::section_first(&mut c, t, f, top, &network.name);
     let detail = |icon, title, value: String| Detail { icon, title, value };
     let security = detail(Outline::Shield, l.pick(texts::wlan::SECURITY_TITLE), fmt::security(l, network.security).to_string());
     let signal = l.pick(texts::wlan::SIGNAL_STRENGTH);
     let title = l.pick(texts::wlan::DETAILS);
+    let forget = Row::new(l.pick(texts::wlan::FORGET)).tint(t.pal.danger).trail(Trail::None);
     let Some(j) = joined else {
-        let items = [
-            detail(Outline::Wifi, l.pick(texts::wlan::BANDS), fmt::bands(l, network.bands)),
-            detail(Outline::Signal, signal, fmt::signal(l, network.signal).to_string()),
-            security,
-        ];
-        let y = widgets::detail_grid(&mut c, t, f, y, &items);
+        let found = w.networks.iter().any(|n| n.ssid == network.ssid && n.security == network.security);
+        let items = match found {
+            true => vec![
+                detail(Outline::Wifi, l.pick(texts::wlan::BANDS), fmt::bands(l, network.bands)),
+                detail(Outline::Signal, signal, fmt::signal(l, network.signal).to_string()),
+                security,
+            ],
+            false => vec![detail(Outline::Info, l.pick(texts::wlan::STATUS), l.pick(texts::wlan::OUT_OF_RANGE).to_string()), security],
+        };
+        let mut y = widgets::detail_grid(&mut c, t, f, y, &items);
+        if s.saved.of(network).is_some() {
+            let forget = widgets::list(&mut c, t, f, y + t.m.card_gap, &[forget]);
+            out.extend(hits(&forget.rows, &[Action::ForgetNetwork]));
+            y = forget.bottom;
+        }
         return Frame::new(t, fit(c, t, y), out, title, top);
     };
     let mut items = vec![detail(Outline::Info, l.pick(texts::wlan::STATUS), fmt::joining(l, &j.stage).to_string())];
@@ -2791,9 +2831,15 @@ pub fn wlan_network(cx: &Ctx) -> Frame {
         }
     }
     let y = widgets::detail_grid(&mut c, t, f, y, &items);
-    let forget = widgets::list(&mut c, t, f, y + t.m.card_gap, &[Row::new(l.pick(texts::wlan::FORGET)).tint(t.pal.danger).trail(Trail::None)]);
-    out.extend(hits(&forget.rows, &[Action::LeaveNetwork]));
-    Frame::new(t, fit(c, t, forget.bottom), out, title, top)
+    // A network kept can be left and stay kept; forgetting it leaves it
+    // too.
+    let (rows, picks) = match s.saved.get(&network.ssid) {
+        Some(_) => (vec![Row::new(l.pick(texts::wlan::DISCONNECT)).tint(t.pal.accent).trail(Trail::None), forget], vec![Action::LeaveNetwork, Action::ForgetNetwork]),
+        None => (vec![forget], vec![Action::ForgetNetwork]),
+    };
+    let leave = widgets::list(&mut c, t, f, y + t.m.card_gap, &rows);
+    out.extend(hits(&leave.rows, &picks));
+    Frame::new(t, fit(c, t, leave.bottom), out, title, top)
 }
 
 /// The file manager, every entry of the folder shown, folders first.

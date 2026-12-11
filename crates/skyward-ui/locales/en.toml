@@ -482,6 +482,15 @@ ip_address = "IP address"
 subnet_mask = "Subnet mask"
 router = "Router"
 forget = "Forget network"
+# The row of the joined network's details that leaves it and keeps its
+# password.
+disconnect = "Disconnect"
+# Under a network in range that was joined before and is kept.
+saved = "Saved"
+# The title over the networks kept that are not in range.
+saved_networks = "Saved networks"
+# Under a network kept that is not in range, and its status in its details.
+out_of_range = "Out of range"
 generation = "Wi-Fi {n}"
 # What the home page says beside its WLAN entry.
 off = "Off"

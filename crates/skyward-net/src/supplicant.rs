@@ -72,6 +72,23 @@ pub struct Bss {
     pub ssid: Vec<u8>,
 }
 
+/// What starts a scan. A network that hides its name answers only a scan
+/// that names it, so each of `named` is asked for by name, in hex, after a
+/// name of no bytes, which asks every network as a scan with no names does.
+/// It comes first because the supplicant cuts a list the driver has no room
+/// for short from its end.
+pub fn scan_command(named: &[Vec<u8>]) -> String {
+    if named.is_empty() {
+        return "SCAN".into();
+    }
+    let mut command = String::from("SCAN ssid ");
+    for ssid in named {
+        command.push_str(" ssid ");
+        command.push_str(&hex::encode(ssid));
+    }
+    command
+}
+
 /// Which fields of an access point [`bss_command`] asks for, and that a
 /// line of `====` follows each: its place in the list, BSSID, frequency,
 /// signal level, flags and SSID.
@@ -381,6 +398,13 @@ mod tests {
         assert_eq!(String::from_utf8(found[1].ssid.clone()).unwrap(), "Skyward客厅");
         assert!(bss_list("").unwrap().is_empty(), "no access point found answers nothing");
         assert!(bss_list("id=1\nbssid=x\n====\n").is_err(), "a block missing a field is not an access point");
+    }
+
+    #[test]
+    fn a_scan_asks_by_name_for_the_networks_that_hide_theirs() {
+        assert_eq!(scan_command(&[]), "SCAN");
+        assert_eq!(scan_command(&[b"Attic".to_vec()]), "SCAN ssid  ssid 4174746963", "every network first, as a name of no bytes");
+        assert_eq!(scan_command(&[b"Attic".to_vec(), "客厅".as_bytes().to_vec()]), "SCAN ssid  ssid 4174746963 ssid e5aea2e58e85");
     }
 
     #[test]

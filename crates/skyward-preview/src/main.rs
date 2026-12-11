@@ -9,6 +9,7 @@ use skyward_net::download::{Failure as DownloadFailure, Progress};
 use skyward_net::github::{Build, Newest};
 use skyward_net::reach::Reach;
 use skyward_net::release::{Release, Unanswered};
+use skyward_net::saved::{Saved, SavedNetworks, Secret};
 use skyward_net::supplicant::Security;
 use skyward_net::wlan::{Bands, Joined, Link, Network, Power, Stage as Joining, Traffic, Wlan};
 use skyward_systems::{Named, Other, Overview, Who};
@@ -571,7 +572,7 @@ fn main() -> Result<()> {
     let adding = |app: &mut App, name: &str, security: Security, field: Field, choosing: bool| {
         app.state.adding = Some(Adding { name: name.into(), security, field, choosing });
     };
-    let pages: [PageShot; 191] = [
+    let pages: [PageShot; 196] = [
         ("11-install-light-locked", Screen::Install, false, &|app| {
             app.state.data = Data::Locked { user: 0, keys: Keys::Digits, checking: false };
         }),
@@ -824,6 +825,38 @@ fn main() -> Result<()> {
         ("182-wlan-light-login", Screen::Wlan, false, &|app| {
             let login = Reach::Login(Some("http://192.168.64.254:2060/redirect/?pip=192.168.72.76".into()));
             app.state.wlan = Some(joined(Joining::Connected(Link { reach: Some(login), ..router_link() })));
+        }),
+        ("205-wlan-light-saved", Screen::Wlan, false, &|app| {
+            app.state.wlan = Some(Wlan { power: Power::On, networks: nearby(), joined: None });
+            app.state.saved = kept_networks();
+            app.state.left = vec![b"Skyward".to_vec()];
+        }),
+        ("206-wlan-dark-saved-joined", Screen::Wlan, true, &|app| {
+            app.state.wlan = Some(joined(Joining::Connected(router_link())));
+            app.state.saved = kept_networks();
+        }),
+        ("207-wlan-network-light-saved-joined", Screen::WlanNetwork, false, &|app| {
+            app.state.wlan = Some(joined(Joining::Connected(router_link())));
+            app.state.saved = kept_networks();
+            app.state.details = Some(nearby()[0].clone());
+        }),
+        ("208-wlan-network-dark-saved-nearby", Screen::WlanNetwork, true, &|app| {
+            app.state.wlan = Some(joined(Joining::Connected(router_link())));
+            app.state.saved = kept_networks();
+            app.state.details = Some(nearby()[8].clone());
+        }),
+        ("209-wlan-network-light-saved-away", Screen::WlanNetwork, false, &|app| {
+            app.state.wlan = Some(joined(Joining::Connected(router_link())));
+            app.state.saved = kept_networks();
+            let away = &app.state.saved.all()[2];
+            app.state.details = Some(Network {
+                ssid: away.ssid.clone(),
+                name: away.name(),
+                signal: 0,
+                frequency: 0,
+                bands: Bands::default(),
+                security: away.security,
+            });
         }),
         ("159-filesystems-light", Screen::Filesystems, false, &|app| app.set_filesystems(Ok(phone_filesystems(true)))),
         ("160-filesystems-dark-closed", Screen::Filesystems, true, &|app| {
@@ -1657,6 +1690,22 @@ fn joined(stage: Joining) -> Wlan {
     let n = nearby();
     let j = Joined { ssid: n[0].ssid.clone(), name: n[0].name.clone(), security: n[0].security, stage };
     Wlan { power: Power::On, networks: n, joined: Some(j) }
+}
+
+/// Networks joined before: two of [`nearby`], and two out of range, one of
+/// them added by hand as it hides its name.
+fn kept_networks() -> SavedNetworks {
+    let k = |name: &str, security: Security, hidden: bool| {
+        let password = Secret(if security == Security::Open { String::new() } else { "skyward2024".into() });
+        Saved { ssid: name.as_bytes().to_vec(), security, password, hidden }
+    };
+    let mut kept = SavedNetworks::default();
+    // The last remembered is the first listed.
+    kept.remember(k("Skyward-Cabin", Security::Open, false));
+    kept.remember(k("Skyward-Studio", Security::Psk, true));
+    kept.remember(k("Skyward-Family", Security::Sae, false));
+    kept.remember(k("Skyward", Security::Psk, false));
+    kept
 }
 
 /// What a home router gave the 13 Ultra.

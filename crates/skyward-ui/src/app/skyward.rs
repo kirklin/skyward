@@ -123,7 +123,7 @@ mod tests {
         assert!(tap(&mut app, &f, &i, Action::CheckSkyward).is_empty());
         assert_eq!(app.screen(), Screen::Wlan, "asking takes a network, which the WLAN page joins");
         app.key(Key::Back, 0);
-        app.set_wlan(connected("Skyward"));
+        app.set_wlan(connected("Skyward"), 0);
         assert_eq!(tap(&mut app, &f, &i, Action::CheckSkyward), vec![Effect::CheckSkyward]);
         assert_eq!(app.state.skyward_check, SkywardCheck::Asking);
         app.skyward_checked(Ok(skyward_newest(true)));

@@ -115,7 +115,7 @@ mod tests {
         assert!(tap(&mut app, &f, &i, Action::CheckUpdate).is_empty());
         assert_eq!(app.screen(), Screen::Wlan, "asking takes a network, which the WLAN page joins");
         app.key(Key::Back, 0);
-        app.set_wlan(connected("Skyward"));
+        app.set_wlan(connected("Skyward"), 0);
         assert_eq!(tap(&mut app, &f, &i, Action::CheckUpdate), vec![Effect::CheckUpdate]);
         assert_eq!(app.state.check, Check::Asking);
         app.update_checked(Ok(Some(newest())), Have::Nothing);

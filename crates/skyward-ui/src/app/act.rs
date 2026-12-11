@@ -48,11 +48,14 @@ impl App {
                 }
             }
             // The switch moves at once; the runtime then tells how the WLAN
-            // came up, or went off.
+            // came up, or went off. How it was turned is kept between
+            // starts.
             Action::Toggle(Switch::Wlan) => {
                 let w = self.state.wlan.as_mut().expect("the WLAN switch shows on a phone whose WLAN is brought up");
                 let on = matches!(w.power, Power::Off | Power::Failed(_));
                 *w = Wlan { power: if on { Power::Starting } else { Power::Off }, ..Wlan::default() };
+                self.state.wlan_on = on;
+                self.state.asked_join = None;
                 self.refresh();
                 return vec![Effect::Wlan(on)];
             }
@@ -416,18 +419,15 @@ impl App {
                 if w.joined.as_ref().is_some_and(|j| j.ssid == network.ssid) {
                     return self.act(Action::OpenJoined, now);
                 }
-                match network.security {
-                    Security::Wep => self.say(l.pick(texts::toast::WEP_UNSUPPORTED), now),
-                    Security::Enterprise => self.say(l.pick(texts::toast::ENTERPRISE_UNSUPPORTED), now),
-                    s if s.password() => self.ask_password(network),
-                    _ => {
-                        return vec![Effect::JoinWlan {
-                            ssid: network.ssid,
-                            name: network.name,
-                            security: network.security,
-                            password: Secret::default(),
-                        }]
-                    }
+                // One joined before is joined with the password kept for
+                // it, and no password is asked for.
+                let kept = self.state.saved.of(&network).map(|n| n.password.clone());
+                match (network.security, kept) {
+                    (Security::Wep, _) => self.say(l.pick(texts::toast::WEP_UNSUPPORTED), now),
+                    (Security::Enterprise, _) => self.say(l.pick(texts::toast::ENTERPRISE_UNSUPPORTED), now),
+                    (_, Some(password)) => return vec![self.join_wlan(network.ssid, network.name, network.security, password, true)],
+                    (s, None) if s.password() => self.ask_password(network),
+                    (_, None) => return vec![self.join_wlan(network.ssid, network.name, network.security, Secret::default(), false)],
                 }
             }
             Action::NetworkDetails(i) => {
@@ -436,7 +436,14 @@ impl App {
                 self.state.details = Some(network);
                 self.open(Screen::WlanNetwork);
             }
-            Action::OpenJoined => {
+            // A network out of range is shown as it was joined.
+            Action::SavedDetails(i) => {
+                let Some(kept) = self.state.saved.all().get(i) else { return Vec::new() };
+                self.state.details =
+                    Some(Network { ssid: kept.ssid.clone(), name: kept.name(), signal: 0, frequency: 0, bands: Default::default(), security: kept.security });
+                self.open(Screen::WlanNetwork);
+            }
+            Action::OpenJoined | Action::JoinedDetails => {
                 let w = self.state.wlan.as_ref().expect("a network is chosen on a phone whose WLAN is brought up");
                 let Some(j) = w.joined.clone() else { return Vec::new() };
                 // As found, where it still is; as it was chosen otherwise.
@@ -449,7 +456,7 @@ impl App {
                     bands: Default::default(),
                     security: j.security,
                 });
-                if j.stage == Joining::WrongPassword {
+                if action == Action::OpenJoined && j.stage == Joining::WrongPassword {
                     self.ask_password(network);
                 } else {
                     self.state.details = Some(network);
@@ -457,8 +464,27 @@ impl App {
                 }
             }
             Action::LeaveNetwork => {
+                let w = self.state.wlan.as_ref().expect("a network is left on a phone whose WLAN is brought up");
+                let Some(ssid) = w.joined.as_ref().map(|j| j.ssid.clone()) else { return Vec::new() };
+                if !self.state.left.contains(&ssid) {
+                    self.state.left.push(ssid);
+                }
+                self.state.asked_join = None;
                 let mut fx = self.back(now);
                 fx.push(Effect::LeaveWlan);
+                return fx;
+            }
+            Action::ForgetNetwork => {
+                let ssid = self.state.details.as_ref().expect("a network is forgotten on its details page").ssid.clone();
+                let w = self.state.wlan.as_ref().expect("a network is forgotten on a phone whose WLAN is brought up");
+                let joined = w.joined.as_ref().is_some_and(|j| j.ssid == ssid);
+                self.state.saved.forget(&ssid);
+                self.state.left.retain(|left| *left != ssid);
+                let mut fx = self.back(now);
+                if joined {
+                    self.state.asked_join = None;
+                    fx.push(Effect::LeaveWlan);
+                }
                 return fx;
             }
             Action::Rescan => return vec![Effect::ScanWlan],
@@ -664,7 +690,7 @@ impl App {
                         None => {
                             let password = Secret(std::mem::take(&mut self.state.password));
                             let mut fx = self.back(now);
-                            fx.push(Effect::JoinWlan { ssid: network.ssid, name: network.name, security: network.security, password });
+                            fx.push(self.join_wlan(network.ssid, network.name, network.security, password, false));
                             return fx;
                         }
                     }
@@ -694,7 +720,7 @@ impl App {
                                 false => Secret::default(),
                             };
                             let mut fx = self.back(now);
-                            fx.push(Effect::JoinWlan { ssid: name.clone().into_bytes(), name, security, password });
+                            fx.push(self.join_wlan(name.clone().into_bytes(), name, security, password, false));
                             return fx;
                         }
                     }

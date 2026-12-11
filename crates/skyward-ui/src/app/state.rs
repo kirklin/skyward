@@ -189,6 +189,20 @@ pub struct State {
     /// The WLAN, as the runtime last told it; none on a phone whose WLAN the
     /// recovery does not bring up.
     pub wlan: Option<Wlan>,
+    /// The WLAN's switch as it was last turned, which is kept between
+    /// starts: the WLAN comes on again with the recovery where it was on.
+    pub wlan_on: bool,
+    /// The networks joined before, kept between starts with what each was
+    /// joined with, the one joined last first.
+    pub saved: SavedNetworks,
+    /// The networks kept that are not joined by themselves again until the
+    /// recovery starts anew: those the user left, and those that refused
+    /// the password kept for them.
+    pub left: Vec<Vec<u8>>,
+    /// The network the pages last asked the runtime to join, while it is
+    /// the one being joined or the runtime has yet to tell of it; no other
+    /// is joined by itself meanwhile.
+    pub asked_join: Option<AskedJoin>,
     /// The network the password page is for, and what is typed there.
     pub joining: Option<Network>,
     /// The network the details page is of, as it was found.
@@ -290,6 +304,10 @@ impl Default for State {
             part_work: None,
             update: Standing::None,
             wlan: None,
+            wlan_on: false,
+            saved: SavedNetworks::default(),
+            left: Vec::new(),
+            asked_join: None,
             joining: None,
             details: None,
             adding: None,

@@ -28,6 +28,7 @@ use skyward_install::{Candidate as FlashCandidate, Event, ImageKind, Outcome, Pl
 use skyward_net::download::{Failure, Progress};
 use skyward_net::github::{Build, Newest};
 use skyward_net::release::{Release, Unanswered};
+use skyward_net::saved::{Saved, SavedNetworks, SSID_MAX};
 use skyward_net::supplicant::Security;
 use skyward_net::wlan::{Joined, Network, Power, Stage as Joining, Traffic, Wlan};
 use skyward_systems::{Overview, Who};
@@ -350,17 +351,27 @@ pub enum Action {
     ChooseFs(FsChoice),
     /// Stop copying, moving or deleting.
     StopJob,
-    /// Join the network at this place in the list of those in range, or
-    /// open the page of the one joined.
+    /// Join the network at this place in the list of those in range, with
+    /// the password kept for it where it was joined before, or open the
+    /// page of the one joined.
     JoinNetwork(usize),
     /// Open the details of the network at this place in the list of those
     /// in range.
     NetworkDetails(usize),
+    /// Open the details of the network at this place among those kept, one
+    /// that is not in range.
+    SavedDetails(usize),
     /// The network chosen: its password again once refused, its details
     /// otherwise.
     OpenJoined,
-    /// Leave the network joined, and forget it.
+    /// Open the details of the network chosen, however joining it goes.
+    JoinedDetails,
+    /// Leave the network joined, which stays kept, and is not joined by
+    /// itself again until the recovery starts anew.
     LeaveNetwork,
+    /// Keep the network the details page shows no longer, and leave it
+    /// where it is the one joined.
+    ForgetNetwork,
     /// Look for the networks in range again.
     Rescan,
     /// Open the page that adds a network by hand.
@@ -586,7 +597,10 @@ pub enum Effect {
     /// [`App::set_wlan`].
     Wlan(bool),
     ScanWlan,
-    JoinWlan { ssid: Vec<u8>, name: String, security: Security, password: Secret },
+    /// Join a network, one that was `hidden` from the scans as it was
+    /// joined before among them; once it is joined, what it was joined
+    /// with comes back with [`App::wlan_joined`].
+    JoinWlan { ssid: Vec<u8>, name: String, security: Security, password: Secret, hidden: bool },
     LeaveWlan,
     /// Ask the update server for the newest system, telling what it
     /// answered with [`App::update_checked`].

@@ -30,6 +30,7 @@ use skyward_block::usb::{self, Drive};
 use skyward_net::download::{self, Failure};
 use skyward_net::http::Servers;
 use skyward_net::release::{Installed, Release, Unanswered};
+use skyward_net::saved::SavedNetworks;
 use skyward_net::wlan::{Power as WlanPower, Stage as Joining, Wlan};
 use skyward_sys::sleep::{Sleeper, Slept};
 use skyward_sys::uevent;
@@ -1170,6 +1171,8 @@ struct Pages<'a> {
     haptics: Option<Haptics>,
     backlight: Option<Backlight>,
     keeper: Keeper,
+    /// Keeps the file of the WLAN networks joined as the settings' is kept.
+    networks: Keeper<SavedNetworks>,
     shown_clock: String,
     /// The page shown first, until it has been told it shows.
     arriving: Option<Incoming>,
@@ -1248,6 +1251,9 @@ struct Pages<'a> {
     servers: Servers,
     /// The WLAN, on a phone whose driver the recovery brings up.
     wlan: Option<wlan::Worker>,
+    /// The networks the WLAN was last told to ask for by name in its
+    /// scans: those kept that hide their names.
+    named: Vec<Vec<u8>>,
     scanned_at: Instant,
     /// Asking the update server, and downloading the full package.
     checker: Option<updates::Worker>,
@@ -1359,11 +1365,16 @@ impl<'a> Pages<'a> {
                 None
             }
         };
-        app.take_settings(kept.settings(), named);
+        app.take_settings(kept.held(), named);
         for what in missing {
             app.started_without(what);
         }
         let keeper = Keeper::new(&kept);
+        // So are the WLAN networks joined then, which the WLAN joins again
+        // by itself once it is on.
+        let kept_networks = settings::read_networks()?;
+        app.set_saved(kept_networks.held().cloned().unwrap_or_default());
+        let networks = Keeper::new(&kept_networks);
         skyward_sys::kmsg(&format!(
             "the pages speak {:?}, {}, and the locale named is {}",
             app.state.lang,
@@ -1469,6 +1480,7 @@ impl<'a> Pages<'a> {
             haptics,
             backlight,
             keeper,
+            networks,
             shown_clock: String::new(),
             arriving: Some(Incoming::Arrived),
             readings,
@@ -1503,6 +1515,7 @@ impl<'a> Pages<'a> {
             switched: false,
             servers: Arc::new(Mutex::new(Vec::new())),
             wlan: None,
+            named: Vec::new(),
             scanned_at: Instant::now(),
             checker: None,
             downloader: None,
@@ -1620,8 +1633,12 @@ impl<'a> Pages<'a> {
             }
             self.app.set_update(standing);
         }
-        // The WLAN starts off. Without the bundle of the vendor interface's
-        // libraries the supplicant does not start, and the WLAN page says why.
+        // Without the bundle of the vendor interface's libraries the
+        // supplicant does not start, and the WLAN page says why. The WLAN
+        // comes on where its switch was left on at the start before, and
+        // the pages start with nothing asked of them: work the system asked
+        // for goes on with the WLAN off, and fastboot shows no pages until
+        // it is left.
         if let Some(w) = &cfg.wlan {
             self.app.state.wlan = Some(Wlan::default());
             let modules = cfg.modules.sources.iter().map(|s| skyward_modules::source_dir(s)).collect::<Result<Vec<_>>>()?;
@@ -1630,6 +1647,9 @@ impl<'a> Pages<'a> {
                 None
             });
             self.wlan = Some(wlan::Worker::start(w.clone(), modules, libraries, self.servers.clone())?);
+            if !self.fastboot && !self.request.work.lasts() {
+                self.resume_wlan()?;
+            }
         }
         self.scanned_at = Instant::now();
         self.app.state.update_server = cfg.update.is_some();
@@ -1688,7 +1708,7 @@ impl<'a> Pages<'a> {
         self.backup_told(now);
         self.merge_told(now)?;
         self.systems_told(now)?;
-        self.wlan_told()?;
+        self.wlan_told(now)?;
         self.keep_settings(now)?;
         self.updates_told(now)?;
         self.skyward_told(now)?;
@@ -2089,12 +2109,27 @@ impl Pages<'_> {
                 }
             }
         }
-        // Erasing all data makes /metadata afresh, and the settings with it
-        // are written there again.
+        // Erasing all data makes /metadata afresh.
         if erased {
             self.eraser = None;
-            self.keeper.remade();
+            self.metadata_remade()?;
         }
+        Ok(())
+    }
+
+    /// /metadata may have been erased or made afresh. The settings the
+    /// pages show are written there again. The networks kept go with what
+    /// was erased, passwords and all: with their file gone the pages keep
+    /// none, and with it still there they keep theirs, which it is brought
+    /// in step with.
+    fn metadata_remade(&mut self) -> Result<()> {
+        self.keeper.remade();
+        let kept = settings::read_networks()?;
+        if kept == Kept::Nothing {
+            skyward_sys::kmsg("the file of networks is gone, and the networks kept with it")?;
+            self.app.set_saved(SavedNetworks::default());
+        }
+        self.networks = Keeper::new(&kept);
         Ok(())
     }
 
@@ -2180,7 +2215,7 @@ impl Pages<'_> {
         // the settings are kept on.
         if parted {
             self.part_worker = None;
-            self.keeper.remade();
+            self.metadata_remade()?;
         }
         Ok(())
     }
@@ -2283,16 +2318,32 @@ impl Pages<'_> {
     /// What the WLAN told; its page scans again now and then while it
     /// shows, as the stock settings do. A system clock set to the time a
     /// server gave shows in the status bar at once.
-    fn wlan_told(&mut self) -> Result<()> {
-        if let Some((told, traffic, clock_set)) = self.wlan.as_ref().map(wlan::Worker::told) {
-            if let Some(w) = told {
-                self.app.set_wlan(w);
+    fn wlan_told(&mut self, now: u64) -> Result<()> {
+        if let Some(said) = self.wlan.as_ref().map(wlan::Worker::told) {
+            for network in said.joined {
+                skyward_sys::kmsg(&format!("joined {}, which is kept", network.name()))?;
+                self.app.wlan_joined(network);
             }
-            if let Some(t) = traffic {
+            // With no network chosen, the pages ask for one kept to be
+            // joined.
+            if let Some(w) = said.wlan {
+                let effects = self.app.set_wlan(w, now);
+                self.carry_out(effects, now)?;
+            }
+            if let Some(t) = said.traffic {
                 self.app.set_traffic(t);
             }
-            if clock_set {
+            if said.clock_set {
                 self.read_clock()?;
+            }
+        }
+        // The networks kept that hide their names are asked for by name
+        // in each scan.
+        if let Some(worker) = &self.wlan {
+            let named = self.app.state.saved.hidden();
+            if named != self.named {
+                worker.send(wlan::Command::Named(named.clone()));
+                self.named = named;
             }
         }
         let wlan_on = self.app.state.wlan.as_ref().is_some_and(|w| w.power == WlanPower::On);
@@ -2306,7 +2357,8 @@ impl Pages<'_> {
     /// Settings changed go into their file a moment after the last change,
     /// while nothing else has /metadata: not in fastboot, whose fastbootd
     /// may, nor while an install, a merge, erasing, a backup or work on
-    /// whole partitions is under way.
+    /// whole partitions is under way. So do the WLAN networks joined, into
+    /// theirs.
     fn keep_settings(&mut self, now: u64) -> Result<()> {
         let metadata_busy = self.fastboot
             || self.installer.is_some()
@@ -2315,9 +2367,10 @@ impl Pages<'_> {
             || self.backuper.is_some()
             || self.part_worker.is_some()
             || self.systems_worker.as_ref().is_some_and(systems::Worker::busy);
-        if !metadata_busy
-            && let Some(due) = self.keeper.due(self.app.settings(), now)
-        {
+        if metadata_busy {
+            return Ok(());
+        }
+        if let Some(due) = self.keeper.due(self.app.settings(), now) {
             match settings::write(&due) {
                 Ok(()) => {
                     skyward_sys::kmsg("the settings are kept")?;
@@ -2326,6 +2379,18 @@ impl Pages<'_> {
                 Err(e) => {
                     skyward_sys::kmsg(&format!("the settings were not kept: {e:#}"))?;
                     self.keeper.failed();
+                }
+            }
+        }
+        if let Some(due) = self.networks.due(self.app.state.saved.clone(), now) {
+            match settings::write_networks(&due) {
+                Ok(()) => {
+                    skyward_sys::kmsg(&format!("{} networks are kept", due.all().len()))?;
+                    self.networks.written(due);
+                }
+                Err(e) => {
+                    skyward_sys::kmsg(&format!("the networks were not kept: {e:#}"))?;
+                    self.networks.failed();
                 }
             }
         }
@@ -2585,6 +2650,12 @@ impl Pages<'_> {
         Ok(())
     }
 
+    /// Turn the WLAN on where its switch was left on at the start before.
+    fn resume_wlan(&mut self) -> Result<()> {
+        let effects = self.app.resume_wlan();
+        self.carry_out(effects, monotonic_ms())
+    }
+
     /// Do what a page asks for, and give what the pages ask for in answer
     /// to it.
     fn effect(&mut self, fx: Effect, now: u64) -> Result<Vec<Effect>> {
@@ -2718,8 +2789,8 @@ impl Pages<'_> {
                 self.scanned_at = Instant::now();
                 wlan_worker(&self.wlan)?.send(wlan::Command::Scan);
             }
-            Effect::JoinWlan { ssid, name, security, password } => {
-                wlan_worker(&self.wlan)?.send(wlan::Command::Join { ssid, name, security, password: password.0 })
+            Effect::JoinWlan { ssid, name, security, password, hidden } => {
+                wlan_worker(&self.wlan)?.send(wlan::Command::Join { ssid, name, security, password: password.0, hidden })
             }
             Effect::LeaveWlan => wlan_worker(&self.wlan)?.send(wlan::Command::Leave),
             Effect::CheckUpdate => self.check_update()?,
@@ -3103,7 +3174,7 @@ impl Pages<'_> {
         if let Some(w) = self.systems_worker.as_mut() {
             w.send(systems::Task::Resume);
         }
-        Ok(())
+        self.resume_wlan()
     }
 
     /// Turn file transfer on or off. A port that something else has takes

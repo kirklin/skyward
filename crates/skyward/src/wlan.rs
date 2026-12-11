@@ -1,8 +1,9 @@
 //! The phone's WLAN inside the recovery, on a thread of its own: the driver
 //! brought up, the phone's own wpa_supplicant joining networks, and an
 //! address asked for over DHCP and kept. The screen is told how things
-//! stand each time that changes. The first network found to reach the
-//! internet is asked the time, which the system clock is set to.
+//! stand each time that changes, and what a network was joined with once
+//! it is joined. The first network found to reach the internet is asked
+//! the time, which the system clock is set to.
 
 use anyhow::{bail, ensure, Context, Result};
 use skyward_config::{Firmware, Wlan as Config};
@@ -10,6 +11,7 @@ use skyward_net::dhcp::{self, Kept, Lease};
 use skyward_net::http::Servers;
 use skyward_net::iface;
 use skyward_net::reach::{self, Reach};
+use skyward_net::saved::{Saved, Secret};
 use skyward_net::sntp::{self, Sought, Time};
 use skyward_net::supplicant::{self, Bss, Control, Event as Told, Security};
 use skyward_net::wlan::{self, Joined, Link, Next, Power, Stage, Traffic, Wlan};
@@ -68,7 +70,12 @@ pub enum Command {
     On,
     Off,
     Scan,
-    Join { ssid: Vec<u8>, name: String, security: Security, password: String },
+    /// The networks every scan from here on asks for by name: those that
+    /// hide their names, which no scan finds otherwise.
+    Named(Vec<Vec<u8>>),
+    /// Join a network, one `hidden` from the scans as it was joined
+    /// before among them.
+    Join { ssid: Vec<u8>, name: String, security: Security, password: String, hidden: bool },
     Leave,
 }
 
@@ -90,12 +97,28 @@ enum Asked {
 }
 
 /// What the thread tells the screen: how the WLAN stands, how fast data
-/// went over it in the last second, or that the system clock was set to
-/// the time a server gave.
+/// went over it in the last second, that the network asked for is joined,
+/// with what it was joined with, or that the system clock was set to the
+/// time a server gave.
 enum Report {
     Wlan(Wlan),
     Traffic(Traffic),
+    Joined(Saved),
     Clock,
+}
+
+/// What the thread told since it was last asked.
+#[derive(Default)]
+pub struct Said {
+    /// How the WLAN stands now.
+    pub wlan: Option<Wlan>,
+    /// How fast data went over it in the last second.
+    pub traffic: Option<Traffic>,
+    /// The networks joined, in the order they were, each with what it was
+    /// joined with.
+    pub joined: Vec<Saved>,
+    /// Whether the system clock was set.
+    pub clock_set: bool,
 }
 
 pub struct Worker {
@@ -115,7 +138,19 @@ impl Worker {
         let (inbox, asked) = worker::telling().context("make the WLAN thread's inbox")?;
         let back = inbox.clone();
         let worker = worker::Worker::start("wlan", move |tell| {
-            let mut s = Station { cfg, modules, libraries, servers, state: Wlan::default(), running: None, sought: Sought::default(), back, tell };
+            let mut s = Station {
+                cfg,
+                modules,
+                libraries,
+                servers,
+                state: Wlan::default(),
+                running: None,
+                sought: Sought::default(),
+                named: Vec::new(),
+                trying: None,
+                back,
+                tell,
+            };
             s.run(&asked);
         })?;
         Ok(Worker { inbox, worker })
@@ -130,19 +165,18 @@ impl Worker {
         self.worker.fd()
     }
 
-    /// How the WLAN stands now, and how fast data went over it in the last
-    /// second, each if told since the last call, and whether the system
-    /// clock was set since then.
-    pub fn told(&self) -> (Option<Wlan>, Option<Traffic>, bool) {
-        let (mut wlan, mut traffic, mut clock) = (None, None, false);
+    /// What the thread told since the last call.
+    pub fn told(&self) -> Said {
+        let mut said = Said::default();
         for report in self.worker.events() {
             match report {
-                Report::Wlan(w) => wlan = Some(w),
-                Report::Traffic(t) => traffic = Some(t),
-                Report::Clock => clock = true,
+                Report::Wlan(w) => said.wlan = Some(w),
+                Report::Traffic(t) => said.traffic = Some(t),
+                Report::Joined(network) => said.joined.push(network),
+                Report::Clock => said.clock_set = true,
             }
         }
-        (wlan, traffic, clock)
+        said
     }
 }
 
@@ -214,6 +248,11 @@ struct Station {
     /// Whether the system clock has been set from the network, which a
     /// WLAN turned off and on again does not undo.
     sought: Sought,
+    /// The networks each scan asks for by name.
+    named: Vec<Vec<u8>>,
+    /// What the network chosen is being joined with, until it is joined
+    /// and the screen is told so, or it refuses the password.
+    trying: Option<Saved>,
     /// What a thread asking for an address, looking how far the network
     /// reaches, or asking the time, answers to: the thread's own inbox.
     back: Teller<Inbox>,
@@ -267,18 +306,32 @@ impl Station {
                 if let Some(r) = &self.running {
                     // A scan under way answers FAIL-BUSY, and its results
                     // come all the same.
-                    if let Err(e) = r.control.ask("SCAN") {
-                        self.lost(e);
+                    match r.control.ask(&supplicant::scan_command(&self.named)) {
+                        Ok(answer) if matches!(answer.trim_end(), "OK" | "FAIL-BUSY") => {}
+                        Ok(answer) => {
+                            let _ = skyward_sys::kmsg(&format!("wpa_supplicant did not scan: {}", answer.trim_end()));
+                        }
+                        Err(e) => self.lost(e),
                     }
                 }
             }
-            Command::Join { ssid, name, security, password } => {
+            Command::Named(named) => self.named = named,
+            Command::Join { ssid, name, security, password, hidden } => {
                 self.unaddress();
+                // One the last scan did not see may hide its name, as one
+                // added by hand may; one that hid it before still does,
+                // though a scan that asked for it by name has found it.
+                let seen = self.running.as_ref().is_some_and(|r| r.found.iter().any(|b| b.ssid == ssid));
+                let with = Saved { ssid: ssid.clone(), security, password: Secret(password), hidden: hidden || !seen };
                 let mut joined = Joined { ssid, name, security, stage: Stage::Joining };
-                if let Err(e) = self.join(&joined, &password) {
-                    let _ = skyward_sys::kmsg(&format!("joining {} failed: {e:#}", joined.name));
-                    joined.stage = Stage::Failed;
-                }
+                self.trying = match self.join(&with) {
+                    Ok(()) => Some(with),
+                    Err(e) => {
+                        let _ = skyward_sys::kmsg(&format!("joining {} failed: {e:#}", joined.name));
+                        joined.stage = Stage::Failed;
+                        None
+                    }
+                };
                 self.state.joined = Some(joined);
             }
             Command::Leave => {
@@ -288,6 +341,7 @@ impl Station {
                 {
                     self.lost(e);
                 }
+                self.trying = None;
                 self.state.joined = None;
             }
         }
@@ -355,6 +409,7 @@ impl Station {
         if let Err(e) = iface::set_up(&self.cfg.interface, false) {
             let _ = skyward_sys::kmsg(&format!("{e:#}"));
         }
+        self.trying = None;
         self.state = Wlan::default();
     }
 
@@ -365,14 +420,11 @@ impl Station {
         self.state.power = Power::Failed(format!("{e:#}"));
     }
 
-    fn join(&self, joined: &Joined, password: &str) -> Result<()> {
+    fn join(&self, with: &Saved) -> Result<()> {
         let r = self.running.as_ref().context("the WLAN is off")?;
         r.control.order("REMOVE_NETWORK all")?;
         let id: u32 = r.control.ask("ADD_NETWORK")?.trim().parse().context("wpa_supplicant numbered the network with no number")?;
-        // One the last scan did not see may hide its name, as one added by
-        // hand may.
-        let hidden = !r.found.iter().any(|b| b.ssid == joined.ssid);
-        for c in supplicant::network_commands(id, &joined.ssid, joined.security, password, hidden)? {
+        for c in supplicant::network_commands(id, &with.ssid, with.security, &with.password.0, with.hidden)? {
             r.control.order(&c)?;
         }
         r.control.order(&format!("SELECT_NETWORK {id}"))
@@ -419,9 +471,18 @@ impl Station {
         let Some(j) = &mut self.state.joined else { return };
         match j.on(told) {
             Next::Show => {}
-            Next::Address => self.ask_address(),
+            // The keys are agreed, so the password is the network's: the
+            // screen is told what joined it, once for each time it was
+            // asked for.
+            Next::Address => {
+                if let Some(with) = self.trying.take() {
+                    self.tell.tell(Report::Joined(with));
+                }
+                self.ask_address()
+            }
             Next::Unaddress => self.unaddress(),
             Next::Forget => {
+                self.trying = None;
                 if let Some(r) = &self.running
                     && let Err(e) = r.control.order("REMOVE_NETWORK all")
                 {

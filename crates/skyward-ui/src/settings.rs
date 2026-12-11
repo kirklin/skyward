@@ -55,6 +55,9 @@ pub struct Settings {
     pub vibration: f32,
     /// A computer connected over USB is offered internal storage.
     pub file_transfer: bool,
+    /// The WLAN's switch is on, and the WLAN comes on again with the
+    /// recovery.
+    pub wlan: bool,
     pub install: Install,
     pub backup: Backup,
     pub logs: Logs,
@@ -134,6 +137,7 @@ impl Settings {
             vibrate: state.vibrate,
             vibration: state.vibration,
             file_transfer: state.file_transfer,
+            wlan: state.wlan_on,
             install: Install { check_signature: state.check_signature, keep_recovery: state.keep_recovery },
             backup: Backup {
                 parts: names(&state.backup, &PARTS),
@@ -196,6 +200,7 @@ impl Settings {
             state.vibration = self.vibration;
         }
         state.file_transfer = self.file_transfer;
+        state.wlan_on = self.wlan;
         state.check_signature = self.install.check_signature;
         state.keep_recovery = self.install.keep_recovery;
         state.backup = picked(&self.backup.parts, &PARTS);
@@ -223,52 +228,54 @@ fn picked<const N: usize>(kept: &[String], all: &[&str; N]) -> [bool; N] {
     all.map(|name| kept.iter().any(|k| k == name))
 }
 
-/// What the settings file held as the recovery started.
+/// What a file the recovery keeps between starts held as it started: the
+/// settings, or the networks joined.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Kept {
-    Settings(Box<Settings>),
-    /// No settings: no file, or one that does not read as settings.
+pub enum Kept<T = Settings> {
+    Held(Box<T>),
+    /// Nothing: no file, or one that does not read as what it keeps.
     Nothing,
     /// Where the file is could not be read; it is left alone this time.
     Unreadable,
 }
 
-impl Kept {
-    /// The settings the file held, if it held any.
-    pub fn settings(&self) -> Option<&Settings> {
+impl<T> Kept<T> {
+    /// What the file held, if it held anything.
+    pub fn held(&self) -> Option<&T> {
         match self {
-            Kept::Settings(settings) => Some(settings),
+            Kept::Held(held) => Some(held),
             Kept::Nothing | Kept::Unreadable => None,
         }
     }
 }
 
-/// Keeps the settings file in step with the settings the pages show:
-/// what changed goes into it once it has stood unchanged for [`WAIT_MS`].
+/// Keeps a file in step with what the pages show, the settings or the
+/// networks joined: what changed goes into it once it has stood unchanged
+/// for [`WAIT_MS`].
 #[derive(Debug, Clone, PartialEq)]
-pub struct Keeper {
+pub struct Keeper<T = Settings> {
     /// What the file holds; none while that is not known, when the file is
     /// left alone.
-    holds: Option<Option<Settings>>,
-    /// The settings the pages showed when last looked at, and since when;
-    /// with no time once writing them failed, until they change.
-    standing: Option<(Settings, Option<u64>)>,
+    holds: Option<Option<T>>,
+    /// What the pages showed when last looked at, and since when; with no
+    /// time once writing it failed, until it changes.
+    standing: Option<(T, Option<u64>)>,
 }
 
-impl Keeper {
-    pub fn new(kept: &Kept) -> Keeper {
+impl<T: Clone + PartialEq> Keeper<T> {
+    pub fn new(kept: &Kept<T>) -> Keeper<T> {
         let holds = match kept {
-            Kept::Settings(settings) => Some(Some(settings.as_ref().clone())),
+            Kept::Held(held) => Some(Some(held.as_ref().clone())),
             Kept::Nothing => Some(None),
             Kept::Unreadable => None,
         };
         Keeper { holds, standing: None }
     }
 
-    /// The settings to write at `now`, given those the pages `show`: none
-    /// while they are what the file holds, or have stood unchanged for less
-    /// than [`WAIT_MS`], or what the file holds is not known.
-    pub fn due(&mut self, show: Settings, now: u64) -> Option<Settings> {
+    /// What to write at `now`, given what the pages `show`: nothing while
+    /// that is what the file holds, or has stood unchanged for less than
+    /// [`WAIT_MS`], or what the file holds is not known.
+    pub fn due(&mut self, show: T, now: u64) -> Option<T> {
         let holds = self.holds.as_ref()?;
         if holds.as_ref() == Some(&show) {
             self.standing = None;
@@ -283,13 +290,14 @@ impl Keeper {
         }
     }
 
-    /// `settings` are in the file now.
-    pub fn written(&mut self, settings: Settings) {
-        self.holds = Some(Some(settings));
+    /// `shown` is in the file now.
+    pub fn written(&mut self, shown: T) {
+        self.holds = Some(Some(shown));
         self.standing = None;
     }
 
-    /// Writing the settings failed: they are written again once they change.
+    /// Writing failed: what the pages show is written again once it
+    /// changes.
     pub fn failed(&mut self) {
         if let Some((_, since)) = &mut self.standing {
             *since = None;
@@ -297,7 +305,7 @@ impl Keeper {
     }
 
     /// The place the file is kept may have been made afresh, as erasing all
-    /// data makes it: the settings the pages show are written there again.
+    /// data makes it: what the pages show is written there again.
     pub fn remade(&mut self) {
         self.holds = Some(None);
         self.standing = None;
@@ -328,6 +336,7 @@ mod tests {
             vibrate: false,
             vibration: 0.4,
             file_transfer: false,
+            wlan_on: true,
             check_signature: true,
             keep_recovery: false,
             backup: [false, true, true, true, false],
@@ -343,7 +352,7 @@ mod tests {
         kept.apply(&mut back);
         assert_eq!(Settings::of(&back), Settings::of(&state));
         assert_eq!((back.lang, back.screen_off, back.time_zone), (Lang::En, 6, zone("America/New_York")));
-        assert!(!back.follow_system_zone);
+        assert!(!back.follow_system_zone && back.wlan_on);
         assert_eq!(back.system_zone, state.system_zone, "a zone of the system's that the pages do not list");
     }
 
@@ -359,6 +368,7 @@ mod tests {
         assert_eq!(json["system_time_zone"], "Europe/Rome", "by the name the system gives it");
         assert_eq!(json["backup"]["parts"], serde_json::json!(["boot", "modem"]));
         assert_eq!(json["logs"]["to"], "temporary");
+        assert_eq!(json["wlan"], false, "the WLAN starts off");
         assert_eq!(json["spoken"], "zh-Hans");
         assert!(json.get("language").is_none(), "no language is chosen until one is");
         let never = Settings::of(&State { screen_off: SCREEN_OFF.len() - 1, ..State::default() });
@@ -402,7 +412,7 @@ mod tests {
 
     #[test]
     fn changed_settings_are_written_once_they_have_stood_for_a_moment() {
-        let mut keeper = Keeper::new(&Kept::Settings(Box::default()));
+        let mut keeper = Keeper::new(&Kept::Held(Box::default()));
         assert_eq!(keeper.due(Settings::default(), 0), None, "what the file holds is not written again");
         let dark = Settings { dark: true, ..Settings::default() };
         assert_eq!(keeper.due(dark.clone(), 1_000), None);
@@ -442,5 +452,4 @@ mod tests {
         keeper.remade();
         keeper.due(dark.clone(), 20_000);
         assert_eq!(keeper.due(dark.clone(), 22_000), Some(dark), "erasing takes the file with it, so it is written again");
-    }
-}
+    }}

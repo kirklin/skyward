@@ -37,7 +37,8 @@ pub struct Settings {
     /// names none, as fastboot's does.
     pub spoken: Option<String>,
     pub dark: bool,
-    /// The brightness slider's place, from 0 at its left end to 1.
+    /// The screen's brightness, as a share of the panel's normal maximum:
+    /// the light itself, wherever the slider's scale has it.
     pub brightness: f32,
     /// How long the screen stays on with nothing touched, in seconds; 0
     /// keeps it on.
@@ -317,7 +318,7 @@ impl<T: Clone + PartialEq> Keeper<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::listed;
+    use crate::app::{listed, slider_place};
 
     /// Where a zone is in [`TIME_ZONES`], by its name in the tz database.
     fn zone(tz: &str) -> usize {
@@ -391,6 +392,17 @@ mod tests {
         earlier.apply(&mut state);
         assert_eq!((state.logs, state.logs_to), ([true; 4], 1), "a file that names the logs taken leaves none out");
         assert!(Settings::read("dark = true").is_err(), "not JSON");
+    }
+
+    #[test]
+    fn the_brightness_kept_is_the_light_wherever_the_slider_has_it() {
+        let kept = Settings::read(r#"{ "brightness": 0.1 }"#).unwrap();
+        let mut state = State::default();
+        kept.apply(&mut state);
+        assert_eq!(state.brightness, 0.1, "a tenth of the panel's normal maximum");
+        assert_eq!(Settings::of(&state), kept, "which the file holds as it was read");
+        let place = slider_place(state.brightness);
+        assert!((0.49..0.5).contains(&place), "the slider shows it just short of its middle: {place}");
     }
 
     #[test]

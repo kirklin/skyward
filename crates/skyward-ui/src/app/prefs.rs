@@ -413,23 +413,23 @@ impl App {
     /// Where a slider stands, as a share of its span.
     pub(super) fn level(&self, which: Slider) -> f32 {
         match which {
-            Slider::Brightness => self.state.brightness,
+            Slider::Brightness => slider_place(self.state.brightness),
             Slider::Vibration => self.state.vibration,
         }
     }
 
-    /// Set a slider to `level` of its span, the brightness no lower than
-    /// its floor, and draw the slider at `track` on the page again.
+    /// Set a slider to `level` of its span, the brightness to the light
+    /// its scale has there, and draw the slider at `track` on the page
+    /// again.
     pub(super) fn set_level(&mut self, t: &Theme, which: Slider, track: Rect, level: f32) {
-        let value = match which {
-            Slider::Brightness => &mut self.state.brightness,
-            Slider::Vibration => &mut self.state.vibration,
-        };
-        *value = level.clamp(if which == Slider::Brightness { MIN_BRIGHTNESS } else { 0.0 }, 1.0);
-        let value = *value;
+        let level = level.clamp(0.0, 1.0);
+        match which {
+            Slider::Brightness => self.state.brightness = brightness_at(level),
+            Slider::Vibration => self.state.vibration = level,
+        }
         if let Some(fr) = self.frame.as_mut() {
             fr.canvas.fill_rect(track.x, track.y, track.w, track.h, t.pal.card);
-            widgets::slider(&mut fr.canvas, t, track.x, track.y, track.w, value);
+            widgets::slider(&mut fr.canvas, t, track.x, track.y, track.w, level);
         }
         self.layer = None;
         self.dirty = true;
@@ -476,11 +476,16 @@ mod tests {
         let y = track.centre().1 - app.top().1;
         let travel = track.w - track.h;
         assert!(app.touch(Touch::Down(0, track.x + track.h / 2.0 + travel * 0.25, y), &f, 0).is_empty());
-        assert!((app.panel(0).unwrap() - 0.25).abs() < 1e-5);
+        assert!((app.panel(0).unwrap() - brightness_at(0.25)).abs() < 1e-5);
         assert!(app.touch(Touch::Move(0, track.x + track.h / 2.0 + travel * 0.75, y + 40.0), &f, 0).is_empty());
-        assert!((app.panel(0).unwrap() - 0.75).abs() < 1e-5);
+        assert!((app.panel(0).unwrap() - brightness_at(0.75)).abs() < 1e-5);
         assert!(app.touch(Touch::Up(0), &f, 0).is_empty(), "the panel shows the brightness");
-        assert_eq!(app.state.brightness, 0.75);
+        assert_eq!(app.state.brightness, brightness_at(0.75));
+        assert!(app.touch(Touch::Down(0, track.x, y), &f, 0).is_empty());
+        assert_eq!(app.panel(0), Some(MIN_BRIGHTNESS), "the left end is the floor");
+        assert!(app.touch(Touch::Move(0, track.x + track.w, y), &f, 0).is_empty());
+        assert_eq!(app.panel(0), Some(1.0), "the right end is the normal maximum");
+        assert!(app.touch(Touch::Up(0), &f, 0).is_empty());
     }
 
     #[test]

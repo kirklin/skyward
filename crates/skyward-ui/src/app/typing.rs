@@ -602,10 +602,10 @@ mod tests {
         app.touch(Touch::Down(1, at(0.9), y), &f, 10);
         app.touch(Touch::Move(1, at(0.6), y), &f, 20);
         app.touch(Touch::Up(1), &f, 30);
-        assert!((app.panel(30).unwrap() - 0.25).abs() < 1e-5, "the slider stays under the first finger");
+        assert!((app.panel(30).unwrap() - brightness_at(0.25)).abs() < 1e-5, "the slider stays under the first finger");
         app.touch(Touch::Move(0, at(0.75), y), &f, 40);
         app.touch(Touch::Up(0), &f, 50);
-        assert_eq!(app.state.brightness, 0.75);
+        assert_eq!(app.state.brightness, brightness_at(0.75));
 
         let mut app = App::new(Screen::Reboot, W, H, PPD);
         tap(&mut app, &f, &i, Action::RebootTarget(3));

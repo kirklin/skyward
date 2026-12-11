@@ -642,14 +642,17 @@ mod tests {
         let mut app = App::new(Screen::Settings, W, H, PPD);
         app.frame(&f, &i);
         light_on(&mut app, &f, &i, Stop::Hit(Action::Slider(Slider::Brightness)));
-        assert_eq!(app.state.brightness, SLIDER_START, "it starts a step from its left end");
+        assert_eq!(app.state.brightness, START_BRIGHTNESS);
+        let place = slider_place(START_BRIGHTNESS);
         press(&mut app, Key::Power, 0);
         assert_eq!(app.toast.as_ref().map(|t| t.0.as_str()), Some("按音量键调节亮度，按电源键完成"));
         assert!(press(&mut app, Key::VolumeUp, 0).is_empty(), "the panel shows the brightness");
-        assert!((app.state.brightness - (SLIDER_START + SLIDER_STEP)).abs() < 1e-5, "up turns it up");
+        assert!((app.state.brightness - brightness_at(place + SLIDER_STEP)).abs() < 1e-5, "up moves it a step along its scale");
         press(&mut app, Key::VolumeDown, 0);
-        assert!((app.state.brightness - SLIDER_START).abs() < 1e-5, "down turns it down");
-        press(&mut app, Key::VolumeDown, 0);
+        assert!((app.state.brightness - START_BRIGHTNESS).abs() < 1e-5, "down moves it a step back");
+        for _ in 0..(place / SLIDER_STEP).ceil() as usize {
+            press(&mut app, Key::VolumeDown, 0);
+        }
         assert_eq!(app.state.brightness, MIN_BRIGHTNESS, "no lower than the slider's floor");
         assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::Slider(Slider::Brightness))), "the light stays on the slider");
         press(&mut app, Key::Power, 0);

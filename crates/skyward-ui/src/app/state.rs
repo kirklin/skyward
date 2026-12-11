@@ -26,6 +26,7 @@ pub struct State {
     /// start, where otherwise it is the one the system names.
     pub language_chosen: bool,
     pub dark: bool,
+    /// The screen's brightness, as a share of the panel's normal maximum.
     pub brightness: f32,
     /// How long the screen stays on with nothing touched, by its place in
     /// [`SCREEN_OFF`].
@@ -248,7 +249,7 @@ impl Default for State {
             lang: Lang::Hans,
             language_chosen: false,
             dark: false,
-            brightness: SLIDER_START,
+            brightness: START_BRIGHTNESS,
             // Two minutes.
             screen_off: 3,
             follow_system_zone: true,

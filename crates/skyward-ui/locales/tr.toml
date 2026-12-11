@@ -1301,8 +1301,8 @@ unsaved = "Değişiklikler kaydedilmedi. Vazgeçmek için tekrar geri dönün"
 
 [license]
 terms_title = "Lisans"
-terms = "GNU Genel Kamu Lisansı, sürüm 3 veya sonraki bir sürüm (GPL-3.0-or-later)"
-notice = "Skyward özgür yazılımdır: Özgür Yazılım Vakfı tarafından yayımlanan GNU Genel Kamu Lisansı'nın 3. sürümünün ya da (isteğinize bağlı olarak) daha sonraki herhangi bir sürümünün hükümleri altında yeniden dağıtabilir ve/veya değiştirebilirsiniz.\n\nSkyward, yararlı olması umuduyla dağıtılmaktadır, ancak HİÇBİR GARANTİSİ YOKTUR; SATILABİLİRLİK veya BELİRLİ BİR AMACA UYGUNLUK için zımni garanti bile verilmez. Ayrıntılar için GNU Genel Kamu Lisansı'na bakın."
+terms = "GNU Affero Genel Kamu Lisansı, sürüm 3 veya sonraki bir sürüm (AGPL-3.0-or-later)"
+notice = "Skyward özgür yazılımdır: Özgür Yazılım Vakfı tarafından yayımlanan GNU Affero Genel Kamu Lisansı'nın 3. sürümünün ya da (isteğinize bağlı olarak) daha sonraki herhangi bir sürümünün hükümleri altında yeniden dağıtabilir ve/veya değiştirebilirsiniz.\n\nSkyward, yararlı olması umuduyla dağıtılmaktadır, ancak HİÇBİR GARANTİSİ YOKTUR; SATILABİLİRLİK veya BELİRLİ BİR AMACA UYGUNLUK için zımni garanti bile verilmez. Ayrıntılar için GNU Affero Genel Kamu Lisansı'na bakın."
 original = "Özgün metin"
 original_alone = false
 

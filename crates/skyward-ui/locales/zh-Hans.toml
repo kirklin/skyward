@@ -1294,8 +1294,8 @@ unsaved = "修改尚未保存，再次返回将放弃修改"
 
 [license]
 terms_title = "许可证"
-terms = "GNU 通用公共许可证第 3 版或更新的版本（GPL-3.0-or-later）"
-notice = "Skyward 是自由软件：你可以依据自由软件基金会发布的 GNU 通用公共许可证第 3 版，或（由你选择）任何更新的版本，重新发布和修改它。\n\n发布 Skyward 是希望它有用，但不附带任何担保，也不担保其适销性或适用于特定用途。详见 GNU 通用公共许可证。"
+terms = "GNU Affero 通用公共许可证第 3 版或更新的版本（AGPL-3.0-or-later）"
+notice = "Skyward 是自由软件：你可以依据自由软件基金会发布的 GNU Affero 通用公共许可证第 3 版，或（由你选择）任何更新的版本，重新发布和修改它。\n\n发布 Skyward 是希望它有用，但不附带任何担保，也不担保其适销性或适用于特定用途。详见 GNU Affero 通用公共许可证。"
 original = "原文"
 original_alone = false
 

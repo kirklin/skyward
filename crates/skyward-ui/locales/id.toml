@@ -1294,8 +1294,8 @@ unsaved = "Perubahan belum disimpan. Kembali sekali lagi untuk membuangnya"
 
 [license]
 terms_title = "Lisensi"
-terms = "Lisensi Publik Umum GNU, versi 3 atau yang lebih baru (GPL-3.0-or-later)"
-notice = "Skyward adalah perangkat lunak bebas: Anda dapat menyebarluaskan dan/atau memodifikasinya di bawah ketentuan Lisensi Publik Umum GNU sebagaimana diterbitkan oleh Free Software Foundation, baik versi 3 dari Lisensi tersebut, atau (sesuai pilihan Anda) versi yang lebih baru.\n\nSkyward didistribusikan dengan harapan akan berguna, tetapi TANPA JAMINAN APA PUN; bahkan tanpa jaminan tersirat atas KELAYAKAN UNTUK DIPERDAGANGKAN atau KESESUAIAN UNTUK TUJUAN TERTENTU. Lihat Lisensi Publik Umum GNU untuk detail selengkapnya."
+terms = "Lisensi Publik Umum Affero GNU, versi 3 atau yang lebih baru (AGPL-3.0-or-later)"
+notice = "Skyward adalah perangkat lunak bebas: Anda dapat menyebarluaskan dan/atau memodifikasinya di bawah ketentuan Lisensi Publik Umum Affero GNU sebagaimana diterbitkan oleh Free Software Foundation, baik versi 3 dari Lisensi tersebut, atau (sesuai pilihan Anda) versi yang lebih baru.\n\nSkyward didistribusikan dengan harapan akan berguna, tetapi TANPA JAMINAN APA PUN; bahkan tanpa jaminan tersirat atas KELAYAKAN UNTUK DIPERDAGANGKAN atau KESESUAIAN UNTUK TUJUAN TERTENTU. Lihat Lisensi Publik Umum Affero GNU untuk detail selengkapnya."
 original = "Teks asli"
 original_alone = false
 

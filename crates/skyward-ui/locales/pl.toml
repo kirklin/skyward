@@ -1315,8 +1315,8 @@ unsaved = "Zmiany nie są zapisane. Wróć ponownie, aby je odrzucić"
 
 [license]
 terms_title = "Licencja"
-terms = "Powszechna Licencja Publiczna GNU, wersja 3 lub późniejsza (GPL-3.0-or-later)"
-notice = "Skyward jest wolnym oprogramowaniem: możesz go rozprowadzać dalej i/lub modyfikować na warunkach Powszechnej Licencji Publicznej GNU, wydanej przez Fundację Wolnego Oprogramowania, według wersji 3 tej Licencji lub (według twojego wyboru) którejś z późniejszych wersji.\n\nSkyward rozpowszechniany jest z nadzieją, iż będzie on użyteczny, jednak BEZ JAKIEJKOLWIEK GWARANCJI, nawet domyślnej gwarancji PRZYDATNOŚCI HANDLOWEJ albo PRZYDATNOŚCI DO OKREŚLONYCH ZASTOSOWAŃ. W celu uzyskania bliższych informacji sięgnij do Powszechnej Licencji Publicznej GNU."
+terms = "Powszechna Licencja Publiczna GNU Affero, wersja 3 lub późniejsza (AGPL-3.0-or-later)"
+notice = "Skyward jest wolnym oprogramowaniem: możesz go rozprowadzać dalej i/lub modyfikować na warunkach Powszechnej Licencji Publicznej GNU Affero, wydanej przez Fundację Wolnego Oprogramowania, według wersji 3 tej Licencji lub (według twojego wyboru) którejś z późniejszych wersji.\n\nSkyward rozpowszechniany jest z nadzieją, iż będzie on użyteczny, jednak BEZ JAKIEJKOLWIEK GWARANCJI, nawet domyślnej gwarancji PRZYDATNOŚCI HANDLOWEJ albo PRZYDATNOŚCI DO OKREŚLONYCH ZASTOSOWAŃ. W celu uzyskania bliższych informacji sięgnij do Powszechnej Licencji Publicznej GNU Affero."
 original = "Oryginał"
 original_alone = false
 

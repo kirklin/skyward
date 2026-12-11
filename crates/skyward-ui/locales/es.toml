@@ -1308,8 +1308,8 @@ unsaved = "Los cambios no están guardados. Vuelve atrás otra vez para descarta
 
 [license]
 terms_title = "Licencia"
-terms = "Licencia Pública General de GNU, versión 3 o posterior (GPL-3.0-or-later)"
-notice = "Skyward es software libre: usted puede redistribuirlo y/o modificarlo bajo los términos de la Licencia Pública General de GNU publicada por la Free Software Foundation, ya sea la versión 3 de la Licencia o (a su elección) cualquier versión posterior.\n\nSkyward se distribuye con la esperanza de que sea útil, pero SIN GARANTÍA ALGUNA; ni siquiera la garantía implícita de COMERCIABILIDAD o de IDONEIDAD PARA UN PROPÓSITO DETERMINADO. Consulte la Licencia Pública General de GNU para obtener más detalles."
+terms = "Licencia Pública General Affero de GNU, versión 3 o posterior (AGPL-3.0-or-later)"
+notice = "Skyward es software libre: usted puede redistribuirlo y/o modificarlo bajo los términos de la Licencia Pública General Affero de GNU publicada por la Free Software Foundation, ya sea la versión 3 de la Licencia o (a su elección) cualquier versión posterior.\n\nSkyward se distribuye con la esperanza de que sea útil, pero SIN GARANTÍA ALGUNA; ni siquiera la garantía implícita de COMERCIABILIDAD o de IDONEIDAD PARA UN PROPÓSITO DETERMINADO. Consulte la Licencia Pública General Affero de GNU para obtener más detalles."
 original = "Original"
 original_alone = false
 

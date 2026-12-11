@@ -1301,8 +1301,8 @@ unsaved = "Thay đổi chưa được lưu. Quay lại lần nữa để hủy t
 
 [license]
 terms_title = "Giấy phép"
-terms = "Giấy phép Công cộng GNU, phiên bản 3 trở lên (GPL-3.0-or-later)"
-notice = "Skyward là phần mềm tự do: bạn có thể phát hành lại và/hoặc sửa đổi nó theo các điều khoản của Giấy phép Công cộng GNU do Tổ chức Phần mềm Tự do xuất bản, hoặc phiên bản 3 của Giấy phép, hoặc (tùy bạn chọn) bất kỳ phiên bản nào mới hơn.\n\nSkyward được phát hành với hy vọng nó sẽ hữu ích, nhưng KHÔNG CÓ BẢO HÀNH NÀO, kể cả bảo đảm ngụ ý về KHẢ NĂNG THƯƠNG MẠI hay SỰ PHÙ HỢP CHO MỘT MỤC ĐÍCH CỤ THỂ. Xem Giấy phép Công cộng GNU để biết thêm chi tiết."
+terms = "Giấy phép Công cộng GNU Affero, phiên bản 3 trở lên (AGPL-3.0-or-later)"
+notice = "Skyward là phần mềm tự do: bạn có thể phát hành lại và/hoặc sửa đổi nó theo các điều khoản của Giấy phép Công cộng GNU Affero do Tổ chức Phần mềm Tự do xuất bản, hoặc phiên bản 3 của Giấy phép, hoặc (tùy bạn chọn) bất kỳ phiên bản nào mới hơn.\n\nSkyward được phát hành với hy vọng nó sẽ hữu ích, nhưng KHÔNG CÓ BẢO HÀNH NÀO, kể cả bảo đảm ngụ ý về KHẢ NĂNG THƯƠNG MẠI hay SỰ PHÙ HỢP CHO MỘT MỤC ĐÍCH CỤ THỂ. Xem Giấy phép Công cộng GNU Affero để biết thêm chi tiết."
 original = "Nguyên văn"
 original_alone = false
 

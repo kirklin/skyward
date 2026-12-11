@@ -186,6 +186,9 @@ pub enum Refusal {
     /// phone's system is, which does not read them: the release the backup
     /// was made on, and the phone's.
     OlderAndroid { was: String, now: String },
+    /// The battery holds too little charge to restore on, as an install is
+    /// held to: a restore cut off leaves the phone part written.
+    LowCharge(skyward_install::LowCharge),
 }
 
 impl std::fmt::Display for Refusal {
@@ -196,6 +199,7 @@ impl std::fmt::Display for Refusal {
             Refusal::OtherPhone(device) => write!(f, "the backup was made on {device}"),
             Refusal::Resized(name) => write!(f, "{name} is not the size it was backed up at"),
             Refusal::OlderAndroid { was, now } => write!(f, "the data partition was backed up on Android {was}, and the phone runs Android {now}"),
+            Refusal::LowCharge(low) => write!(f, "the battery holds {}%, too little to restore on", low.level),
         }
     }
 }
@@ -567,6 +571,9 @@ fn restore(t: RestoreTask, tell: &dyn Fn(Event), cancel: &AtomicBool) -> Result<
     let manifest = Manifest::read(&t.folder)?;
     if manifest.device != t.device {
         return Err(Refusal::OtherPhone(manifest.device).into());
+    }
+    if let Some(low) = skyward_install::low_charge_now()? {
+        return Err(Refusal::LowCharge(low).into());
     }
     let slot = skyward_vab::current_slot()?.context("not an A/B phone")?;
     let mut items: Vec<&Item> = manifest.items.iter().filter(|i| t.parts[index(i.part)]).collect();

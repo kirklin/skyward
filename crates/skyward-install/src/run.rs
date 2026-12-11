@@ -678,7 +678,7 @@ fn phone(slot: Slot) -> Result<Phone> {
 
 /// Why there is too little charge to install, if there is.
 fn battery() -> Result<Option<Refusal>> {
-    Ok(skyward_info::battery_now()?.as_ref().and_then(crate::battery_refusal))
+    Ok(crate::low_charge_now()?.map(|low| Refusal::Battery { level: low.level, charging: low.charging }))
 }
 
 /// A line update_engine wrote that matters here.
@@ -795,8 +795,11 @@ fn lines(from: impl Read, mut each: impl FnMut(&str) -> io::Result<()>) -> io::R
 /// it lies. A logical one is first made as large as the image, and super
 /// is written whole, both once the recovery has moved off the installed
 /// system, and neither while an update is in flight, whose partitions
-/// they are.
+/// they are. Nothing is written on too little charge, as with a package.
 fn flash_image(ctx: &mut Context, image: &Image, file_name: Option<&str>) -> Result<Done> {
+    if let Some(refusal) = short_of_charge(ctx.origin)? {
+        return Ok(Done::Decided(Outcome::Refused(refusal)));
+    }
     let dir = Path::new(skyward_block::BY_NAME);
     let slot = skyward_vab::current_slot()?.context("not an A/B phone")?;
     // A super that does not read lists no partition to write into.

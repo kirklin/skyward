@@ -532,6 +532,7 @@ fn backup_end(end: backup::End) -> BackupEnd {
             backup::Refusal::OtherPhone(device) => BackupRefusal::OtherPhone(device),
             backup::Refusal::Resized(name) => BackupRefusal::Resized(name),
             backup::Refusal::OlderAndroid { was, now } => BackupRefusal::OlderAndroid { was, now },
+            backup::Refusal::LowCharge(low) => BackupRefusal::LowCharge { level: low.level, charging: low.charging },
         }),
         backup::End::Failed(why) => BackupEnd::Failed(why),
     }
@@ -2317,7 +2318,7 @@ impl Pages<'_> {
                         updates::End::Downloaded => DownloadEnd::Downloaded,
                         updates::End::Stopped => DownloadEnd::Stopped,
                         updates::End::Failed(why) => DownloadEnd::Failed(why),
-                        updates::End::Updated(_) | updates::End::NotWritten(_) | updates::End::WriteFailed(..) => {
+                        updates::End::Updated(_) | updates::End::LowCharge(_) | updates::End::NotWritten(_) | updates::End::WriteFailed(..) => {
                             unreachable!("a system's full package is only downloaded")
                         }
                     };
@@ -2362,6 +2363,7 @@ impl Pages<'_> {
                         updates::End::Updated(slots) => SkywardEnd::Updated(slots),
                         updates::End::Stopped => SkywardEnd::Stopped,
                         updates::End::Failed(why) => SkywardEnd::Download(why),
+                        updates::End::LowCharge(low) => SkywardEnd::LowCharge { level: low.level, charging: low.charging },
                         updates::End::NotWritten(why) => SkywardEnd::NotWritten(why),
                         updates::End::WriteFailed(slots, why) => SkywardEnd::WriteFailed(slots, why),
                         updates::End::Downloaded => unreachable!("Skyward's build is written once it is downloaded"),

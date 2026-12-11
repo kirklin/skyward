@@ -300,7 +300,14 @@ pub fn backup_refusal(l: Lang, r: &BackupRefusal, restore: bool) -> String {
         BackupRefusal::OtherPhone(device) => refused::other_phone(l, device),
         BackupRefusal::Resized(name) => refused::resized(l, name),
         BackupRefusal::OlderAndroid { was, now } => refused::older_android(l, was, now),
+        BackupRefusal::LowCharge { level, charging } => low_charge(l, *level, *charging),
     }
+}
+
+/// A battery too low to write the phone's partitions on: how low it is, and
+/// how far to charge it.
+pub fn low_charge(l: Lang, level: u8, charging: bool) -> String {
+    texts::install::refused::battery(l, level, skyward_install::least_charge(charging))
 }
 
 /// What the update page says of an update standing so, and the line under
@@ -849,7 +856,7 @@ pub fn refusal(l: Lang, r: &Refusal, codename: &str, source: Source, zone: &Time
         (Refusal::Older { package, installed }, _) => refused::older(l, date(l, *package, zone), date(l, *installed, zone)),
         (Refusal::OlderPatch { package, installed }, _) => refused::older_patch(l, package, installed),
         (Refusal::NoPartition, _) => said(refused::NO_PARTITION),
-        (Refusal::Battery { level, charging }, _) => refused::battery(l, level, skyward_install::least_charge(*charging)),
+        (Refusal::Battery { level, charging }, _) => low_charge(l, *level, *charging),
         (Refusal::Pending(state), _) => refused::pending(l, snapshot(l, state)),
         (Refusal::OldHost, _) => said(refused::OLD_HOST),
         (Refusal::Unsigned, _) => said(refused::UNSIGNED),

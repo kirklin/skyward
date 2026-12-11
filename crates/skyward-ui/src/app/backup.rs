@@ -146,6 +146,9 @@ pub enum BackupRefusal {
     /// runs, which does not read its files: the release the backup was
     /// made on, and the phone's.
     OlderAndroid { was: String, now: String },
+    /// The battery is too low to write the phone's partitions on: its
+    /// level, and whether it charges.
+    LowCharge { level: u8, charging: bool },
 }
 
 impl App {

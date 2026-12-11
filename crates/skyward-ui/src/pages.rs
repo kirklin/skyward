@@ -2465,6 +2465,7 @@ fn skyward_online(c: &mut Canvas, cx: &Ctx, y: f32, out: &mut Vec<Hit>) -> f32 {
             let mut y = y;
             match job.as_ref().and_then(|j| j.outcome.as_ref()) {
                 Some(SkywardEnd::Stopped) => y = widgets::footnote(c, t, f, y, l.pick(texts::skyward_update::STOPPED)),
+                Some(SkywardEnd::LowCharge { level, charging }) => y = widgets::footnote(c, t, f, y, &fmt::low_charge(l, *level, *charging)),
                 Some(SkywardEnd::Download(why)) => y = widgets::footnote(c, t, f, y, &fmt::skyward_download_failure(l, why)),
                 Some(SkywardEnd::NotWritten(why)) => {
                     y = widgets::footnote(c, t, f, y, l.pick(texts::skyward_update::NOT_WRITTEN));

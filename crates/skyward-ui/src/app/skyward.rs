@@ -41,6 +41,9 @@ pub enum SkywardEnd {
     Updated(Vec<Slot>),
     /// The download was stopped; what it downloaded is kept to go on from.
     Stopped,
+    /// The battery is too low to write the recovery partitions on: its
+    /// level, and whether it charges. Nothing was written.
+    LowCharge { level: u8, charging: bool },
     /// The download did not end with the build whole.
     Download(Failure),
     /// The build could not go in, or where it goes could not be told: why.

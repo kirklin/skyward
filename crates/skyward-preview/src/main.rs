@@ -465,7 +465,7 @@ fn main() -> Result<()> {
     let adding = |app: &mut App, name: &str, security: Security, field: Field, choosing: bool| {
         app.state.adding = Some(Adding { name: name.into(), security, field, choosing });
     };
-    let pages: [PageShot; 187] = [
+    let pages: [PageShot; 188] = [
         ("11-install-light-locked", Screen::Install, false, &|app| {
             app.state.data = Data::Locked { user: 0, keys: Keys::Digits, checking: false };
         }),
@@ -597,6 +597,10 @@ fn main() -> Result<()> {
         ("103-backup-job-light-saved-left-out", Screen::BackupJob, false, &|app| {
             let saved = BackupEnd::Saved { name: "20261021-200110".into(), left_out: left_out() };
             app.state.backup_job = job(false, plan(), None, Some(saved))
+        }),
+        ("104-restore-job-light-low-charge", Screen::BackupJob, false, &|app| {
+            let low = BackupRefusal::LowCharge { level: 12, charging: false };
+            app.state.backup_job = job(true, Vec::new(), None, Some(BackupEnd::Refused(low)))
         }),
         ("104-backup-job-light-room", Screen::BackupJob, false, &|app| {
             let room = BackupRefusal::Room { needed: 52_400_000_000, free: 31_200_000_000 };

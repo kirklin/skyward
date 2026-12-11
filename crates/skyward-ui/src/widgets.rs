@@ -831,12 +831,15 @@ pub fn big_title(t: &Theme, f: &Fonts, title: &str) -> Sprite {
 const SMALL_TITLE_SIDE: f32 = 60.0;
 
 /// The page title centred in the bar over a scrolled page, as ink that
-/// fades and sharpens in.
-pub fn small_title(t: &Theme, f: &Fonts, title: &str) -> Sprite {
+/// fades and sharpens in. The bar keeps as much clear on each side as its
+/// round `buttons` take at its right end.
+pub fn small_title(t: &Theme, f: &Fonts, title: &str, buttons: usize) -> Sprite {
     let m = &t.m;
     let pad = blur_room(t);
-    // A title that would reach the way back beside it is set smaller.
-    let px = Canvas::new(0, 0).fitting(&f.heading, title, m.account_title_px, m.w as f32 - m.dp(SMALL_TITLE_SIDE) * 2.0);
+    let side = m.dp(SMALL_TITLE_SIDE) + button_pitch(t) * buttons.saturating_sub(1) as f32;
+    // A title that would reach the way back or a button beside it is set
+    // smaller.
+    let px = Canvas::new(0, 0).fitting(&f.heading, title, m.account_title_px, m.w as f32 - side * 2.0);
     let w = Canvas::new(0, 0).text_width(&f.heading, title, px);
     let h = m.account_title_px * 1.5;
     let (x, y) = ((m.w as f32 - w) / 2.0 - pad, m.back_cy - h / 2.0 - pad);
@@ -1103,45 +1106,63 @@ pub fn back_held(c: &mut Canvas, t: &Theme) {
     arrow.draw(c, 0.0, 0.0, t.pal.text, BACK_HELD_ALPHA as f32 / 255.0);
 }
 
-/// What the round button at the right end of the bar shows.
+/// What a round button at the right end of the bar shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Glyph {
     /// A prompt and a cursor: a terminal.
     Terminal,
     /// A tick: keep what was done.
     Done,
+    /// A ring with a tick in it: have the entries listed ticked.
+    Tick,
+    /// Two ticks, one behind the other: tick every entry listed.
+    TickAll,
 }
 
-/// The centre and radius of the round button at the right end of the bar,
-/// the `<` chip mirrored.
-pub fn button_disc(t: &Theme) -> (f32, f32, f32) {
+/// How far the round buttons at the right end of the bar stand apart, in
+/// whole pixels, so that the chip drawn for one serves the next.
+pub fn button_pitch(t: &Theme) -> f32 {
+    t.m.dp(50.0).round()
+}
+
+/// The centre and radius of the round button at `place` from the right end
+/// of the bar, the first there the `<` chip mirrored.
+pub fn button_disc(t: &Theme, place: usize) -> (f32, f32, f32) {
     let (cx, cy, r) = back_disc(t);
-    (t.m.w as f32 - cx, cy, r)
+    (t.m.w as f32 - cx - button_pitch(t) * place as f32, cy, r)
 }
 
-/// The area that answers a tap on that button, the `<` control's mirrored.
-pub fn button_rect(t: &Theme) -> Rect {
+/// The area that answers a tap on that button: the `<` control's mirrored
+/// for the first, and as wide as the buttons stand apart for the rest.
+pub fn button_rect(t: &Theme, place: usize) -> Rect {
     let b = back_rect(t);
-    Rect::new(t.m.w as f32 - b.x - b.w, b.y, b.w, b.h)
+    let first = Rect::new(t.m.w as f32 - b.x - b.w, b.y, b.w, b.h);
+    match place {
+        0 => first,
+        _ => Rect::new(first.x - button_pitch(t) * place as f32, b.y, button_pitch(t), b.h),
+    }
 }
 
-/// The chip behind that button, as the one behind `<`.
+/// The chip behind the first of those buttons, as the one behind `<`.
 pub fn button_chip(t: &Theme) -> (Canvas, i32, i32) {
-    chip(t, button_disc(t))
+    chip(t, button_disc(t, 0))
 }
 
-/// The button's glyph, in strokes as heavy as the `<`'s.
-pub fn button_glyph(c: &mut Canvas, t: &Theme, glyph: Glyph, color: Rgba) {
-    glyph_at(c, t, glyph, 0.0, 0.0, color);
+/// The glyph of the button at `place`, in strokes as heavy as the `<`'s.
+pub fn button_glyph(c: &mut Canvas, t: &Theme, place: usize, glyph: Glyph, color: Rgba) {
+    glyph_at(c, t, place, glyph, 0.0, 0.0, color);
 }
 
 /// The glyph moved by (`dx`, `dy`), its strokes spanning the same box about
 /// the disc's centre either way.
-fn glyph_at(c: &mut Canvas, t: &Theme, glyph: Glyph, dx: f32, dy: f32, color: Rgba) {
+fn glyph_at(c: &mut Canvas, t: &Theme, place: usize, glyph: Glyph, dx: f32, dy: f32, color: Rgba) {
     let m = &t.m;
-    let (cx, cy, _) = button_disc(t);
+    let (cx, cy, _) = button_disc(t, place);
     let (cx, cy, sw) = (cx + dx, cy + dy, m.back_stroke);
     let at = |x: f32, y: f32| (cx + m.dp(x), cy + m.dp(y));
+    if glyph == Glyph::Tick {
+        c.stroke_circle(cx, cy, m.dp(9.0), sw, color);
+    }
     let mut stroke = |(x0, y0): (f32, f32), (x1, y1): (f32, f32)| c.line(x0, y0, x1, y1, sw, color);
     match glyph {
         Glyph::Terminal => {
@@ -1153,16 +1174,27 @@ fn glyph_at(c: &mut Canvas, t: &Theme, glyph: Glyph, dx: f32, dy: f32, color: Rg
             stroke(at(-8.0, 0.0), at(-2.5, 5.5));
             stroke(at(-2.5, 5.5), at(8.0, -5.5));
         }
+        Glyph::Tick => {
+            stroke(at(-4.2, 0.2), at(-1.2, 3.2));
+            stroke(at(-1.2, 3.2), at(4.4, -2.8));
+        }
+        Glyph::TickAll => {
+            stroke(at(-9.5, 0.25), at(-5.0, 4.75));
+            stroke(at(-5.0, 4.75), at(3.5, -4.75));
+            stroke(at(0.5, 4.25), at(1.0, 4.75));
+            stroke(at(1.0, 4.75), at(9.5, -4.75));
+        }
     }
 }
 
-/// That button held down, as `<` is: its disc darkening what is behind it,
-/// and its glyph lighter on it, inked once where its strokes meet.
-pub fn button_held(c: &mut Canvas, t: &Theme, glyph: Glyph) {
-    let (cx, cy, r) = button_disc(t);
+/// The button at `place` held down, as `<` is: its disc darkening what is
+/// behind it, and its glyph lighter on it, inked once where its strokes
+/// meet.
+pub fn button_held(c: &mut Canvas, t: &Theme, place: usize, glyph: Glyph) {
+    let (cx, cy, r) = button_disc(t, place);
     c.fill_circle(cx, cy, r, t.pal.button_press);
     let side = (r * 2.0).ceil() as u32 + 2;
-    let art = Sprite::capture(cx - r - 1.0, cy - r - 1.0, side, side, |c, dx, dy| glyph_at(c, t, glyph, dx, dy, Rgba::rgb(0, 0, 0)));
+    let art = Sprite::capture(cx - r - 1.0, cy - r - 1.0, side, side, |c, dx, dy| glyph_at(c, t, place, glyph, dx, dy, Rgba::rgb(0, 0, 0)));
     art.draw(c, 0.0, 0.0, t.pal.text, BACK_HELD_ALPHA as f32 / 255.0);
 }
 
@@ -1366,21 +1398,44 @@ pub fn paragraph(c: &mut Canvas, t: &Theme, f: &Fonts, y: f32, text: &str) -> f3
     top
 }
 
+/// How a button of the bar held at the bottom of the screen looks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DockButton {
+    /// Grey, its words in the page's ink.
+    Plain,
+    /// In the accent colour: what the bar is there to do.
+    Accent,
+    /// Grey, its words in the colour of what cannot be undone.
+    Danger,
+    /// Grey, its words faint: there is nothing for it to act on yet.
+    Faint,
+}
+
 /// A bar held at the bottom of the screen on the page colour `bg`, with
-/// buttons side by side, the last in the accent colour, and room under
-/// them for the gesture area. Returns the bar and where each button is on
-/// it.
-pub fn dock_bar(t: &Theme, f: &Fonts, bg: Rgba, labels: &[&str]) -> (Canvas, Vec<Rect>) {
+/// `buttons` side by side, each as it is said to look, and room under
+/// them for the gesture area; a `caption` is a line centred over them.
+/// Returns the bar and where each button is on it.
+pub fn dock_bar(t: &Theme, f: &Fonts, bg: Rgba, caption: Option<&str>, buttons: &[(&str, DockButton)]) -> (Canvas, Vec<Rect>) {
     let m = &t.m;
-    let (h, pad, gap) = (m.dp(48.0), m.dp(12.0), m.dp(12.0));
-    let mut c = Canvas::new(m.w, (pad + h + m.dp(KEYBOARD_BOTTOM_DP)).ceil() as u32);
+    let (h, mut pad, gap) = (m.dp(48.0), m.dp(12.0), m.dp(12.0));
+    let line = if caption.is_some() { m.sub_pitch + m.dp(4.0) } else { 0.0 };
+    let mut c = Canvas::new(m.w, (pad + line + h + m.dp(KEYBOARD_BOTTOM_DP)).ceil() as u32);
     c.clear(bg);
-    let n = labels.len() as f32;
+    if let Some(caption) = caption {
+        c.text_center_in(&f.value, caption, m.w as f32 / 2.0, pad + m.sub_pitch / 2.0, m.sub_px, t.pal.value, m.w as f32 - m.margin * 2.0);
+        pad += line;
+    }
+    let n = buttons.len() as f32;
     let w = (m.w as f32 - m.margin * 2.0 - gap * (n - 1.0)) / n;
     let mut rects = Vec::new();
-    for (k, label) in labels.iter().enumerate() {
+    for (k, (label, look)) in buttons.iter().enumerate() {
         let x = m.margin + k as f32 * (w + gap);
-        let (fill, ink) = if k + 1 == labels.len() { (t.pal.accent, Rgba::rgb(255, 255, 255)) } else { (t.pal.search, t.pal.text) };
+        let (fill, ink) = match look {
+            DockButton::Plain => (t.pal.search, t.pal.text),
+            DockButton::Accent => (t.pal.accent, Rgba::rgb(255, 255, 255)),
+            DockButton::Danger => (t.pal.search, t.pal.danger),
+            DockButton::Faint => (t.pal.search, t.pal.placeholder),
+        };
         c.fill_round_rect(x, pad, w, h, h / 2.0, fill);
         c.text_center_in(&f.heading, label, x + w / 2.0, pad + h / 2.0, m.row_title_px, ink, w - h / 2.0);
         rects.push(Rect::new(x, pad, w, h));
@@ -3286,18 +3341,32 @@ mod tests {
     #[test]
     fn the_bars_round_button_mirrors_the_back_control_and_centres_its_glyph() {
         let t = Theme::light(1440, 3200, 3.5);
-        let (back, button) = (back_rect(&t), button_rect(&t));
+        let (back, button) = (back_rect(&t), button_rect(&t, 0));
         assert_eq!((button.x + button.w, button.y, button.w, button.h), (1440.0 - back.x, back.y, back.w, back.h));
-        let (cx, cy, r) = button_disc(&t);
-        let disc = Rect::new(cx - r, cy - r, r * 2.0, r * 2.0);
-        for glyph in [Glyph::Terminal, Glyph::Done] {
+        for (place, glyph) in [(0, Glyph::Terminal), (0, Glyph::Done), (0, Glyph::TickAll), (1, Glyph::Tick)] {
+            let (cx, cy, r) = button_disc(&t, place);
+            let disc = Rect::new(cx - r, cy - r, r * 2.0, r * 2.0);
             let mut c = Canvas::new(1440, 400);
-            button_glyph(&mut c, &t, glyph, Rgba::rgb(0, 0, 0));
+            button_glyph(&mut c, &t, place, glyph, Rgba::rgb(0, 0, 0));
             let (l, top, right, bottom) = ink_box(&c, disc, |p| p[3] > 0);
             let ((x, y), size) = (((l + right) / 2.0, (top + bottom) / 2.0), (right - l, bottom - top));
             assert!((x - cx).abs() <= 1.0 && (y - cy).abs() <= 1.0, "{glyph:?} centred on the disc: ({x}, {y}) for ({cx}, {cy})");
-            assert!(size.0 < r * 1.2 && size.1 < r, "{glyph:?} well inside it: {size:?}");
+            assert!(size.0 < r * 1.2 && size.1 < r * 1.2, "{glyph:?} well inside it: {size:?}");
         }
+    }
+
+    #[test]
+    fn a_second_round_button_stands_left_of_the_first_and_answers_beside_it() {
+        let t = Theme::light(1440, 3200, 3.5);
+        let (first, second) = (button_rect(&t, 0), button_rect(&t, 1));
+        assert_eq!(second.x + second.w, first.x, "the two areas meet and do not overlap");
+        assert_eq!((second.y, second.h), (first.y, first.h));
+        let ((x0, y0, r0), (x1, y1, r1)) = (button_disc(&t, 0), button_disc(&t, 1));
+        assert_eq!((y0, r0), (y1, r1));
+        assert_eq!(x0 - x1, button_pitch(&t));
+        assert!(x0 - x1 >= r0 * 2.0, "the discs clear each other");
+        assert!(second.contains(x1, y1) && !first.contains(x1, y1), "each disc sits in its own area");
+        assert!(second.x > back_rect(&t).x + back_rect(&t).w, "and the second is well clear of the back control");
     }
 
     #[test]
@@ -3554,8 +3623,11 @@ mod tests {
             for label in slides {
                 confirm(&mut c, &t, &f, 400.0, label, false, 0.0);
             }
-            dock_bar(&t, &f, t.pal.bg, &[l.pick(texts::common::CANCEL), l.pick(texts::files::COPY_HERE)]);
-            dock_bar(&t, &f, t.pal.bg, &[l.pick(texts::common::CANCEL), l.pick(texts::files::MOVE_HERE)]);
+            let (plain, go) = (DockButton::Plain, DockButton::Accent);
+            dock_bar(&t, &f, t.pal.bg, None, &[(l.pick(texts::common::CANCEL), plain), (l.pick(texts::files::COPY_HERE), go)]);
+            dock_bar(&t, &f, t.pal.bg, None, &[(l.pick(texts::common::CANCEL), plain), (l.pick(texts::files::MOVE_HERE), go)]);
+            let ticked = [texts::files::COPY, texts::files::MOVE_TO, texts::files::DELETE].map(|text| (l.pick(text), plain));
+            dock_bar(&t, &f, t.pal.bg, None, &ticked);
             button(&mut c, &t, &f, 400.0, l.pick(texts::common::TRY_AGAIN));
             button(&mut c, &t, &f, 400.0, l.pick(texts::logs::EXPORT));
             // At seven tenths of its size a label is still larger than the

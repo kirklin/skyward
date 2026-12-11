@@ -48,9 +48,10 @@ pub fn spots(t: &Theme, frame: &Frame) -> Vec<Spot> {
     if frame.back {
         out.push(Spot { stop: Stop::Back, group: Group::Fixed, rect: widgets::back_rect(t) });
     }
-    if let Some((_, action)) = frame.button {
-        out.push(Spot { stop: Stop::Button(action), group: Group::Fixed, rect: widgets::button_rect(t) });
-    }
+    let mut buttons: Vec<Spot> =
+        frame.buttons().map(|(place, _, action)| Spot { stop: Stop::Button(action), group: Group::Fixed, rect: widgets::button_rect(t, place) }).collect();
+    buttons.reverse();
+    out.extend(buttons);
     let across = |a: &Spot, b: &Spot| a.rect.x.total_cmp(&b.rect.x);
     if let Some(p) = &frame.pinned {
         let mut strip: Vec<Spot> = p.hits.iter().map(|h| Spot { stop: Stop::Hit(h.action), group: Group::Strip, rect: h.rect }).collect();
@@ -112,7 +113,8 @@ pub fn lit(t: &Theme, stop: Stop, r: Rect, keypad: bool) -> (Rect, f32) {
             (Rect::new(cx - radius, cy - radius, radius * 2.0, radius * 2.0), radius)
         }
         Stop::Button(_) => {
-            let (cx, cy, radius) = widgets::button_disc(t);
+            let place = ((widgets::button_rect(t, 0).x - r.x) / widgets::button_pitch(t)).round().max(0.0) as usize;
+            let (cx, cy, radius) = widgets::button_disc(t, place);
             (Rect::new(cx - radius, cy - radius, radius * 2.0, radius * 2.0), radius)
         }
         Stop::Dot(_) => {
@@ -125,7 +127,15 @@ pub fn lit(t: &Theme, stop: Stop, r: Rect, keypad: bool) -> (Rect, f32) {
         // The swipe and slider tracks and the buttons are tinted already,
         // and lit as a halo round them.
         Stop::Hit(
-            Action::Confirm(_) | Action::Slider(_) | Action::OpenData | Action::ExportLogs | Action::Unpick | Action::Paste | Action::CloseSearch,
+            Action::Confirm(_)
+            | Action::Slider(_)
+            | Action::OpenData
+            | Action::ExportLogs
+            | Action::Unpick
+            | Action::Paste
+            | Action::PickTicked(_)
+            | Action::DeleteTicked
+            | Action::CloseSearch,
         ) => {
             let halo = m.dp(HALO_DP);
             (Rect::new(r.x - halo, r.y - halo, r.w + halo * 2.0, r.h + halo * 2.0), r.h / 2.0 + halo)
@@ -200,6 +210,9 @@ mod tests {
             (Stop::Button(Action::TerminalHere), Group::Fixed),
             (Stop::Hit(Action::OpenAncestor(0)), Group::Strip),
         ], "the bar's round button comes after the `<`");
+        frame.second = Some((widgets::Glyph::Tick, Action::TickEntries));
+        let order: Vec<Stop> = spots(&t, &frame).iter().take(3).map(|s| s.stop).collect();
+        assert_eq!(order, [Stop::Back, Stop::Button(Action::TickEntries), Stop::Button(Action::TerminalHere)], "two of them from left to right");
     }
 
     #[test]
@@ -231,9 +244,13 @@ mod tests {
         let (cx, cy, rr) = widgets::back_disc(&t);
         let (disc, round) = lit(&t, Stop::Back, widgets::back_rect(&t), false);
         assert_eq!((disc.centre(), round), ((cx, cy), rr), "the `<` lit as the disc it sits on");
-        let (bx, by, br) = widgets::button_disc(&t);
-        let (disc, round) = lit(&t, Stop::Button(Action::TerminalHere), widgets::button_rect(&t), false);
+        let (bx, by, br) = widgets::button_disc(&t, 0);
+        let (disc, round) = lit(&t, Stop::Button(Action::TerminalHere), widgets::button_rect(&t, 0), false);
         assert_eq!((disc.centre(), round), ((bx, by), br), "the bar's round button too");
         assert_eq!((bx + cx, by), (1440.0, cy), "across the screen from the `<`");
+        let (sx, sy, sr) = widgets::button_disc(&t, 1);
+        let (disc, round) = lit(&t, Stop::Button(Action::TickEntries), widgets::button_rect(&t, 1), false);
+        assert_eq!((disc.centre(), round), ((sx, sy), sr), "and the one to its left, on its own disc");
+        assert!(sx + sr < bx - br, "the two discs stand apart");
     }
 }

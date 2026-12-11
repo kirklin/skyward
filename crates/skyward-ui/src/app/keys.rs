@@ -737,6 +737,48 @@ mod tests {
     }
 
     #[test]
+    fn the_keys_tick_entries_and_reach_the_button_that_ticks_all_and_the_bar_under_them() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Advanced, W, H, PPD);
+        tap(&mut app, &f, &i, Action::Open(Screen::Files));
+        app.set_files("/".into(), Ok(vec![entry("vendor", folder(12)), entry("init.rc", FileKind::File)]), LISTED);
+        app.frame(&f, &i);
+        light_on(&mut app, &f, &i, Stop::Button(Action::TickEntries));
+        assert!(press(&mut app, Key::Power, 0).is_empty());
+        assert!(app.state.ticked.is_some(), "the power key works the bar's second button");
+        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::TickEntry(0))), "the light goes to the first entry to tick");
+        press(&mut app, Key::Power, 0);
+        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::TickEntry(0))), "and stays on an entry it ticked");
+        press(&mut app, Key::VolumeDown, 0);
+        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::TickEntry(1))));
+        press(&mut app, Key::Power, 0);
+        let ticked: Vec<&str> = app.state.ticked.as_ref().expect("still ticking").iter().map(String::as_str).collect();
+        assert_eq!(ticked, ["init.rc", "vendor"], "the power key ticks the entry lit");
+        app.frame(&f, &i);
+        light_on(&mut app, &f, &i, Stop::Hit(Action::PickTicked(FileOp::Copy)));
+        for action in [Action::PickTicked(FileOp::Move), Action::DeleteTicked] {
+            press(&mut app, Key::VolumeDown, 0);
+            assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(action)), "past the entries, the bar's buttons in turn");
+        }
+        light_on(&mut app, &f, &i, Stop::Button(Action::TickAll));
+        press(&mut app, Key::Power, 0);
+        assert_eq!(app.state.ticked.as_ref().map(|ticked| ticked.len()), Some(0), "with all ticked, the button unticks them");
+        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Button(Action::TickAll)));
+        light_on(&mut app, &f, &i, Stop::Hit(Action::TickEntry(1)));
+        press(&mut app, Key::Power, 0);
+        app.frame(&f, &i);
+        light_on(&mut app, &f, &i, Stop::Hit(Action::DeleteTicked));
+        press(&mut app, Key::Power, 0);
+        assert_eq!(app.screen(), Screen::DeleteEntries, "the bar's last button asks before deleting");
+        app.key(Key::Back, 1000);
+        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::DeleteTicked)), "back on the folder, the keys are where they left it");
+        light_on(&mut app, &f, &i, Stop::Hit(Action::TickEntry(1)));
+        app.key(Key::Back, 2000);
+        assert_eq!(app.state.ticked, None);
+        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::OpenEntry(1))), "the ticking over, the light stays on its entry");
+    }
+
+    #[test]
     fn a_touch_puts_the_light_out_and_a_volume_key_brings_it_back() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);

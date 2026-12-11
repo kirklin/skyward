@@ -15,7 +15,9 @@ pub struct Hit {
 pub struct Frame {
     pub canvas: Canvas,
     pub hits: Vec<Hit>,
-    pub title: &'static str,
+    /// What the page is called; one that counts what it shows writes its
+    /// own.
+    pub title: Cow<'static, str>,
     pub back: bool,
     /// The page opens with its title in large type, scrolling away with it.
     pub header: bool,
@@ -49,6 +51,8 @@ pub struct Frame {
     /// The round button at the right end of the bar: what it shows, and
     /// what touching it does.
     pub button: Option<(widgets::Glyph, Action)>,
+    /// A second round button, to the left of that one.
+    pub second: Option<(widgets::Glyph, Action)>,
 }
 
 /// A strip held at the bottom of the screen over the page, such as the
@@ -192,11 +196,11 @@ pub struct HeroArt {
 impl Frame {
     /// A page of cards on the grey page colour that opens with its title in
     /// large type and goes back with `<`.
-    pub fn new(t: &Theme, canvas: Canvas, hits: Vec<Hit>, title: &'static str, content_top: f32) -> Frame {
+    pub fn new(t: &Theme, canvas: Canvas, hits: Vec<Hit>, title: impl Into<Cow<'static, str>>, content_top: f32) -> Frame {
         Frame {
             canvas,
             hits,
-            title,
+            title: title.into(),
             back: true,
             header: true,
             content_top,
@@ -210,7 +214,15 @@ impl Frame {
             dock: None,
             caret: None,
             button: None,
+            second: None,
         }
+    }
+
+    /// The round buttons at the right end of the bar: each one's place
+    /// from that end, what it shows, and what touching it does.
+    pub fn buttons(&self) -> impl Iterator<Item = (usize, widgets::Glyph, Action)> {
+        let at = |place: usize, button: Option<(widgets::Glyph, Action)>| button.map(|(glyph, action)| (place, glyph, action));
+        at(0, self.button).into_iter().chain(at(1, self.second))
     }
 
     /// Where the control at `r` on the page shows, on screen, with the page

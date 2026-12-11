@@ -151,7 +151,7 @@ mod tests {
         let mut app = App::new(Screen::Files, W, H, PPD);
         app.set_files("/data/adb".into(), Ok(vec![entry("a.txt", FileKind::File)]), LISTED);
         let t = app.theme();
-        let (cx, cy, _) = widgets::button_disc(&t);
+        let (cx, cy, _) = widgets::button_disc(&t, 0);
         let k = (((cy - t.m.dp(5.0)) as u32 * W + (cx + t.m.dp(5.0)) as u32) * 4) as usize;
         let mut c = Canvas::new(W, H);
         let mut pixel = |app: &mut App, now: u64| {
@@ -159,7 +159,7 @@ mod tests {
             app.compose(&mut c, &f, &i, "12:00", now);
             c.data[k..k + 4].to_vec()
         };
-        let (x, y) = widgets::button_rect(&t).centre();
+        let (x, y) = widgets::button_rect(&t, 0).centre();
         let rest = pixel(&mut app, 0);
         app.touch(Touch::Down(0, x, y), &f, 100);
         assert_ne!(pixel(&mut app, 100), rest, "held down, its disc darkens");

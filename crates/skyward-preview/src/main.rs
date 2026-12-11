@@ -537,7 +537,7 @@ fn main() -> Result<()> {
         app.state.file = sample_download().into_iter().find(|e| e.name == name);
     };
     let ota = "/sdcard/Download/OTA_ishtar_OS3.0.305.0.WMACNXM_20260412_full_package_signed_for_recovery_install.zip";
-    let copying = || FileTask::Copy { path: ota.into(), into: "/sdcard/Skyward".into() };
+    let copying = || FileTask::Copy { paths: vec![ota.into()], into: "/sdcard/Skyward".into() };
     let from_storage = |app: &mut App, install: Install| {
         app.state.source = Source::File(Place::Storage);
         app.state.install = install;
@@ -573,7 +573,7 @@ fn main() -> Result<()> {
     let adding = |app: &mut App, name: &str, security: Security, field: Field, choosing: bool| {
         app.state.adding = Some(Adding { name: name.into(), security, field, choosing });
     };
-    let pages: [PageShot; 196] = [
+    let pages: [PageShot; 206] = [
         ("11-install-light-locked", Screen::Install, false, &|app| {
             app.state.data = Data::Locked { user: 0, keys: Keys::Digits, checking: false };
         }),
@@ -1166,7 +1166,18 @@ fn main() -> Result<()> {
         }),
         ("76-files-picked-light", Screen::Files, false, &|app| {
             app.set_files("/sdcard/Download".into(), Ok(sample_download()), LISTED);
-            app.state.clip = Some(Clip { op: FileOp::Move, path: "/sdcard/README.txt".into() });
+            app.state.clip = Some(Clip { op: FileOp::Move, paths: vec!["/sdcard/README.txt".into()] });
+        }),
+        ("213-files-ticking-light", Screen::Files, false, &|app| ticking(app, &SEVERAL)),
+        ("214-files-ticking-dark-none", Screen::Files, true, &|app| ticking(app, &[])),
+        ("215-files-picked-dark-several", Screen::Files, true, &|app| {
+            app.set_files("/sdcard/Download".into(), Ok(sample_download()), LISTED);
+            app.state.clip = Some(Clip { op: FileOp::Copy, paths: several_picked() });
+        }),
+        ("216-delete-entries-light", Screen::DeleteEntries, false, &|app| ticking(app, &SEVERAL)),
+        ("217-delete-entries-dark", Screen::DeleteEntries, true, &|app| {
+            let all: Vec<String> = sample_download().into_iter().map(|row| row.name).collect();
+            ticking(app, &all.iter().map(String::as_str).collect::<Vec<_>>());
         }),
         ("77-folder-info-dark", Screen::FileInfo, true, &|app| in_download(app, "安装包")),
         ("78-file-info-light-deleting", Screen::FileInfo, false, &|app| {
@@ -1178,25 +1189,50 @@ fn main() -> Result<()> {
             app.state.new_name = "README-old.txt".into();
         }),
         ("80-clash-dark", Screen::Clash, true, &|app| {
-            app.file_clash(FileOp::Copy, "/sdcard/README.txt".into(), "/sdcard/Download".into(), vec!["README.txt".into()], false)
+            app.file_clash(FileOp::Copy, vec!["/sdcard/README.txt".into()], "/sdcard/Download".into(), vec!["README.txt".into()], false)
         }),
         ("80-clash-light-folders", Screen::Clash, false, &|app| {
-            app.file_clash(FileOp::Move, "/sdcard/Download/DCIM".into(), "/sdcard".into(), vec!["DCIM".into()], true)
+            app.file_clash(FileOp::Move, vec!["/sdcard/Download/DCIM".into()], "/sdcard".into(), vec!["DCIM".into()], true)
+        }),
+        // Several names taken, a folder's among them, and then files' only.
+        ("218-clash-light-several", Screen::Clash, false, &|app| {
+            app.file_clash(FileOp::Move, several_picked(), "/sdcard/Skyward".into(), SEVERAL.map(String::from).to_vec(), true)
+        }),
+        ("218-clash-dark-several-files", Screen::Clash, true, &|app| {
+            let files = &SEVERAL[1..];
+            let paths = files.iter().map(|name| format!("/sdcard/Download/{name}")).collect();
+            app.file_clash(FileOp::Copy, paths, "/sdcard/Skyward".into(), files.iter().map(|name| name.to_string()).collect(), false)
         }),
         ("81-file-job-light", Screen::Files, false, &|app| {
             app.file_job_started(copying());
-            app.file_progress((2_934_000_000, 7_014_220_000), (0, 1));
+            app.file_progress((2_934_000_000, 7_014_220_000), (0, 1), 0);
         }),
-        ("82-file-job-dark-measuring", Screen::Files, true, &|app| app.file_job_started(FileTask::Delete { path: "/sdcard/DCIM".into() })),
+        ("82-file-job-dark-measuring", Screen::Files, true, &|app| {
+            app.file_job_started(FileTask::Delete { paths: vec!["/sdcard/DCIM".into()] })
+        }),
         ("83-file-job-light-stopped", Screen::Files, false, &|app| {
             app.file_job_started(copying());
-            app.file_progress((2_934_000_000, 7_014_220_000), (0, 1));
+            app.file_progress((2_934_000_000, 7_014_220_000), (0, 1), 0);
             app.file_job_ended(JobEnd::Stopped, 0);
         }),
         ("84-file-job-dark-failed", Screen::Files, true, &|app| {
-            app.file_job_started(FileTask::Move { path: "/tmp/skyward.log".into(), into: "/sdcard/Download".into() });
-            app.file_progress((0, 18_000), (0, 1));
+            app.file_job_started(FileTask::Move { paths: vec!["/tmp/skyward.log".into()], into: "/sdcard/Download".into() });
+            app.file_progress((0, 18_000), (0, 1), 0);
             app.file_job_ended(JobEnd::Failed("make /sdcard/Download/skyward.log: Read-only file system (os error 30)".into()), 0);
+        }),
+        ("219-file-job-dark-several", Screen::Files, true, &|app| {
+            app.file_job_started(FileTask::Copy { paths: several_picked(), into: "/sdcard/Skyward".into() });
+            app.file_progress((412_000_000, 1_210_000_000), (37, 70), 1);
+        }),
+        ("220-file-job-light-several-stopped", Screen::Files, false, &|app| {
+            app.file_job_started(FileTask::Move { paths: several_picked(), into: "/sdcard/Skyward".into() });
+            app.file_progress((412_000_000, 1_210_000_000), (37, 70), 1);
+            app.file_job_ended(JobEnd::Stopped, 0);
+        }),
+        ("221-file-job-dark-several-failed", Screen::Files, true, &|app| {
+            app.file_job_started(FileTask::Delete { paths: several_picked() });
+            app.file_progress((0, 0), (69, 70), 2);
+            app.file_job_ended(JobEnd::Failed("remove /sdcard/Download/README.txt: Read-only file system (os error 30)".into()), 0);
         }),
         ("85-decrypt-light-opening", Screen::Decrypt, false, &|app| app.state.data = Data::Opening),
         ("86-decrypt-light-digits", Screen::Decrypt, false, &|app| {
@@ -1312,7 +1348,7 @@ fn main() -> Result<()> {
     }
 
     // The panel mid-gesture, to set beside recordings of the same moves.
-    let moments: [Moment; 28] = [
+    let moments: [Moment; 31] = [
         ("08-about-light", Screen::About, false, &|_, _| 2000),
         ("08-about-dark", Screen::About, true, &|_, _| 2000),
         ("08-about-light-later", Screen::About, false, &|_, _| 9000),
@@ -1334,6 +1370,21 @@ fn main() -> Result<()> {
             app.set_files("/system/bin".into(), Ok(sample_bin()), LISTED);
             app.frame(f, &info);
             drag(app, f, 2000.0, 700.0)
+        }),
+        // The file manager's bar: its two buttons, then the entries being
+        // ticked, with how many are in the title and the button that ticks
+        // them all.
+        ("222-files-bar-light", Screen::Files, false, &|app, _| {
+            app.set_files("/sdcard/Download".into(), Ok(sample_download()), LISTED);
+            1000
+        }),
+        ("223-files-ticking-bar-light", Screen::Files, false, &|app, _| {
+            ticking(app, &SEVERAL);
+            1000
+        }),
+        ("224-files-ticking-bar-dark-none", Screen::Files, true, &|app, _| {
+            ticking(app, &[]);
+            1000
         }),
         // The fastboot page starts worked with the keys, its first choice lit.
         ("68-fastboot-light", Screen::Fastboot, false, &|app, _| {
@@ -1650,6 +1701,22 @@ fn sample_download() -> Vec<FileRow> {
         file("README.txt", 900, today),
         file("skyward-recovery-ishtar.img", 104_857_600, today),
     ]
+}
+
+/// Three entries of `sample_download` to work on together.
+const SEVERAL: [&str; 3] =
+    ["安装包", "2021一带一路暨金砖大赛之物联网技术及其在智慧城市与工业互联网领域的应用创新赛表彰文件.pdf", "README.txt"];
+
+/// The paths of those three, picked to copy or move.
+fn several_picked() -> Vec<String> {
+    SEVERAL.map(|name| format!("/sdcard/Download/{name}")).to_vec()
+}
+
+/// The file manager showing `sample_download` with its entries being
+/// ticked, those named `names` already.
+fn ticking(app: &mut App, names: &[&str]) {
+    app.set_files("/sdcard/Download".into(), Ok(sample_download()), LISTED);
+    app.state.ticked = Some(names.iter().map(|name| name.to_string()).collect());
 }
 
 /// A folder holding a file of each type the list draws an icon of its own
@@ -2156,6 +2223,39 @@ fn render_tablet(out: &Path, cfg: &DeviceConfig, fonts: &Fonts, lang: Lang, pane
             return Err(anyhow!("expected detail tap to open Language, got {:?}", app.screen()));
         }
         let path = out.join("07-tablet-subpage-language-light.png");
+        write_png(&path, &canvas)?;
+        println!("wrote {}", path.display());
+    }
+
+    // 10 & 11: The file manager in the detail pane, its bar's two buttons
+    // showing, and then with its entries being ticked.
+    for (name, dark, names) in [("10-tablet-files-light", false, None), ("11-tablet-files-ticking-dark", true, Some(SEVERAL))] {
+        let mut app = make_tablet_app(dark);
+        let mut now = 0;
+        let mut canvas = Canvas::new(tw, th);
+        app.compose(&mut canvas, fonts, &info, "19:50", now);
+        let _ = open_sidebar(&mut app, Screen::Advanced, dark, &mut now)?;
+        let (dx, dy) = app
+            .frame(fonts, &info)
+            .hits
+            .iter()
+            .find(|h| h.action == Action::Open(Screen::Files))
+            .ok_or_else(|| anyhow!("missing Files row in Advanced"))?
+            .rect
+            .centre();
+        app.touch(Touch::Down(0, sidebar_w as f32 + dx, dy), fonts, now);
+        now += 20;
+        app.touch(Touch::Up(0), fonts, now);
+        if app.screen() != Screen::Files {
+            return Err(anyhow!("expected detail tap to open Files, got {:?}", app.screen()));
+        }
+        // The folder is listed, and listed again with its entries ticked,
+        // which draws the page anew.
+        app.set_files("/sdcard/Download".into(), Ok(sample_download()), LISTED);
+        app.state.ticked = names.map(|names| names.map(String::from).into_iter().collect());
+        app.set_files("/sdcard/Download".into(), Ok(sample_download()), LISTED);
+        settle(&mut app, &mut canvas, &mut now);
+        let path = out.join(format!("{name}.png"));
         write_png(&path, &canvas)?;
         println!("wrote {}", path.display());
     }

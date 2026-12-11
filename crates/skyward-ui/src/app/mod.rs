@@ -33,6 +33,8 @@ use skyward_net::supplicant::Security;
 use skyward_net::wlan::{Joined, Network, Power, Stage as Joining, Traffic, Wlan};
 use skyward_systems::{Overview, Who};
 use skyward_vab::{BootSlots, Hold, Slot, SnapshotState, Standing};
+use std::borrow::Cow;
+use std::collections::BTreeSet;
 
 mod act;
 mod backup;
@@ -183,6 +185,9 @@ pub enum Screen {
     Clash,
     /// Copying, moving or deleting under way, and how it ended.
     FileJob,
+    /// The entries ticked in the file manager, about to be deleted: how
+    /// many, and a swipe to confirm.
+    DeleteEntries,
     /// The WLAN switch, the network chosen and how joining it goes, and
     /// the networks in range.
     Wlan,
@@ -208,6 +213,8 @@ pub enum Confirm {
     FactoryReset,
     /// Delete the entry the file page shows.
     DeleteEntry,
+    /// Delete the entries ticked in the file manager.
+    DeleteEntries,
     /// Delete the backup the restore page shows.
     DeleteBackup,
     /// Install the update that waits to be agreed to.
@@ -322,9 +329,21 @@ pub enum Action {
     /// Pick the entry the file page shows to copy or move, and look for
     /// where it goes.
     PickEntry(FileOp),
-    /// Copy or move the entry picked into the folder shown.
+    /// Have the file manager's entries ticked, to copy, move or delete
+    /// several at once.
+    TickEntries,
+    /// Tick the entry at this place in the folder, or take its tick away.
+    TickEntry(usize),
+    /// Tick every entry of the folder, or none once all are.
+    TickAll,
+    /// Pick the entries ticked to copy or move, and look for where they
+    /// go.
+    PickTicked(FileOp),
+    /// Open the page that asks before the entries ticked are deleted.
+    DeleteTicked,
+    /// Copy or move the entries picked into the folder shown.
     Paste,
-    /// Put the entry picked down again.
+    /// Put the entries picked down again.
     Unpick,
     /// Give the entry the file page shows a new name.
     RenameEntry,
@@ -536,9 +555,9 @@ pub enum Effect {
     ShellTo(String),
     /// Send these bytes to the shell, as typed.
     TermInput(Vec<u8>),
-    /// Copy or move an entry into a folder; with no choice made yet, a name
-    /// taken there is told with [`App::file_clash`] instead of going on.
-    Paste { op: FileOp, path: String, into: String, clash: Option<ClashChoice> },
+    /// Copy or move entries into a folder; with no choice made yet, names
+    /// taken there are told with [`App::file_clash`] instead of going on.
+    Paste { op: FileOp, paths: Vec<String>, into: String, clash: Option<ClashChoice> },
     /// Give an entry a new name; how it went comes back with
     /// [`App::renamed`].
     Rename { path: String, name: String },
@@ -553,8 +572,8 @@ pub enum Effect {
     /// it has beside them; how it went comes back with
     /// [`App::text_saved`].
     SaveText { path: String, text: String },
-    /// Delete an entry, folders whole.
-    Delete(String),
+    /// Delete entries, folders whole.
+    Delete(Vec<String>),
     /// Stop the work on files under way.
     StopJob,
     /// Give the data partition's files the SELinux labels the installed
@@ -1130,6 +1149,12 @@ fn keyboard_strip(t: &Theme, frame: &Frame) -> (Canvas, i32) {
     (strip, top)
 }
 
+/// A page's title drawn large and drawn for the bar, each with its blurred
+/// versions as they are needed, and what the two were drawn for: the
+/// words, the dark theme, and how many round buttons the bar's makes room
+/// for.
+type Titles = ((Cow<'static, str>, bool, usize), Blurs, Blurs);
+
 pub struct App {
     pub state: State,
     /// The pages open, the one shown last: each with how far it is
@@ -1165,10 +1190,9 @@ pub struct App {
     /// next rows to be drawn on.
     drawn: Vec<(usize, Canvas)>,
     spare: Vec<Canvas>,
-    /// The current page's large and bar titles, for their words and the
-    /// theme, with their blurred versions as they are needed. A page can
-    /// change its title in place, as work on files does once it ends.
-    titles: Option<((&'static str, bool), Blurs, Blurs)>,
+    /// The current page's large and bar titles. A page can change its
+    /// title in place, as work on files does once it ends.
+    titles: Option<Titles>,
     /// The icon and words of the current page's folding search bar, for
     /// its words and the theme.
     search_words: Option<((&'static str, bool), Canvas)>,

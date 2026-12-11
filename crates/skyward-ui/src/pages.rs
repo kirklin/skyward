@@ -18,7 +18,7 @@ use crate::term::{self, Term};
 use crate::texts;
 use crate::theme::Theme;
 use crate::icons::{self, Icon};
-use crate::widgets::{self, Caption, Detail, Fact, Outline, Row, Spec, SystemCard, SystemMark, Tone, Trail};
+use crate::widgets::{self, Caption, Detail, DockButton, Fact, Outline, Row, Spec, SystemCard, SystemMark, Tone, Trail};
 use skyward_info::{DeviceInfo, VERSION};
 use skyward_install::{Outcome, Place as FlashPlace, Reflash, Refusal, Stage};
 use skyward_net::download::Progress;
@@ -27,6 +27,7 @@ use skyward_net::supplicant::Security;
 use skyward_net::wlan::{Bands, Network, Power, Stage as Joining};
 use skyward_systems::{Held, Overview, Who};
 use skyward_vab::{Slot, Standing};
+use std::borrow::Cow;
 use std::path::Path;
 
 // The colours the stock Settings fills its icons' tiles with, the same in
@@ -107,6 +108,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::Rename => rename(cx),
         Screen::Clash => clash(cx),
         Screen::FileJob => file_job(cx),
+        Screen::DeleteEntries => delete_entries(cx),
         Screen::Wlan => wlan(cx),
         Screen::WlanPassword => wlan_password(cx),
         Screen::WlanNetwork => wlan_network(cx),
@@ -130,7 +132,7 @@ pub fn confirm_label(which: Confirm, s: &State) -> (&'static str, bool) {
         Confirm::Restore => (confirm::RESTORE, true),
         Confirm::Slot => (confirm::SWITCH, true),
         Confirm::FactoryReset => (confirm::FACTORY_RESET, true),
-        Confirm::DeleteEntry | Confirm::DeleteBackup => (confirm::DELETE, true),
+        Confirm::DeleteEntry | Confirm::DeleteEntries | Confirm::DeleteBackup => (confirm::DELETE, true),
         Confirm::Install => (confirm::INSTALL, false),
         Confirm::InstallWipe => (confirm::INSTALL_AND_WIPE, true),
         Confirm::RunScript => (confirm::INSTALL, true),
@@ -2871,19 +2873,45 @@ pub fn wlan_network(cx: &Ctx) -> Frame {
 /// The file manager, every entry of the folder shown, folders first.
 pub fn files(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
-    // An entry picked to copy or move goes to the folder shown, from the
-    // bar held at the bottom.
+    let (root, none) = (l.pick(texts::files::ROOT), l.pick(texts::files::NONE));
+    // With its entries ticked, the folder counts them in its title, its
+    // round button ticks them all, and the bar held at the bottom copies,
+    // moves or deletes those ticked, faint while none is.
+    if let Some(ticked) = &s.ticked {
+        let look = |look: DockButton| if ticked.is_empty() { DockButton::Faint } else { look };
+        let buttons = [
+            (l.pick(texts::files::COPY), look(DockButton::Plain)),
+            (l.pick(texts::files::MOVE_TO), look(DockButton::Plain)),
+            (l.pick(texts::files::DELETE), look(DockButton::Danger)),
+        ];
+        let (canvas, rects) = widgets::dock_bar(t, f, files::page(t), None, &buttons);
+        let acts = [Action::PickTicked(FileOp::Copy), Action::PickTicked(FileOp::Move), Action::DeleteTicked];
+        let title: Cow<'static, str> = match ticked.len() {
+            0 => l.pick(texts::files::TICK_ENTRIES).into(),
+            n => texts::files::ticked(l, n as u64).into(),
+        };
+        let all = Some((widgets::Glyph::TickAll, Action::TickAll));
+        let dock = Some(Dock { canvas, hits: hits(&rects, &acts) });
+        return Frame { dock, button: all, ..listing(cx, &s.files, root, None, none, Action::TickEntry, title) };
+    }
+    // Entries picked to copy or move go to the folder shown, from the bar
+    // held at the bottom, which counts them when they are several.
     let dock = s.clip.as_ref().map(|clip| {
         let go = l.pick(match clip.op {
             FileOp::Copy => texts::files::COPY_HERE,
             FileOp::Move => texts::files::MOVE_HERE,
         });
-        let (canvas, rects) = widgets::dock_bar(t, f, files::page(t), &[l.pick(texts::common::CANCEL), go]);
+        let several = (clip.paths.len() > 1).then(|| texts::files::line::items(l, clip.paths.len() as u64));
+        let buttons = [(l.pick(texts::common::CANCEL), DockButton::Plain), (go, DockButton::Accent)];
+        let (canvas, rects) = widgets::dock_bar(t, f, files::page(t), several.as_deref(), &buttons);
         Dock { canvas, hits: hits(&rects, &[Action::Unpick, Action::Paste]) }
     });
     let button = Some((widgets::Glyph::Terminal, Action::TerminalHere));
-    let root = l.pick(texts::files::ROOT);
-    Frame { dock, button, ..listing(cx, &s.files, root, None, l.pick(texts::files::NONE), Action::OpenEntry, l.pick(texts::page::FILES)) }
+    // A folder with entries has them ticked from its second round button,
+    // while none is picked already.
+    let listed = s.files.entries.as_ref().is_ok_and(|entries| !entries.is_empty());
+    let second = (listed && s.clip.is_none()).then_some((widgets::Glyph::Tick, Action::TickEntries));
+    Frame { dock, button, second, ..listing(cx, &s.files, root, None, none, Action::OpenEntry, l.pick(texts::page::FILES).into()) }
 }
 
 /// A place's folders and the files in them that can be installed, to
@@ -2901,7 +2929,7 @@ pub fn choose(cx: &Ctx, place: Place) -> Frame {
         _ => None,
     };
     let empty = l.pick(texts::choose::NONE);
-    listing(cx, s.folder(Screen::Choose(place)), place_name(l, place), absent, empty, Action::ChooseEntry, l.pick(texts::choose::TITLE))
+    listing(cx, s.folder(Screen::Choose(place)), place_name(l, place), absent, empty, Action::ChooseEntry, l.pick(texts::choose::TITLE).into())
 }
 
 /// A folder laid out as the stock file manager lays one out: the path as
@@ -2916,7 +2944,7 @@ fn listing(
     absent: Option<(&str, &str)>,
     empty: &str,
     action: fn(usize) -> Action,
-    title: &'static str,
+    title: Cow<'static, str>,
 ) -> Frame {
     let (t, f) = (cx.t, cx.f);
     let bg = files::page(t);
@@ -2947,7 +2975,8 @@ pub fn row(screen: Screen, cx: &Ctx, i: usize, c: &mut Canvas) {
         Screen::Files | Screen::Choose(_) => {
             let folder = cx.state.folder(screen);
             let entries = folder.entries.as_ref().expect("a folder listed draws its rows");
-            files::row(c, cx.t, cx.f, cx.state.lang, &entries[i], folder.listed, cx.state.zone());
+            let ticked = cx.state.ticked.as_ref().filter(|_| screen == Screen::Files).map(|ticked| ticked.contains(&entries[i].name));
+            files::row(c, cx.t, cx.f, cx.state.lang, &entries[i], folder.listed, cx.state.zone(), ticked);
         }
         Screen::Installing => widgets::output_row(c, cx.t, cx.f, &cx.state.script_output, i),
         Screen::PartWork => {
@@ -3061,41 +3090,67 @@ pub fn rename(cx: &Ctx) -> Frame {
     Frame { caret: Some(caret), ..Frame::new(t, c, out, l.pick(texts::files::RENAME), top) }
 }
 
-/// The folder an entry goes to already holds its name: what to do.
+/// The folder entries go to already holds the names of some: which, and
+/// what to do with them all.
 pub fn clash(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let clash = s.clash.as_ref().expect("the clash page shows a clash");
-    let (clip, into) = (&clash.clip, &clash.into);
-    let name = Path::new(&clip.path).file_name().map_or_else(|| clip.path.clone(), |n| n.to_string_lossy().into_owned());
+    let (clip, into, folders) = (&clash.clip, &clash.into, clash.folders);
     use texts::files::clash as said;
-    let skip = l.pick(match clip.op {
-        FileOp::Copy => said::SKIP_COPY,
-        FileOp::Move => said::SKIP_MOVE,
-    });
+    // One name is told in a sentence; several are listed under a sentence
+    // of their own. A folder can go into the folder of its name; replacing
+    // that one takes all it holds with it, which the choice says.
+    let (there, merge, replace, skip, keep_both) = match &clash.taken[..] {
+        [name] => {
+            let replace = if folders { said::REPLACE_FOLDER_NOTE } else { said::REPLACE_NOTE };
+            let skip = match clip.op {
+                FileOp::Copy => said::SKIP_COPY,
+                FileOp::Move => said::SKIP_MOVE,
+            };
+            (said::there(l, into, name), said::MERGE_NOTE, replace, skip, said::KEEP_BOTH_NOTE)
+        }
+        names => {
+            let replace = if folders { said::REPLACE_FOLDERS_NOTE_SEVERAL } else { said::REPLACE_NOTE_SEVERAL };
+            let skip = match clip.op {
+                FileOp::Copy => said::SKIP_COPY_SEVERAL,
+                FileOp::Move => said::SKIP_MOVE_SEVERAL,
+            };
+            let there = format!("{}\n\n{}", said::several(l, into), names.join("\n"));
+            (there, said::MERGE_NOTE_SEVERAL, replace, skip, said::KEEP_BOTH_NOTE_SEVERAL)
+        }
+    };
+    let mut c = long_page(cx);
+    let top = t.m.content_top;
+    let y = widgets::paragraph(&mut c, t, f, top, &there);
+    let mut choices = vec![
+        (said::REPLACE, replace, ClashChoice::Replace),
+        (said::SKIP, skip, ClashChoice::Skip),
+        (said::KEEP_BOTH, keep_both, ClashChoice::KeepBoth),
+    ];
+    if folders {
+        choices.insert(0, (said::MERGE, merge, ClashChoice::Merge));
+    }
+    let rows: Vec<Row> = choices.iter().map(|(title, note, _)| Row::new(l.pick(*title)).subtitle(l.pick(*note))).collect();
+    let list = widgets::list(&mut c, t, f, y + t.m.dp(12.0), &rows);
+    let out = hits(&list.rows, &choices.iter().map(|(_, _, choice)| Action::Resolve(*choice)).collect::<Vec<_>>());
+    Frame::new(t, fit(c, t, list.bottom), out, l.pick(said::TITLE), top)
+}
+
+/// The entries ticked in the file manager, about to be deleted: how many
+/// and where they are, that they cannot be brought back, and a swipe to
+/// delete them.
+pub fn delete_entries(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let n = s.ticked.as_ref().expect("the page asks about the entries ticked").len() as u64;
     let mut c = page(cx);
     let top = t.m.content_top;
-    let y = widgets::paragraph(&mut c, t, f, top, &said::there(l, into, name));
-    // A folder can go into the folder of its name; replacing that one
-    // takes all it holds with it, which the choice says.
-    let (replace, merge) = match clash.folders {
-        true => (said::REPLACE_FOLDER_NOTE, Some((Row::new(l.pick(said::MERGE)).subtitle(l.pick(said::MERGE_NOTE)), ClashChoice::Merge))),
-        false => (said::REPLACE_NOTE, None),
-    };
-    let mut rows = Vec::new();
-    let mut choices = Vec::new();
-    if let Some((row, choice)) = merge {
-        rows.push(row);
-        choices.push(choice);
-    }
-    rows.extend([
-        Row::new(l.pick(said::REPLACE)).subtitle(l.pick(replace)),
-        Row::new(l.pick(said::SKIP)).subtitle(skip),
-        Row::new(l.pick(said::KEEP_BOTH)).subtitle(l.pick(said::KEEP_BOTH_NOTE)),
-    ]);
-    choices.extend([ClashChoice::Replace, ClashChoice::Skip, ClashChoice::KeepBoth]);
-    let list = widgets::list(&mut c, t, f, y + t.m.dp(12.0), &rows);
-    let out = hits(&list.rows, &choices.into_iter().map(Action::Resolve).collect::<Vec<_>>());
-    Frame::new(t, c, out, l.pick(said::TITLE), top)
+    let facts = [(l.pick(texts::files::TICKED_ENTRIES), texts::files::line::items(l, n)), (l.pick(texts::common::LOCATION), s.files.path.clone())];
+    let y = widgets::info_card(&mut c, t, f, top, &facts);
+    let y = widgets::footnote(&mut c, t, f, y, l.pick(texts::files::ASK_DELETE_TICKED));
+    let (label, danger) = confirm_label(Confirm::DeleteEntries, s);
+    let track = widgets::confirm(&mut c, t, f, y + t.m.dp(24.0), label, danger, s.confirm);
+    let out = vec![Hit { rect: track, action: Action::Confirm(Confirm::DeleteEntries) }];
+    Frame::new(t, c, out, l.pick(texts::files::DELETE), top)
 }
 
 /// Copying, moving or deleting: how far it has come and a way to stop it,
@@ -3103,11 +3158,13 @@ pub fn clash(cx: &Ctx) -> Frame {
 pub fn file_job(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let job = s.job.as_ref().expect("the job page shows work on files");
-    let path = match &job.task {
-        FileTask::Copy { path, .. } | FileTask::Move { path, .. } | FileTask::Delete { path } => path,
-    };
     use texts::files::job as said;
-    let name = Path::new(path).file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());
+    // One entry is named; several are counted.
+    let paths = job.task.paths();
+    let name = match paths {
+        [path] => Path::new(path).file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned()),
+        several => texts::files::line::items(l, several.len() as u64),
+    };
     let share = |(done, total): (u64, u64)| if total == 0 { 0.0 } else { done as f32 / total as f32 };
     // The bar stays while the work measures, so that the button under it
     // does not move. Deleting, and copying entries that hold no bytes, is
@@ -3142,6 +3199,19 @@ pub fn file_job(cx: &Ctx) -> Frame {
                 (JobEnd::Failed(why), FileTask::Delete { .. }) => said::delete_failed(l, why),
                 (JobEnd::Done, _) => unreachable!("work done leaves its page"),
             };
+            // Of several entries, how many the work was through with and
+            // how many it left, the one it was on among them.
+            let mut y = y;
+            if paths.len() > 1 {
+                let (did, left) = match &job.task {
+                    FileTask::Copy { .. } => (said::COPIED, said::NOT_COPIED),
+                    FileTask::Move { .. } => (said::MOVED, said::NOT_MOVED),
+                    FileTask::Delete { .. } => (said::DELETED, said::NOT_DELETED),
+                };
+                let rest = paths.len() as u64 - job.finished;
+                let facts = [(l.pick(did), texts::files::line::items(l, job.finished)), (l.pick(left), texts::files::line::items(l, rest))];
+                y = widgets::info_card(&mut c, t, f, y + t.m.card_gap, &facts);
+            }
             let y = widgets::footnote(&mut c, t, f, y, &why);
             let finish = widgets::list(&mut c, t, f, y + t.m.card_gap, &[Row::new(l.pick(texts::common::DONE)).trail(Trail::None)]);
             out.extend(hits(&finish.rows, &[Action::Back]));

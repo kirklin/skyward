@@ -157,12 +157,19 @@ impl App {
                 self.state.asking_delete = false;
             }
             Screen::Files => {
+                // Entries being ticked are let go first, and the folder
+                // stays.
+                if climb && self.state.ticked.is_some() {
+                    self.set_ticking(false);
+                    return false;
+                }
                 if climb && let Some(up) = self.state.files.up() {
                     fx.push(Effect::ReadDir(up));
                     return false;
                 }
-                // Leaving the file manager puts a picked entry down.
+                // Leaving the file manager puts picked entries down.
                 self.state.clip = None;
+                self.state.ticked = None;
             }
             Screen::Choose(place) => {
                 if climb && let Some(up) = self.state.folder(Screen::Choose(place)).up() {

@@ -26,6 +26,7 @@ pub(super) fn sidebar_section(screen: Screen, restore_job: bool) -> Option<Scree
         | Screen::Rename
         | Screen::Clash
         | Screen::FileJob
+        | Screen::DeleteEntries
         | Screen::Terminal
         | Screen::Relabel
         | Screen::Filesystems
@@ -68,7 +69,7 @@ pub(super) struct Split {
     pub(super) title: Fade,
     pub(super) bar: Fade,
     pub(super) snap: bool,
-    pub(super) titles: Option<((&'static str, bool), Blurs, Blurs)>,
+    pub(super) titles: Option<((Cow<'static, str>, bool), Blurs, Blurs)>,
     pub(super) search_words: Option<((&'static str, bool), Canvas)>,
     pub(super) row_press: Option<RowPress>,
     pub(super) row_art: Option<(Canvas, Canvas)>,
@@ -308,10 +309,10 @@ impl App {
         let term = self.term.as_ref();
         let sp = self.split.as_mut().expect("sidebar composed only in split view");
         let scroll = sp.scroll;
-        let title = sp.frame.as_ref().expect("rendered above").title;
-        let key = (title, dark);
+        let key = (sp.frame.as_ref().expect("rendered above").title.clone(), dark);
         if sp.titles.as_ref().is_none_or(|(k, _, _)| *k != key) {
-            sp.titles = Some((key, Blurs::new(widgets::big_title(&t, f, title)), Blurs::new(widgets::small_title(&t, f, title))));
+            let (big, small) = (widgets::big_title(&t, f, &key.0), widgets::small_title(&t, f, &key.0, 0));
+            sp.titles = Some((key, Blurs::new(big), Blurs::new(small)));
         }
         if let Some(fold) = sp.frame.as_ref().and_then(|fr| fr.fold) {
             let key = (fold.hint, dark);

@@ -311,10 +311,11 @@ impl App {
         if let Some((which, track)) = self.knob.take() {
             self.paint_knob(&t, f, which, track);
         }
-        let title = self.frame.as_ref().expect("rendered above").title;
-        let key = (title, self.state.dark);
+        let shown = self.frame.as_ref().expect("rendered above");
+        let key = (shown.title.clone(), self.state.dark, shown.buttons().count());
         if self.titles.as_ref().is_none_or(|(k, _, _)| *k != key) {
-            self.titles = Some((key, Blurs::new(widgets::big_title(&t, f, title)), Blurs::new(widgets::small_title(&t, f, title))));
+            let (big, small) = (widgets::big_title(&t, f, &key.0), widgets::small_title(&t, f, &key.0, key.2));
+            self.titles = Some((key, Blurs::new(big), Blurs::new(small)));
         }
         if let Some(fold) = self.frame.as_ref().and_then(|fr| fr.fold) {
             let key = (fold.hint, self.state.dark);
@@ -573,13 +574,13 @@ impl App {
                 widgets::back_arrow(out, t, t.pal.text);
             }
         }
-        if let Some((glyph, action)) = frame.button {
-            let (_, chip, x, y) = self.button_chip.as_ref().expect("a page's round button is drawn with its chip");
-            out.lay(chip, *x, *y, bar);
+        for (place, glyph, action) in frame.buttons() {
+            let (_, chip, x, y) = self.button_chip.as_ref().expect("a page's round buttons are drawn with their chip");
+            out.lay(chip, *x - widgets::button_pitch(t) as i32 * place as i32, *y, bar);
             if pressing == Some(action) {
-                widgets::button_held(out, t, glyph);
+                widgets::button_held(out, t, place, glyph);
             } else {
-                widgets::button_glyph(out, t, glyph, t.pal.text);
+                widgets::button_glyph(out, t, place, glyph, t.pal.text);
             }
         }
         if frame.back || frame.button.is_some() {

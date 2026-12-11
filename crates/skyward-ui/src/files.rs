@@ -36,6 +36,8 @@ const ICON_DP: f32 = 40.0;
 const TEXT_X_DP: f32 = 84.0;
 /// Room the text leaves at the right, for the chevron's column.
 const TEXT_RIGHT_DP: f32 = 65.7;
+/// How wide an entry's tick is, which ends at the right margin.
+const TICK_DP: f32 = 24.0;
 const NAME_DP: f32 = 16.9;
 /// The top of a name's ink in its row.
 const NAME_TOP_DP: f32 = 19.0;
@@ -236,9 +238,11 @@ pub fn rows(t: &Theme, f: &Fonts, entries: &[FileRow], action: fn(usize) -> Acti
 
 /// Entry `e`'s row over the whole of `c`, sized for it: its icon, its name
 /// on up to two lines, the line under it in `l` with dates told against
-/// `now` in `zone`, and a chevron for what opens as a folder.
+/// `now` in `zone`, and a chevron for what opens as a folder. While the
+/// list has its entries ticked, the row ends in the entry's tick, on or
+/// off as `ticked` says, in place of the chevron.
 #[allow(clippy::too_many_arguments)]
-pub fn row(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, e: &FileRow, now: i64, zone: &TimeZone) {
+pub fn row(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, e: &FileRow, now: i64, zone: &TimeZone, ticked: Option<bool>) {
     let m = &t.m;
     let p = palette(t);
     c.clear(p.page);
@@ -262,8 +266,10 @@ pub fn row(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, e: &FileRow, now: i64,
     }
     let base = m.dp(LINE_BASE_DP + NAME_LINE_DP * (lines.len() - 1) as f32);
     c.text(&f.value, &fmt::file_line(l, e, now, zone), x, base, m.dp(LINE_DP), p.line, Some(w));
-    if folder {
-        chevron(c, t, cy, p.chevron);
+    match ticked {
+        Some(on) => widgets::check_circle(c, t, m.w as f32 - side(t) - m.dp(TICK_DP) / 2.0, cy, on),
+        None if folder => chevron(c, t, cy, p.chevron),
+        None => {}
     }
 }
 

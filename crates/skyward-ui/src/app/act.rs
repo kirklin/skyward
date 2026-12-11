@@ -169,22 +169,61 @@ impl App {
             }
             Action::PickEntry(op) => {
                 let path = self.entry_path();
-                self.state.clip = Some(Clip { op, path });
+                self.state.clip = Some(Clip { op, paths: vec![path] });
                 return self.back(now);
             }
-            // A folder cannot go inside itself, and an entry moved to the
-            // folder it is in stays put: the entry stays picked for another
+            Action::TickEntries => self.set_ticking(true),
+            Action::TickEntry(i) => {
+                let name = self.state.files.entry(i).name.clone();
+                let ticked = self.state.ticked.as_mut().expect("an entry is ticked while the folder has its entries ticked");
+                if !ticked.remove(&name) {
+                    ticked.insert(name);
+                }
+                self.refresh();
+            }
+            Action::TickAll => {
+                let entries = self.state.files.entries.as_ref().expect("entries are ticked in a folder that was read");
+                let ticked = self.state.ticked.as_mut().expect("all are ticked while the folder has its entries ticked");
+                if ticked.len() == entries.len() {
+                    ticked.clear();
+                } else {
+                    ticked.extend(entries.iter().map(|e| e.name.clone()));
+                }
+                self.refresh();
+            }
+            Action::PickTicked(op) => {
+                let paths = self.ticked_paths();
+                if paths.is_empty() {
+                    self.say(l.pick(texts::toast::CHOOSE_ENTRIES), now);
+                } else {
+                    self.state.clip = Some(Clip { op, paths });
+                    self.set_ticking(false);
+                }
+            }
+            Action::DeleteTicked => {
+                if self.ticked_paths().is_empty() {
+                    self.say(l.pick(texts::toast::CHOOSE_ENTRIES), now);
+                } else {
+                    self.state.confirm = 0.0;
+                    self.open(Screen::DeleteEntries);
+                }
+            }
+            // A folder cannot go inside itself, and entries moved to the
+            // folder they are in stay put: they stay picked for another
             // folder.
             Action::Paste => {
-                let clip = self.state.clip.clone().expect("only a picked entry is pasted");
-                let (path, folder) = (std::path::Path::new(&clip.path), std::path::Path::new(&self.state.files.path));
-                let name = path.file_name().map_or_else(|| clip.path.clone(), |n| n.to_string_lossy().into_owned());
-                if folder.starts_with(path) {
-                    self.say(&texts::toast::inside_itself(l, name), now);
-                } else if clip.op == FileOp::Move && path.parent() == Some(folder) {
-                    self.say(&texts::toast::already_there(l, name), now);
+                let clip = self.state.clip.clone().expect("only picked entries are pasted");
+                let folder = std::path::Path::new(&self.state.files.path);
+                let named = |path: &String| file_name(path).unwrap_or_else(|| path.clone());
+                let staying = clip.op == FileOp::Move && clip.paths.iter().all(|p| std::path::Path::new(p).parent() == Some(folder));
+                if let Some(around) = clip.paths.iter().find(|p| folder.starts_with(p)) {
+                    self.say(&texts::toast::inside_itself(l, named(around)), now);
+                } else if let (true, [one]) = (staying, &clip.paths[..]) {
+                    self.say(&texts::toast::already_there(l, named(one)), now);
+                } else if staying {
+                    self.say(l.pick(texts::toast::ALL_ALREADY_THERE), now);
                 } else {
-                    return vec![Effect::Paste { op: clip.op, path: clip.path, into: self.state.files.path.clone(), clash: None }];
+                    return vec![Effect::Paste { op: clip.op, paths: clip.paths, into: self.state.files.path.clone(), clash: None }];
                 }
             }
             Action::Unpick => {
@@ -216,17 +255,17 @@ impl App {
                 self.refresh();
             }
             Action::Resolve(choice) => {
-                let Clash { clip, into, .. } = self.state.clash.take().expect("a choice answers a clash");
+                let Clash { clip, into, taken, .. } = self.state.clash.take().expect("a choice answers a clash");
                 self.leave(true);
                 self.stack.pop();
                 self.settle_page();
                 self.refresh();
-                // Skipping the one entry picked leaves nothing to do.
-                if choice == ClashChoice::Skip {
+                // Skipping every entry picked leaves nothing to do.
+                if choice == ClashChoice::Skip && taken.len() == clip.paths.len() {
                     self.state.clip = None;
                     return Vec::new();
                 }
-                return vec![Effect::Paste { op: clip.op, path: clip.path, into, clash: Some(choice) }];
+                return vec![Effect::Paste { op: clip.op, paths: clip.paths, into, clash: Some(choice) }];
             }
             Action::StopJob => {
                 let job = self.state.job.as_mut().expect("only work under way is stopped");
@@ -826,7 +865,8 @@ impl App {
                     fx.push(Effect::Merge);
                 }
             }
-            Confirm::DeleteEntry => fx.push(Effect::Delete(self.entry_path())),
+            Confirm::DeleteEntry => fx.push(Effect::Delete(vec![self.entry_path()])),
+            Confirm::DeleteEntries => fx.push(Effect::Delete(self.ticked_paths())),
             // The partition has to be open; whether its users have unlocked
             // their own files makes no difference.
             Confirm::Relabel => match self.state.data {

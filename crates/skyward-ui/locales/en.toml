@@ -1251,10 +1251,21 @@ change_permissions = "Change permissions"
 delete = "Delete"
 ask_delete = "Delete “{name}”? It can't be brought back."
 ask_delete_folder = "Delete “{name}” and everything in it? It can't be brought back."
+# The file manager's title while its entries are ticked and none is yet.
+tick_entries = "Select items"
+# Beside how many entries are ticked, on the page that asks before they
+# are deleted, and under that, over the swipe that deletes them.
+ticked_entries = "Selected"
+ask_delete_ticked = "Delete the items selected, folders with everything in them? They can't be brought back."
 file_info = "File info"
 folder_info = "Folder info"
 # Under the field a new name is typed in.
 rename_note = "A name can't hold “/”. Tap Done to save it."
+
+# The file manager's title while its entries are ticked: how many are.
+[files.ticked]
+one = "{n} selected"
+other = "{n} selected"
 
 # A file's size as the list writes it, and to the byte.
 [files.size]
@@ -1287,6 +1298,16 @@ skip_copy = "Keeps the entry there, and doesn't copy this one"
 skip_move = "Keeps the entry there, and doesn't move this one"
 keep_both = "Keep both"
 keep_both_note = "Gives this one a new name"
+# Where several names are taken: over the list of those names, and under
+# the choices. Merging is offered, and replacing tells of the folders,
+# where one of the names is a folder's on both sides.
+several = "“{into}” already holds entries with these names:"
+merge_note_several = "Puts what each folder holds into the folder of its name there, and writes over the other entries"
+replace_note_several = "Writes over the entries there"
+replace_folders_note_several = "Writes over the entries there, deleting each folder there with all it holds"
+skip_copy_several = "Keeps the entries there, and doesn't copy these"
+skip_move_several = "Keeps the entries there, and doesn't move these"
+keep_both_note_several = "Gives these new names"
 
 # Copying, moving or deleting under way, and how it ended short.
 [files.job]
@@ -1307,6 +1328,14 @@ delete_incomplete = "Delete incomplete"
 delete_stopped = "Stopped. Part of it may have been deleted."
 delete_failed = "Couldn't delete it: {why}"
 deleted_items = "{did} of {total} items deleted"
+# Once work on several entries ended short: beside how many of them it was
+# through with, and beside how many it left.
+copied = "Copied"
+not_copied = "Not copied"
+moved = "Moved"
+not_moved = "Not moved"
+deleted = "Deleted"
+not_deleted = "Not deleted"
 
 # The keyboard's keys that are named in words.
 [keyboard]
@@ -1511,6 +1540,10 @@ name_taken = "This folder already has “{name}”"
 renamed = "Renamed"
 inside_itself = "“{name}” can't go inside itself"
 already_there = "“{name}” is already in this folder"
+# Several entries picked to move are in the folder shown already.
+all_already_there = "They are already in this folder"
+# The bar under the entries being ticked was used with none ticked.
+choose_entries = "Select items first"
 copied = "Copied"
 moved = "Moved"
 deleted = "Deleted"

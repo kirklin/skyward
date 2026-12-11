@@ -42,6 +42,9 @@ pub struct Progress {
     pub total_bytes: u64,
     pub entries: u64,
     pub total_entries: u64,
+    /// How many of the entries the work was given it is through with, each
+    /// copied, moved or deleted whole.
+    pub finished: u64,
 }
 
 /// The work was stopped, as asked, before it was done.
@@ -321,6 +324,8 @@ pub fn copy(
     let give = give(into, ownership)?;
     for (from, to) in plan {
         copy_to(&from, &to, clash == Clash::Merge, &give, cancel, &mut p, progress)?;
+        p.finished += 1;
+        progress(p);
     }
     Ok(())
 }
@@ -473,6 +478,8 @@ pub fn move_into(
     let give = give(into, ownership)?;
     for (from, to) in plan {
         move_to(&from, &to, clash == Clash::Merge, &give, cancel, &mut p, progress)?;
+        p.finished += 1;
+        progress(p);
     }
     Ok(())
 }
@@ -756,6 +763,8 @@ pub fn delete(paths: &[PathBuf], cancel: &AtomicBool, progress: &mut dyn FnMut(P
     progress(p);
     for path in paths {
         remove(path, cancel, &mut p, progress)?;
+        p.finished += 1;
+        progress(p);
     }
     Ok(())
 }
@@ -1044,7 +1053,8 @@ mod tests {
         assert_eq!(fs::metadata(copied.join("2026/b.txt")).unwrap().mode() & 0o777, 0o640, "permissions are kept");
         let (before, after) = (fs::metadata(root.join("a.jpg")).unwrap(), fs::metadata(copied.join("a.jpg")).unwrap());
         assert_eq!((after.mtime(), after.mtime_nsec()), (before.mtime(), before.mtime_nsec()), "times are kept");
-        assert_eq!(last, Progress { bytes: 3 * CHUNK as u64 + 10, total_bytes: 3 * CHUNK as u64 + 10, entries: 5, total_entries: 5 });
+        let bytes = 3 * CHUNK as u64 + 10;
+        assert_eq!(last, Progress { bytes, total_bytes: bytes, entries: 5, total_entries: 5, finished: 1 });
         assert!(root.join("a.jpg").exists(), "the original stays");
         fs::remove_dir_all(&at).unwrap();
     }
@@ -1133,7 +1143,7 @@ mod tests {
         assert_eq!(fs::read(old.join("2026/a.jpg")).unwrap(), b"new a");
         assert_eq!(fs::read(old.join("2026/b.jpg")).unwrap(), b"old b", "what only the old folder holds stays");
         assert_eq!(fs::read(old.join("notes.txt")).unwrap(), b"only here");
-        assert_eq!(last, Progress { bytes: 2 * CHUNK as u64 + 10, total_bytes: 2 * CHUNK as u64 + 10, entries: 5, total_entries: 5 });
+        assert_eq!(last, Progress { bytes: 2 * CHUNK as u64 + 10, total_bytes: 2 * CHUNK as u64 + 10, entries: 5, total_entries: 5, finished: 1 });
         assert!(new.join("2026/c.jpg").exists(), "the original stays");
 
         // Moved, the folder that came is gone once all it held is in.
@@ -1443,9 +1453,10 @@ mod tests {
         let root = tree(&at);
         fs::write(at.join("loose.txt"), b"x").unwrap();
         let mut seen = Vec::new();
-        delete(&[root.clone(), at.join("loose.txt")], &AtomicBool::new(false), &mut |p| seen.push(p.entries)).unwrap();
+        delete(&[root.clone(), at.join("loose.txt")], &AtomicBool::new(false), &mut |p| seen.push((p.entries, p.finished))).unwrap();
         assert!(!root.exists() && !at.join("loose.txt").exists());
-        assert_eq!(seen, [0, 1, 2, 3, 4, 5, 6], "every entry is told as it goes");
+        let told = [(0, 0), (1, 0), (2, 0), (3, 0), (4, 0), (5, 0), (5, 1), (6, 1), (6, 2)];
+        assert_eq!(seen, told, "every entry is told as it goes, and each of the two given once it is gone whole");
         fs::remove_dir_all(&at).unwrap();
     }
 
@@ -1464,7 +1475,7 @@ mod tests {
         assert!(fs::symlink_metadata(root.join("latest")).unwrap().file_type().is_symlink(), "the link stays");
         assert!(fs::symlink_metadata(root.join("2026/pipe")).unwrap().file_type().is_fifo(), "the pipe stays");
         let bytes = 3 * CHUNK as u64 + 5 + 5;
-        assert_eq!(last, Progress { bytes, total_bytes: bytes, entries: 2, total_entries: 2 }, "only files are counted");
+        assert_eq!(last, Progress { bytes, total_bytes: bytes, entries: 2, total_entries: 2, finished: 0 }, "only files are counted");
         fs::remove_dir_all(&at).unwrap();
     }
 
@@ -1581,6 +1592,49 @@ mod tests {
         });
         assert!(stopped.unwrap_err().is::<Cancelled>());
         assert!(!at.join("into/a.jpg").exists());
+        fs::remove_dir_all(&at).unwrap();
+    }
+
+    #[test]
+    fn each_entry_given_is_told_once_it_is_through() {
+        let at = scratch("several");
+        let root = tree(&at);
+        fs::write(at.join("loose.txt"), b"x").unwrap();
+        fs::write(at.join("other.txt"), b"new").unwrap();
+        fs::create_dir(at.join("into")).unwrap();
+        fs::write(at.join("into/other.txt"), b"old").unwrap();
+        let cancel = AtomicBool::new(false);
+        let sources = [root.clone(), at.join("loose.txt"), at.join("other.txt")];
+        assert_eq!(clashes(&sources, &at.join("into")).unwrap(), [at.join("into/other.txt")]);
+        let mut seen = Vec::new();
+        copy(&sources, &at.join("into"), Clash::Skip, Ownership::Kept, &cancel, &mut |p| seen.push(p.finished)).unwrap();
+        seen.dedup();
+        assert_eq!(seen, [0, 1, 2], "the one left out is not among those copied");
+        assert_eq!(fs::read(at.join("into/other.txt")).unwrap(), b"old");
+        let mut last = Progress::default();
+        move_into(&sources, &at.join("into"), Clash::Replace, Ownership::Kept, &cancel, &mut |p| last = p).unwrap();
+        assert_eq!(last.finished, 3);
+        assert_eq!(fs::read(at.join("into/other.txt")).unwrap(), b"new");
+        assert!(sources.iter().all(|s| !s.exists()), "all three are moved");
+        fs::remove_dir_all(&at).unwrap();
+    }
+
+    #[test]
+    fn work_stopped_between_entries_tells_how_many_it_finished() {
+        let at = scratch("stop-between");
+        let root = tree(&at);
+        fs::write(at.join("loose.txt"), b"x").unwrap();
+        let stop = AtomicBool::new(false);
+        let mut last = Progress::default();
+        let stopped = delete(&[at.join("loose.txt"), root.clone()], &stop, &mut |p| {
+            last = p;
+            if p.finished == 1 {
+                stop.store(true, Ordering::Relaxed);
+            }
+        });
+        assert!(stopped.unwrap_err().is::<Cancelled>());
+        assert_eq!((last.finished, last.entries, last.total_entries), (1, 1, 6));
+        assert!(!at.join("loose.txt").exists() && root.join("a.jpg").exists(), "the second stays whole");
         fs::remove_dir_all(&at).unwrap();
     }
 }

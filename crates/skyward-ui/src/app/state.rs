@@ -159,8 +159,12 @@ pub struct State {
     pub fastboot: Fastboot,
     pub erase: Erase,
     pub asked: Asked,
-    /// The entry picked to copy or move, while a folder for it is looked
-    /// for.
+    /// The entries of the folder shown that are ticked, by name, while the
+    /// file manager has its entries ticked to copy, move or delete several
+    /// at once.
+    pub ticked: Option<BTreeSet<String>>,
+    /// The entries picked to copy or move, while a folder for them is
+    /// looked for.
     pub clip: Option<Clip>,
     /// What is typed as an entry's new name.
     pub new_name: String,
@@ -296,6 +300,7 @@ impl Default for State {
             fastboot: Fastboot { running: false, link: UsbLink::Unplugged },
             erase: Erase::default(),
             asked: Asked::default(),
+            ticked: None,
             clip: None,
             new_name: String::new(),
             editor: None,

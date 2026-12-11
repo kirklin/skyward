@@ -367,10 +367,10 @@ impl App {
         let on_strip = strip.filter(|&(p, top)| y >= top && y < top + p.canvas.h as f32);
         let dock = fr.dock.as_ref().map(|d| (d, self.h as f32 - d.canvas.h as f32));
         let on_dock = dock.filter(|&(_, top)| y >= top);
-        let button = fr.button.map(|(_, a)| (a, widgets::button_rect(t)));
+        let button = fr.buttons().map(|(place, _, a)| (a, widgets::button_rect(t, place))).find(|(_, r)| r.contains(x, y));
         if fr.back && back.contains(x, y) {
             Some((Action::Back, back))
-        } else if let Some(button) = button.filter(|(_, r)| r.contains(x, y)) {
+        } else if let Some(button) = button {
             Some(button)
         } else if let Some((d, top)) = on_dock {
             d.hits.iter().find(|h| h.rect.contains(x, y - top)).map(|h| (h.action, Rect { y: h.rect.y + top, ..h.rect }))
@@ -394,10 +394,10 @@ impl App {
     /// The button a finger holds down, which shows held at once: `<`, the
     /// search page's round button, or the home page's search bar.
     pub(super) fn pressing(&self) -> Option<Action> {
-        let button = self.frame.as_ref().and_then(|fr| fr.button).map(|(_, a)| a);
+        let button = |a: Action| self.frame.iter().flat_map(|fr| fr.buttons()).any(|(_, _, of)| of == a);
         match self.drag {
             Drag::Press { action: Some(a @ (Action::Back | Action::CloseSearch | Action::Open(Screen::Search))), .. } => Some(a),
-            Drag::Press { action: Some(a), .. } if Some(a) == button => Some(a),
+            Drag::Press { action: Some(a), .. } if button(a) => Some(a),
             _ => None,
         }
     }

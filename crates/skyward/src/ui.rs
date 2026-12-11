@@ -2154,7 +2154,7 @@ impl Pages<'_> {
         let mut worked = false;
         for ev in told {
             match ev {
-                filework::Event::Progress(p) => self.app.file_progress((p.bytes, p.total_bytes), (p.entries, p.total_entries)),
+                filework::Event::Progress(p) => self.app.file_progress((p.bytes, p.total_bytes), (p.entries, p.total_entries), p.finished),
                 filework::Event::Relabeling(_) => unreachable!("work on files gives no labels"),
                 filework::Event::Ended(end) => {
                     self.app.file_job_ended(job_end(end), now);
@@ -2777,11 +2777,11 @@ impl Pages<'_> {
             }
             Effect::ReadDir(folder) => list(&mut self.app, folder)?,
             Effect::ReadPlace(place, folder) => list_place(&mut self.app, place, folder)?,
-            Effect::Paste { op, path, into, clash } => self.paste(op, path, into, clash, now)?,
-            Effect::Delete(path) => {
+            Effect::Paste { op, paths, into, clash } => self.paste(op, paths, into, clash, now)?,
+            Effect::Delete(paths) => {
                 ensure!(self.worker.is_none(), "work on files is under way already");
-                self.worker = Some(filework::Worker::start(filework::Task::Delete { path: PathBuf::from(&path) })?);
-                self.app.file_job_started(FileTask::Delete { path });
+                self.worker = Some(filework::Worker::start(filework::Task::Delete { paths: paths.iter().map(PathBuf::from).collect() })?);
+                self.app.file_job_started(FileTask::Delete { paths });
             }
             Effect::StopJob => self.worker.as_ref().context("there is no work on files to stop")?.stop(),
             Effect::Relabel => self.relabel(now)?,
@@ -3009,20 +3009,23 @@ impl Pages<'_> {
         Ok(())
     }
 
-    /// Copy or move `path` into the folder `into`. A name taken where an
-    /// entry goes is the user's to decide on before anything is written.
-    fn paste(&mut self, op: FileOp, path: String, into: String, clash: Option<ClashChoice>, now: u64) -> Result<()> {
+    /// Copy or move the entries at `paths` into the folder `into`. A name
+    /// taken where one of them goes is the user's to decide on before
+    /// anything is written.
+    fn paste(&mut self, op: FileOp, paths: Vec<String>, into: String, clash: Option<ClashChoice>, now: u64) -> Result<()> {
         ensure!(self.worker.is_none(), "work on files is under way already");
+        let from: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
         let clash = match clash {
             Some(choice) => clash_rule(choice),
-            None => match skyward_files::clashes(&[PathBuf::from(&path)], Path::new(&into)) {
+            None => match skyward_files::clashes(&from, Path::new(&into)) {
                 Ok(taken) if taken.is_empty() => skyward_files::Clash::Refuse,
                 Ok(taken) => {
                     let names = taken.iter().map(|t| t.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())).collect();
                     // A folder can go into the folder of its name.
                     let is_folder = |p: &Path| fs::symlink_metadata(p).is_ok_and(|m| m.is_dir());
-                    let folders = is_folder(Path::new(&path)) && taken.iter().all(|t| is_folder(t));
-                    self.app.file_clash(op, path, into, names, folders);
+                    let going = |there: &Path| from.iter().any(|p| p.file_name() == there.file_name() && is_folder(p));
+                    let folders = taken.iter().any(|there| is_folder(there) && going(there));
+                    self.app.file_clash(op, paths, into, names, folders);
                     return Ok(());
                 }
                 Err(e) => {
@@ -3038,10 +3041,10 @@ impl Pages<'_> {
                 return Ok(());
             }
         };
-        let (from, to) = (PathBuf::from(&path), PathBuf::from(&into));
+        let to = PathBuf::from(&into);
         let (task, shown) = match op {
-            FileOp::Copy => (filework::Task::Copy { from, into: to, clash, ownership }, FileTask::Copy { path, into }),
-            FileOp::Move => (filework::Task::Move { from, into: to, clash, ownership }, FileTask::Move { path, into }),
+            FileOp::Copy => (filework::Task::Copy { from, into: to, clash, ownership }, FileTask::Copy { paths, into }),
+            FileOp::Move => (filework::Task::Move { from, into: to, clash, ownership }, FileTask::Move { paths, into }),
         };
         self.worker = Some(filework::Worker::start(task)?);
         self.app.file_job_started(shown);

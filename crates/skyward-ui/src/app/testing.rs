@@ -43,6 +43,9 @@ pub(super) fn info() -> DeviceInfo {
 pub(super) fn spot(app: &mut App, f: &Fonts, i: &DeviceInfo, action: Action) -> (f32, f32) {
     let (t, scroll) = (app.theme(), app.top().1);
     let fr = app.frame(f, i);
+    if let Some((place, _, _)) = fr.buttons().find(|(_, _, a)| *a == action) {
+        return widgets::button_rect(&t, place).centre();
+    }
     if let Some(h) = fr.hits.iter().find(|h| h.action == action) {
         let (x, y) = h.rect.centre();
         return (x, y - scroll);
@@ -88,7 +91,7 @@ pub(super) fn tap_back(app: &mut App, f: &Fonts, i: &DeviceInfo, now: u64) {
 /// Tap the round button at the right end of the bar.
 pub(super) fn tap_button(app: &mut App, f: &Fonts, i: &DeviceInfo, now: u64) -> Vec<Effect> {
     app.frame(f, i);
-    let (x, y) = widgets::button_rect(&app.theme()).centre();
+    let (x, y) = widgets::button_rect(&app.theme(), 0).centre();
     let mut fx = app.touch(Touch::Down(0, x, y), f, now);
     fx.extend(app.touch(Touch::Up(0), f, now));
     fx

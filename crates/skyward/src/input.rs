@@ -76,13 +76,16 @@ struct Panel {
     x_range: (i32, i32),
     y_range: (i32, i32),
     slots: Slots,
+    /// How far the controller's own axes are turned from the panel's, in
+    /// degrees clockwise, as the phone's own system turns them.
+    rotation: u16,
     /// The kernel dropped events that were not read in time; what arrives
     /// up to the next report is incomplete.
     dropped: bool,
 }
 
 impl Panel {
-    fn new(path: PathBuf, dev: RawDevice) -> Result<Self> {
+    fn new(path: PathBuf, dev: RawDevice, rotation: u16) -> Result<Self> {
         let mut x_range = None;
         let mut y_range = None;
         let mut slots = 1;
@@ -105,7 +108,7 @@ impl Panel {
             return Err(io::Error::last_os_error()).context("stamp touch events with the monotonic clock");
         }
         set_nonblocking(dev.as_raw_fd()).context("make touch non-blocking")?;
-        let mut panel = Panel { dev, path, x_range, y_range, slots: Slots::new(slots), dropped: false };
+        let mut panel = Panel { dev, path, x_range, y_range, slots: Slots::new(slots), rotation, dropped: false };
         // The kernel drops a position equal to the one a slot already holds,
         // so a touch landing where the last one lifted carries no position;
         // start from what the panel holds now.
@@ -143,7 +146,13 @@ impl Panel {
                     let at = time.tv_sec as u64 * 1000 + time.tv_usec as u64 / 1000;
                     let span = |r: (i32, i32)| (r.1 - r.0).max(1) as f32;
                     let (x_range, y_range) = (self.x_range, self.y_range);
-                    let place = |x: i32, y: i32| ((x - x_range.0) as f32 / span(x_range) * w, (y - y_range.0) as f32 / span(y_range) * h);
+                    let (xr, yr) = (span(x_range), span(y_range));
+                    let rotation = self.rotation;
+                    let place = move |x: i32, y: i32| {
+                        let u = (x - x_range.0) as f32 / xr;
+                        let v = (y - y_range.0) as f32 / yr;
+                        turn(u, v, w, h, rotation)
+                    };
                     out.extend(self.slots.report(place).into_iter().map(|touch| Event::Touch(touch, at)));
                 }
                 _ if self.dropped => {}
@@ -155,6 +164,20 @@ impl Panel {
             }
         }
         Ok(())
+    }
+}
+
+/// Where a finger at `(u, v)` on the controller's own axes, each from 0 to
+/// 1, is on a panel `w` by `h` whose axes are turned `rotation` degrees
+/// clockwise from the controller's. A quarter turn swaps the axes: the
+/// controller's X runs down the panel and its Y runs across it, from the
+/// far side.
+fn turn(u: f32, v: f32, w: f32, h: f32, rotation: u16) -> (f32, f32) {
+    match rotation {
+        90 => ((1.0 - v) * w, u * h),
+        180 => ((1.0 - u) * w, (1.0 - v) * h),
+        270 => (v * w, (1.0 - u) * h),
+        _ => (u * w, v * h),
     }
 }
 
@@ -171,12 +194,14 @@ pub struct Inputs {
     seen: HashSet<PathBuf>,
     /// What the touchscreen is told each time its panel is taken in.
     touch_writes: Vec<Write>,
+    /// How far the touchscreen's own axes are turned from the panel's.
+    rotation: u16,
     w: f32,
     h: f32,
 }
 
 impl Inputs {
-    pub fn open(w: u32, h: u32, touch_writes: Vec<Write>) -> Result<Self> {
+    pub fn open(w: u32, h: u32, touch_writes: Vec<Write>, rotation: u16) -> Result<Self> {
         let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
         if fd < 0 {
             return Err(io::Error::last_os_error()).context("create inotify instance");
@@ -197,6 +222,7 @@ impl Inputs {
             buttons: Vec::new(),
             seen: HashSet::new(),
             touch_writes,
+            rotation,
             w: w as f32,
             h: h as f32,
         };
@@ -224,7 +250,7 @@ impl Inputs {
             eprintln!("input {}: {:?} direct={direct} multitouch={mt} keys={keys}", path.display(), dev.name().unwrap_or("?"));
             if direct && mt && self.panel.is_none() {
                 self.wakeful.add(dev.as_raw_fd())?;
-                self.panel = Some(Panel::new(path, dev)?);
+                self.panel = Some(Panel::new(path, dev, self.rotation)?);
                 for w in &self.touch_writes {
                     fs::write(&w.path, &w.value).with_context(|| format!("write {} to {}", w.value, w.path))?;
                     skyward_sys::kmsg(&format!("wrote {} to {} for the touchscreen", w.value, w.path))?;
@@ -314,5 +340,54 @@ impl Inputs {
             self.seen.remove(&path);
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::turn;
+
+    /// A panel 3392 wide and 2400 tall, as the tablet's comes up, whose
+    /// controller reports the panel as it stands: 2400 across and 3392 down.
+    const W: f32 = 3392.0;
+    const H: f32 = 2400.0;
+
+    #[test]
+    fn a_controller_that_reports_the_panel_as_it_shows_needs_no_turn() {
+        assert_eq!(turn(0.0, 0.0, W, H, 0), (0.0, 0.0));
+        assert_eq!(turn(1.0, 1.0, W, H, 0), (W, H));
+        assert_eq!(turn(0.25, 0.5, W, H, 0), (W / 4.0, H / 2.0));
+    }
+
+    #[test]
+    fn a_quarter_turn_carries_the_controller_s_corners_onto_the_panel_s() {
+        // The controller's own top left is the panel's top right at 90,
+        // and its bottom left at 270.
+        assert_eq!(turn(0.0, 0.0, W, H, 90), (W, 0.0));
+        assert_eq!(turn(1.0, 0.0, W, H, 90), (W, H));
+        assert_eq!(turn(0.0, 1.0, W, H, 90), (0.0, 0.0));
+        assert_eq!(turn(0.0, 0.0, W, H, 270), (0.0, H));
+        assert_eq!(turn(1.0, 0.0, W, H, 270), (0.0, 0.0));
+        assert_eq!(turn(0.0, 1.0, W, H, 270), (W, H));
+    }
+
+    #[test]
+    fn a_half_turn_keeps_the_axes_and_reverses_both() {
+        assert_eq!(turn(0.0, 0.0, W, H, 180), (W, H));
+        assert_eq!(turn(1.0, 1.0, W, H, 180), (0.0, 0.0));
+        assert_eq!(turn(0.25, 0.5, W, H, 180), (W * 0.75, H * 0.5));
+    }
+
+    #[test]
+    fn a_quarter_turn_sends_the_controller_s_width_down_the_panel_s_height() {
+        // The controller's X runs from its left to its right, which a
+        // quarter turn makes the panel's top to its bottom, whatever the
+        // two sizes are.
+        for rotation in [90, 270] {
+            let (x0, y0) = turn(0.0, 0.5, W, H, rotation);
+            let (x1, y1) = turn(1.0, 0.5, W, H, rotation);
+            assert_eq!(x0, x1, "the middle of the controller's height stays at one place across the panel");
+            assert!((y1 - y0).abs() == H, "the controller's whole width runs down the panel's whole height");
+        }
     }
 }

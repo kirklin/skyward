@@ -215,6 +215,9 @@ pub enum Screen {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Confirm {
     Reboot,
+    /// Restart to emergency download, which the reboot page asks for apart
+    /// from every other place it restarts to.
+    Edl,
     Wipe,
     Flash,
     Backup,
@@ -1305,10 +1308,12 @@ pub struct App {
     /// rendered, the bar and its title stand as its scroll has them,
     /// without easing in or out.
     snap: bool,
-    /// The row of the page's list that touching does this to comes into
-    /// view once the page is rendered: a folder just made, in the folder
-    /// listed again.
-    bring: Option<Action>,
+    /// The control of the page that touching does this to comes into view
+    /// once the page is rendered: there at once, as a folder just made
+    /// does in the folder listed again, or easing there from the time
+    /// given, as the control does that a page grown longer under a finger
+    /// has put past the screen's end.
+    bring: Option<(Action, Option<u64>)>,
     /// The About page's moving field, while that page shows.
     glow: Option<GlowClock>,
     /// The terminal page's shell, from when it is first opened; it goes on

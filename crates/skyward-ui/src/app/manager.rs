@@ -331,7 +331,7 @@ impl App {
         if let Some(k) = listed.filter(|_| self.screen() == Screen::Files) {
             let row = Action::OpenEntry(k);
             self.top_mut().2 = Focus::On(Spot { stop: Stop::Hit(row), group: Group::Page, rect: Rect::new(0.0, 0.0, 0.0, 0.0) });
-            self.bring = Some(row);
+            self.bring = Some((row, None));
         }
     }
 

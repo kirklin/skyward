@@ -555,6 +555,7 @@ install = "Zum Installieren schieben"
 repair = "Zum Reparieren schieben"
 change = "Zum Ändern schieben"
 reboot = "Zum Neustarten schieben"
+enter_edl = "Zum Starten von EDL schieben"
 wipe = "Zum Löschen schieben"
 flash = "Zum Flashen schieben"
 back_up = "Zum Sichern schieben"
@@ -652,6 +653,12 @@ recovery = "Recovery"
 fastboot_note = "fastbootd im Userspace"
 edl_note = "Qualcomm-Notfall-Download"
 power_off = "Ausschalten"
+
+[reboot.edl]
+once_there = "Im EDL-Modus"
+screen = "Der Bildschirm bleibt schwarz und zeigt nichts an. Das Telefon ist eingeschaltet und nicht defekt."
+computer = "Ein per Kabel verbundener Computer erkennt das Telefon als Qualcomm-9008-Port (USB-ID 05c6:9008)."
+leave = "Halte zum Verlassen die Ein-/Aus-Taste länger als 10 Sekunden gedrückt. Das erzwingt einen Neustart des Telefons."
 
 [specs]
 model = "Modell"

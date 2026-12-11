@@ -550,6 +550,7 @@ install = "滑動以安裝"
 repair = "滑動以修復"
 change = "滑動以更換"
 reboot = "滑動以重新啟動"
+enter_edl = "滑動以進入 EDL"
 wipe = "滑動以清除"
 flash = "滑動以刷入"
 back_up = "滑動以備份"
@@ -647,6 +648,12 @@ recovery = "復原模式"
 fastboot_note = "使用者空間 fastbootd"
 edl_note = "高通緊急下載模式"
 power_off = "關機"
+
+[reboot.edl]
+once_there = "進入 EDL 後"
+screen = "螢幕將保持全黑，不顯示任何內容。手機仍在運作，沒有損壞。"
+computer = "用傳輸線連接電腦後，電腦會將手機辨識為高通 9008 連接埠（USB ID 05c6:9008）。"
+leave = "如需退出，請按住電源鍵 10 秒以上，手機將強制重新啟動。"
 
 [specs]
 model = "裝置型號"

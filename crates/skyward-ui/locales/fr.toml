@@ -560,6 +560,7 @@ install = "Glisser pour installer"
 repair = "Glisser pour réparer"
 change = "Glisser pour changer"
 reboot = "Glisser pour redémarrer"
+enter_edl = "Glisser pour passer en EDL"
 wipe = "Glisser pour effacer"
 flash = "Glisser pour flasher"
 back_up = "Glisser pour sauvegarder"
@@ -657,6 +658,12 @@ recovery = "Recovery"
 fastboot_note = "fastbootd en espace utilisateur"
 edl_note = "Téléchargement d’urgence Qualcomm"
 power_off = "Éteindre"
+
+[reboot.edl]
+once_there = "En mode EDL"
+screen = "L’écran reste noir et n’affiche rien. Le téléphone est allumé et n’a aucune panne."
+computer = "Un ordinateur relié par câble reconnaît le téléphone comme un port Qualcomm 9008 (ID USB 05c6:9008)."
+leave = "Pour en sortir, maintenez le bouton Marche/Arrêt plus de 10 secondes, ce qui force le redémarrage du téléphone."
 
 [specs]
 model = "Modèle"

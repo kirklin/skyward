@@ -550,6 +550,7 @@ install = "Geser untuk instal"
 repair = "Geser untuk perbaiki"
 change = "Geser untuk ubah"
 reboot = "Geser untuk mulai ulang"
+enter_edl = "Geser untuk masuk EDL"
 wipe = "Geser untuk hapus"
 flash = "Geser untuk flash"
 back_up = "Geser untuk cadangkan"
@@ -647,6 +648,12 @@ recovery = "Recovery"
 fastboot_note = "fastbootd ruang pengguna"
 edl_note = "Download darurat Qualcomm"
 power_off = "Matikan daya"
+
+[reboot.edl]
+once_there = "Dalam mode EDL"
+screen = "Layar tetap hitam dan tidak menampilkan apa pun. Ponsel menyala dan tidak rusak."
+computer = "Komputer yang terhubung dengan kabel mengenali ponsel sebagai port Qualcomm 9008 (USB ID 05c6:9008)."
+leave = "Untuk keluar, tahan tombol daya lebih dari 10 detik. Ponsel akan dipaksa mulai ulang."
 
 [specs]
 model = "Model"

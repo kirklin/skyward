@@ -555,6 +555,7 @@ install = "Trượt để cài"
 repair = "Trượt để sửa"
 change = "Trượt để đổi"
 reboot = "Trượt để khởi động lại"
+enter_edl = "Trượt để vào EDL"
 wipe = "Trượt để xóa"
 flash = "Trượt để flash"
 back_up = "Trượt để sao lưu"
@@ -652,6 +653,12 @@ recovery = "Recovery"
 fastboot_note = "fastbootd trong không gian người dùng"
 edl_note = "Chế độ tải xuống khẩn cấp của Qualcomm"
 power_off = "Tắt nguồn"
+
+[reboot.edl]
+once_there = "Ở chế độ EDL"
+screen = "Màn hình luôn đen và không hiển thị gì. Điện thoại vẫn đang bật và không bị hỏng."
+computer = "Máy tính nối bằng cáp nhận điện thoại là cổng Qualcomm 9008 (USB ID 05c6:9008)."
+leave = "Để thoát, nhấn giữ nút nguồn hơn 10 giây. Điện thoại sẽ buộc khởi động lại."
 
 [specs]
 model = "Kiểu máy"

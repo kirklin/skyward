@@ -565,6 +565,7 @@ install = "Przesuń, aby zainstalować"
 repair = "Przesuń, aby naprawić"
 change = "Przesuń, aby zmienić"
 reboot = "Przesuń, aby zrestartować"
+enter_edl = "Przesuń, aby wejść w EDL"
 wipe = "Przesuń, aby wyczyścić"
 flash = "Przesuń, aby sflashować"
 back_up = "Przesuń, aby utworzyć kopię"
@@ -662,6 +663,12 @@ recovery = "Recovery"
 fastboot_note = "fastbootd w przestrzeni użytkownika"
 edl_note = "Tryb awaryjnego pobierania Qualcomm"
 power_off = "Wyłącz"
+
+[reboot.edl]
+once_there = "W trybie EDL"
+screen = "Ekran pozostaje czarny i nic nie wyświetla. Telefon jest włączony i nie jest uszkodzony."
+computer = "Komputer podłączony kablem rozpoznaje telefon jako port Qualcomm 9008 (USB ID 05c6:9008)."
+leave = "Aby wyjść, przytrzymaj przycisk zasilania dłużej niż 10 sekund. Wymusi to restart telefonu."
 
 [specs]
 model = "Model"

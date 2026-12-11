@@ -560,6 +560,7 @@ install = "Deslize para instalar"
 repair = "Deslize para reparar"
 change = "Deslize para mudar"
 reboot = "Deslize para reiniciar"
+enter_edl = "Deslize para entrar em EDL"
 wipe = "Deslize para limpar"
 flash = "Deslize para flashar"
 back_up = "Deslize para fazer backup"
@@ -657,6 +658,12 @@ recovery = "Recovery"
 fastboot_note = "fastbootd no espaço do usuário"
 edl_note = "Download de emergência da Qualcomm"
 power_off = "Desligar"
+
+[reboot.edl]
+once_there = "No modo EDL"
+screen = "A tela fica preta e não mostra nada. O telefone está ligado e sem nenhum defeito."
+computer = "Um computador conectado por cabo reconhece o telefone como uma porta Qualcomm 9008 (USB ID 05c6:9008)."
+leave = "Para sair, segure o botão liga/desliga por mais de 10 segundos. Isso força o telefone a reiniciar."
 
 [specs]
 model = "Modelo"

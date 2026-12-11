@@ -550,6 +550,7 @@ install = "スライドしてインストール"
 repair = "スライドして修復"
 change = "スライドして変更"
 reboot = "スライドして再起動"
+enter_edl = "スライドして EDL に入る"
 wipe = "スライドして消去"
 flash = "スライドしてフラッシュ"
 back_up = "スライドしてバックアップ"
@@ -647,6 +648,12 @@ recovery = "リカバリモード"
 fastboot_note = "ユーザー空間の fastbootd"
 edl_note = "Qualcomm 緊急ダウンロード"
 power_off = "電源を切る"
+
+[reboot.edl]
+once_there = "EDL に入ると"
+screen = "画面は真っ暗なままで、何も表示されません。デバイスの電源は入っており、故障ではありません。"
+computer = "ケーブルでパソコンに接続すると、Qualcomm 9008 ポート（USB ID 05c6:9008）として認識されます。"
+leave = "終了するには、電源ボタンを 10 秒以上長押しして、強制的に再起動してください。"
 
 [specs]
 model = "モデル"

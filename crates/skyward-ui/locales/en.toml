@@ -640,6 +640,7 @@ install = "Slide to install"
 repair = "Slide to repair"
 change = "Slide to change"
 reboot = "Slide to reboot"
+enter_edl = "Slide to enter EDL"
 wipe = "Slide to wipe"
 flash = "Slide to flash"
 back_up = "Slide to back up"
@@ -745,6 +746,14 @@ recovery = "Recovery"
 fastboot_note = "Userspace fastbootd"
 edl_note = "Qualcomm emergency download"
 power_off = "Power off"
+
+# What the reboot page says above its control once emergency download is
+# chosen: what the phone does there, and how it is brought out.
+[reboot.edl]
+once_there = "Once in EDL"
+screen = "The screen stays black and shows nothing. The phone is on, and nothing is wrong with it."
+computer = "A computer connected by cable sees the phone as a Qualcomm 9008 port (USB ID 05c6:9008)."
+leave = "To leave, hold the power key for more than 10 seconds, which forces the phone to restart."
 
 # The readings of the About and All specs pages.
 [specs]

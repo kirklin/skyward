@@ -16,6 +16,16 @@ pub enum Target {
 
 pub const TARGETS: [Target; 6] = [Target::System, Target::Recovery, Target::Fastboot, Target::Bootloader, Target::Edl, Target::PowerOff];
 
+/// The control the reboot page asks for a restart to `target` with.
+/// Emergency download has its own: nothing shows on the screen there, and
+/// the phone stays in it until it is forced to restart.
+pub fn reboot_confirm(target: Target) -> Confirm {
+    match target {
+        Target::Edl => Confirm::Edl,
+        Target::System | Target::Recovery | Target::Fastboot | Target::Bootloader | Target::PowerOff => Confirm::Reboot,
+    }
+}
+
 /// Where the fastboot page goes, in the order it lists them: the volume
 /// keys move between them and the power key takes one.
 pub const FASTBOOT_CHOICES: [(Text, Action); 4] = [
@@ -101,6 +111,140 @@ mod tests {
         tap(&mut app, &f, &i, Action::RebootTarget(fastboot));
         assert_eq!(app.state.reboot, fastboot);
         assert_eq!(swipe(&mut app, &f, &i, Confirm::Reboot), vec![Effect::Reboot(Target::Fastboot)]);
+    }
+
+    /// Where [`TARGETS`] lists emergency download.
+    fn edl() -> usize {
+        TARGETS.iter().position(|t| *t == Target::Edl).unwrap()
+    }
+
+    /// The swipe-to-confirm controls on the reboot page, with where each
+    /// sits.
+    fn controls(app: &mut App, f: &Fonts, i: &DeviceInfo) -> Vec<(Confirm, Rect)> {
+        let hits = &app.frame(f, i).hits;
+        hits.iter()
+            .filter_map(|h| match h.action {
+                Action::Confirm(which) => Some((which, h.rect)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn emergency_download_says_what_it_does_above_a_control_of_its_own() {
+        use crate::texts::reboot::edl as said;
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Reboot, W, H, PPD);
+        let l = app.state.lang;
+        let before = controls(&mut app, &f, &i);
+        assert_eq!(before.iter().map(|c| c.0).collect::<Vec<_>>(), [Confirm::Reboot]);
+        crate::canvas::watch_texts();
+        assert!(tap(&mut app, &f, &i, Action::RebootTarget(edl())).is_empty(), "choosing it restarts nothing");
+        let after = controls(&mut app, &f, &i);
+        assert_eq!(after.iter().map(|c| c.0).collect::<Vec<_>>(), [Confirm::Edl], "the ordinary control is gone");
+        let track = after[0].1;
+        let drawn = crate::canvas::take_watched().drawn;
+        // Each point is drawn a line at a time, so it is known by the words
+        // its first line starts with.
+        let heading = l.pick(said::ONCE_THERE);
+        let starts = [said::SCREEN, said::COMPUTER, said::LEAVE].map(|text| l.pick(text).chars().take(4).collect::<String>());
+        let above = |words: &str| drawn.iter().any(|d| d.text.starts_with(words) && d.bottom < track.y);
+        assert!(above(heading), "the heading stands above the control");
+        for words in &starts {
+            assert!(above(words), "{words} stands above the control");
+        }
+        assert!(track.y > before[0].1.y, "which sits lower than the ordinary one did");
+        let (ordinary, plain) = pages::confirm_label(Confirm::Reboot, &app.state);
+        let (own, danger) = pages::confirm_label(Confirm::Edl, &app.state);
+        assert!(danger && !plain, "it is drawn as the controls that cannot be undone are");
+        assert_ne!(own, ordinary, "and says where it goes");
+        assert_eq!(own, l.pick(crate::texts::confirm::ENTER_EDL));
+    }
+
+    #[test]
+    fn its_own_control_restarts_to_emergency_download() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Reboot, W, H, PPD);
+        tap(&mut app, &f, &i, Action::RebootTarget(edl()));
+        assert_eq!(swipe(&mut app, &f, &i, Confirm::Edl), vec![Effect::Reboot(Target::Edl)]);
+        assert_eq!(app.state.confirm, 0.0, "the knob springs back");
+    }
+
+    #[test]
+    fn every_other_target_keeps_the_ordinary_control() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Reboot, W, H, PPD);
+        let ordinary = controls(&mut app, &f, &i);
+        tap(&mut app, &f, &i, Action::RebootTarget(edl()));
+        for (k, &target) in TARGETS.iter().enumerate().filter(|(_, t)| **t != Target::Edl) {
+            tap(&mut app, &f, &i, Action::RebootTarget(k));
+            assert_eq!(controls(&mut app, &f, &i), ordinary, "{target:?} leaves the page as it was before emergency download was chosen");
+            assert_eq!(swipe(&mut app, &f, &i, Confirm::Reboot), vec![Effect::Reboot(target)]);
+        }
+    }
+
+    #[test]
+    fn the_keys_reach_emergency_download_through_its_own_control() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Reboot, W, H, PPD);
+        app.frame(&f, &i);
+        light_on(&mut app, &f, &i, Stop::Hit(Action::RebootTarget(edl())));
+        assert!(press(&mut app, Key::Power, 0).is_empty(), "the power key chooses it, and restarts nothing");
+        assert_eq!(app.state.reboot, edl());
+        light_on(&mut app, &f, &i, Stop::Hit(Action::Confirm(Confirm::Edl)));
+        assert!(press(&mut app, Key::Power, 1000).is_empty(), "a short press on the control restarts nothing");
+        app.key(Key::Power, 3000);
+        app.tick(3000 + SLIDE_MS * 2);
+        assert_eq!(app.key_up(Key::Power, 3000 + SLIDE_MS * 2), vec![Effect::Reboot(Target::Edl)], "held to the end, it confirms");
+    }
+
+    #[test]
+    fn a_knob_slid_while_the_choice_moves_to_or_from_emergency_download_restarts_nothing() {
+        let (f, i) = (fonts(), info());
+        for (from, to, which) in [(0, edl(), Confirm::Reboot), (edl(), 0, Confirm::Edl)] {
+            let mut app = App::new(Screen::Reboot, W, H, PPD);
+            tap(&mut app, &f, &i, Action::RebootTarget(from));
+            let track = controls(&mut app, &f, &i)[0].1;
+            let y = track.centre().1 - app.top().1;
+            app.touch(Touch::Down(0, track.x + track.h / 2.0, y), &f, 0);
+            app.touch(Touch::Move(0, track.x + track.w, y), &f, 0);
+            assert_eq!(app.state.confirm, 1.0, "the knob of {which:?} is at its end");
+            app.act(Action::RebootTarget(to), 0);
+            assert!(app.touch(Touch::Up(0), &f, 0).is_empty(), "{which:?} let go with {:?} chosen", TARGETS[to]);
+        }
+    }
+
+    #[test]
+    fn the_page_eases_on_to_show_the_control_of_emergency_download_in_every_language() {
+        let (f, i) = (fonts(), DeviceInfo { slot: Some(skyward_vab::Slot::A), ..info() });
+        for l in Lang::ALL {
+            let mut app = App::new(Screen::Reboot, W, H, PPD);
+            app.state.lang = l;
+            tap(&mut app, &f, &i, Action::RebootTarget(edl()));
+            let track = controls(&mut app, &f, &i)[0].1;
+            assert!(track.y + track.h > H as f32, "{l:?}: under the choices and the slot, the screen cannot hold the control");
+            assert_eq!(app.top().1, 0.0, "{l:?}: the page starts from where it was");
+            app.tick(60);
+            let under_way = app.top().1;
+            assert!(under_way > 0.0, "{l:?}: and moves on");
+            app.tick(5000);
+            let scroll = app.top().1;
+            assert!(scroll > under_way, "{l:?}: it has gone on from {under_way} to {scroll}");
+            assert!(track.y + track.h - scroll < H as f32, "{l:?}: the control shows whole, ending at {}", track.y + track.h - scroll);
+            assert!(track.y - scroll > H as f32 / 2.0, "{l:?}: under what is said of emergency download");
+            assert_eq!(swipe(&mut app, &f, &i, Confirm::Edl), vec![Effect::Reboot(Target::Edl)], "{l:?}");
+        }
+    }
+
+    #[test]
+    fn a_page_that_holds_the_control_of_emergency_download_stays_where_it_is() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Reboot, W, H, PPD);
+        tap(&mut app, &f, &i, Action::RebootTarget(edl()));
+        let track = controls(&mut app, &f, &i)[0].1;
+        assert!(track.y + track.h < H as f32, "with no slots to tell of, the screen holds it");
+        app.tick(5000);
+        assert_eq!(app.top().1, 0.0);
     }
 
     #[test]

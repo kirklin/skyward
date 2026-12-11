@@ -560,6 +560,7 @@ install = "Scorri per installare"
 repair = "Scorri per riparare"
 change = "Scorri per cambiare"
 reboot = "Scorri per riavviare"
+enter_edl = "Scorri per entrare in EDL"
 wipe = "Scorri per cancellare"
 flash = "Scorri per flashare"
 back_up = "Scorri per il backup"
@@ -657,6 +658,12 @@ recovery = "Recovery"
 fastboot_note = "fastbootd nello spazio utente"
 edl_note = "Download di emergenza Qualcomm"
 power_off = "Spegni"
+
+[reboot.edl]
+once_there = "In modalità EDL"
+screen = "Lo schermo resta nero e non mostra nulla. Il telefono è acceso e non è guasto."
+computer = "Un computer collegato via cavo riconosce il telefono come porta Qualcomm 9008 (ID USB 05c6:9008)."
+leave = "Per uscire, tieni premuto il tasto di accensione per più di 10 secondi. Questo forza il riavvio del telefono."
 
 [specs]
 model = "Modello"

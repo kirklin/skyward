@@ -555,6 +555,7 @@ install = "Yüklemek için kaydırın"
 repair = "Onarmak için kaydırın"
 change = "Değiştirmek için kaydırın"
 reboot = "Yeniden başlatmak için kaydırın"
+enter_edl = "EDL'ye girmek için kaydırın"
 wipe = "Temizlemek için kaydırın"
 flash = "Flashlamak için kaydırın"
 back_up = "Yedeklemek için kaydırın"
@@ -652,6 +653,12 @@ recovery = "Kurtarma modu"
 fastboot_note = "Kullanıcı alanı fastbootd"
 edl_note = "Qualcomm acil indirme modu"
 power_off = "Kapat"
+
+[reboot.edl]
+once_there = "EDL modunda"
+screen = "Ekran siyah kalır ve hiçbir şey göstermez. Telefon açıktır ve arızalı değildir."
+computer = "Kabloyla bağlanan bilgisayar, telefonu Qualcomm 9008 bağlantı noktası (USB ID 05c6:9008) olarak tanır."
+leave = "Çıkmak için güç düğmesini 10 saniyeden uzun basılı tutun. Telefon zorla yeniden başlar."
 
 [specs]
 model = "Model"

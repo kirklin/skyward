@@ -18,7 +18,7 @@ use skyward_ui::app::{
     DownloadJob, EraseStop, Field, FileKind, FileOp, FileRow, FileTask, FolderRefused, FsAction, FsRow, Have, Held, Install, ItemEnd, JobEnd,
     Key, Keys, LeftOut, LeftOutWhy, LogSources, Missing, MountFailure, MountRow, Part, PartKind, PartStop, Pick, Place, Region, Screen,
     SkywardEnd, SkywardJob, SkywardStage, Source, State,
-    SystemChoice, SystemsWork, TermEnd, Touch, UsbDrive, UsbLink, SCREEN_OFF, listed,
+    SystemChoice, SystemsWork, Target, TermEnd, Touch, UsbDrive, UsbLink, SCREEN_OFF, TARGETS, listed,
 };
 use skyward_ui::app::NotUnlocked;
 use skyward_ui::canvas::Drawn;
@@ -221,6 +221,17 @@ fn main() -> Result<()> {
     let path = out.join("14-screen-off-never-dark.png");
     write_png(&path, &whole_page(&mut app, &fonts, &info))?;
     println!("wrote {}", path.display());
+
+    // The reboot page with emergency download chosen: what the phone does
+    // there and how it is brought out, above that target's own control.
+    for (name, dark) in [("06-reboot-edl-light", false), ("06-reboot-edl-dark", true)] {
+        let mut app = opened(Screen::Reboot, w, h, ppd);
+        app.state.dark = dark;
+        app.state.reboot = TARGETS.iter().position(|t| *t == Target::Edl).expect("the reboot page lists emergency download");
+        let path = out.join(format!("{name}.png"));
+        write_png(&path, &whole_page(&mut app, &fonts, &info))?;
+        println!("wrote {}", path.display());
+    }
 
     // The sideload page through an install, as the installer tells it.
     let recovery = ImageKind::Boot { kernel: false, ramdisk: Ramdisk::Recovery };

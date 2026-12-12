@@ -1,0 +1,37 @@
+name: Feature request / 功能建议
+description: Something you want Skyward to do. / 希望 Skyward 增加的功能。
+title: "Feature: "
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Write the title in English, as `Feature: what you want to do`, for example `Feature: disable and uninstall KernelSU / Magisk modules one by one`.
+
+        标题请用英文，格式为 `Feature: what you want to do`，例如 `Feature: disable and uninstall KernelSU / Magisk modules one by one`。
+  - type: textarea
+    id: want
+    attributes:
+      label: What you want to do / 想做什么
+      description: |
+        What you want to do on the phone in Skyward.
+        想在 Skyward 里对手机做什么。
+    validations:
+      required: true
+  - type: textarea
+    id: now
+    attributes:
+      label: How you do it now / 现在怎么做
+      description: |
+        What you do now instead, and what gets in the way.
+        现在用什么办法代替，遇到了什么麻烦。
+    validations:
+      required: true
+  - type: input
+    id: phone
+    attributes:
+      label: Phone / 手机
+      description: |
+        Where the feature concerns one phone: its model and codename.
+        如果这个功能只和某一款手机有关，请写上它的型号和代号。
+      placeholder: Xiaomi 17 Max (byron)

@@ -1,0 +1,79 @@
+name: Bug report / 故障报告
+description: Something in Skyward does not work on your phone. / Skyward 在你的手机上有功能不正常。
+title: "codename (Model): "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Write the title in English, as `codename (Model): what goes wrong`, for example `pandora (Xiaomi 17 Pro): WLAN stays at "turning on"`. If your phone is not in the [supported devices](https://github.com/kirklin/skyward#supported-devices), open a **Device support** issue instead.
+
+        标题请用英文，格式为 `codename (Model): what goes wrong`，例如 `pandora (Xiaomi 17 Pro): WLAN stays at "turning on"`。如果你的手机不在[支持的机型](https://github.com/kirklin/skyward/blob/main/README.zh-CN.md#支持的机型)里，请改用 **Device support**。
+  - type: input
+    id: phone
+    attributes:
+      label: Phone / 手机
+      description: |
+        The model and its codename. `adb shell getprop ro.product.device` prints the codename.
+        型号和代号。代号可以用 `adb shell getprop ro.product.device` 查看。
+      placeholder: Xiaomi 17 Pro (pandora)
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System version / 系统版本
+      description: |
+        The stock system the phone runs.
+        手机正在运行的原厂系统版本。
+      placeholder: OS4.0.6.0.XBLCNXM, Android 17
+    validations:
+      required: true
+  - type: input
+    id: skyward
+    attributes:
+      label: Skyward version / Skyward 版本
+      description: |
+        Shown beside "About phone" on Skyward's Settings page, and in the name of the zip you flashed.
+        显示在 Skyward「设置」页面「关于本机」的右侧，也写在你刷入的 zip 的文件名里。
+      placeholder: v0.6.1
+    validations:
+      required: true
+  - type: checkboxes
+    id: newest
+    attributes:
+      label: Newest release / 最新版本
+      options:
+        - label: I tried the [newest release](https://github.com/kirklin/skyward/releases/latest), and the problem is still there. / 我用[最新版本](https://github.com/kirklin/skyward/releases/latest)试过，问题仍然存在。
+          required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What goes wrong / 出了什么问题
+      description: |
+        What you expected, and what happened instead. Copy any message Skyward showed.
+        本来应该怎样，实际发生了什么。如果 Skyward 显示了提示，请把提示的文字一起写上。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps / 操作步骤
+      description: |
+        What you did, from starting Skyward to the problem.
+        从进入 Skyward 到出现问题，你做了哪些操作。
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / 日志
+      description: |
+        In Skyward, open Advanced → Export logs, tick every log and export. Zip the folder it makes, which holds device.txt with the phone's details, and drag the zip here. If Skyward does not start, write what the screen shows and where it stops.
+        在 Skyward 里打开「高级 → 导出日志」，勾选全部日志后导出。把导出的文件夹压缩后拖到这里，文件夹里的 device.txt 记录了手机的信息。如果 Skyward 无法启动，请写明屏幕上显示的内容和停在哪一步。
+    validations:
+      required: true

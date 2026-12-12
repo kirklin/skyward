@@ -1,0 +1,120 @@
+name: Device support / 机型适配
+description: Skyward for a phone it is not built for, or for another system version, or a port you made. / 为还没有支持的手机或系统版本适配 Skyward，或者提交你自己完成的移植。
+title: "Device support: "
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Write the title in English, as `Device support: Model (codename) on HyperOS x`. Check the [supported devices](https://github.com/kirklin/skyward#supported-devices) first. A phone marked 🚧 has an image that has not been tried on the phone: trying it and reporting what fails helps most.
+
+        标题请用英文，格式为 `Device support: Model (codename) on HyperOS x`。请先查看[支持的机型](https://github.com/kirklin/skyward/blob/main/README.zh-CN.md#支持的机型)。标有 🚧 的机型已经有镜像，只是还没有在手机上试过，试用后报告哪里不工作最有帮助。
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Your case / 你的情况
+      options:
+        - My phone is not in the supported devices / 我的手机不在支持的机型里
+        - My phone is in the list, but marked 🚧 or built for another system version / 我的手机在列表里，但标有 🚧，或者系统版本不同
+        - I ported Skyward to my phone myself / 我自己把 Skyward 移植到了我的手机上
+    validations:
+      required: true
+  - type: input
+    id: phone
+    attributes:
+      label: Phone / 手机
+      description: |
+        The brand, model and codename. `adb shell getprop ro.product.device` prints the codename.
+        品牌、型号和代号。代号可以用 `adb shell getprop ro.product.device` 查看。
+      placeholder: Xiaomi 17 Max (byron)
+    validations:
+      required: true
+  - type: input
+    id: chip
+    attributes:
+      label: Chip / 芯片
+      placeholder: Snapdragon 8 Elite Gen 5 (SM8850)
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System version / 系统版本
+      description: |
+        The system version you want Skyward for, usually the one the phone runs.
+        希望 Skyward 支持的系统版本，通常就是手机正在运行的版本。
+      placeholder: OS4.0.3.0.XAFCNXM, Android 17
+    validations:
+      required: true
+  - type: input
+    id: package
+    attributes:
+      label: Full package / 官方完整包
+      description: |
+        A download link to the official full package of that system version, the one that holds the whole system, such as a zip named `…-ota_full-…`. Skyward is made from the stock recovery in it.
+        这个系统版本的官方完整包下载链接，也就是包含整个系统的刷机包，例如文件名中带 `ota_full` 的 zip。Skyward 由其中的原厂 recovery 改成。
+      placeholder: https://…/byron-ota_full-OS4.0.3.0.XAFCNXM-user-17.0-….zip
+    validations:
+      required: true
+  - type: dropdown
+    id: recovery
+    attributes:
+      label: Recovery partition / recovery 分区
+      description: |
+        `adb shell ls /dev/block/by-name` lists the partitions. Some phones need root for it.
+        `adb shell ls /dev/block/by-name` 可以列出全部分区，部分手机需要 root。
+      options:
+        - recovery_a and recovery_b / 有 recovery_a 和 recovery_b
+        - One recovery partition / 只有一个 recovery 分区
+        - None, the recovery is in vendor_boot / 没有 recovery 分区，recovery 在 vendor_boot 里
+        - I don't know / 不清楚
+  - type: input
+    id: kernel
+    attributes:
+      label: Kernel / 内核
+      description: |
+        What `adb shell uname -r` prints.
+        `adb shell uname -r` 的输出。
+      placeholder: 6.12.38-android16-…
+  - type: checkboxes
+    id: testing
+    attributes:
+      label: Testing / 测试
+      options:
+        - label: I can flash test images on this phone and send the logs. / 我可以在这台手机上刷入测试镜像，并提供日志。
+  - type: textarea
+    id: fails
+    attributes:
+      label: What does not work / 哪里不工作
+      description: |
+        For a phone in the list: the image you tried and what fails on it, with the logs from Advanced → Export logs, zipped.
+        适用于列表里已有的手机：你试过哪个镜像，哪些功能不工作。请附上「高级 → 导出日志」导出后压缩的文件夹。
+  - type: input
+    id: fork
+    attributes:
+      label: Your port / 你的移植
+      description: |
+        For a port you made: the link to your fork.
+        适用于你自己完成的移植：你的 fork 的链接。
+      placeholder: https://github.com/you/skyward
+  - type: checkboxes
+    id: works
+    attributes:
+      label: Verified on the phone / 在手机上验证过的功能
+      description: |
+        For a port you made: what works on the phone.
+        适用于你自己完成的移植：在手机上已经可以使用的功能。
+      options:
+        - label: Screen and touch / 显示和触摸
+        - label: adb
+        - label: Decrypting /data / /data 解密
+        - label: WLAN
+        - label: Installing packages / 安装刷机包
+        - label: Backup and restore / 备份和恢复
+  - type: textarea
+    id: changes
+    attributes:
+      label: Changes / 改动
+      description: |
+        For a port you made: what it changes outside `devices/`, and whether you plan to send those changes as pull requests.
+        适用于你自己完成的移植：除了 `devices/` 以外改动了哪些地方，是否打算把这些改动提交为 PR。

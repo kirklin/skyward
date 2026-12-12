@@ -5,6 +5,7 @@
 //! columns a terminal gives it, and the file is written back with the line
 //! endings it had and every byte it held that is not text.
 
+use crate::line::Line;
 use unicode_width::UnicodeWidthChar;
 
 mod view;
@@ -98,9 +99,9 @@ pub enum Bar {
     /// Finding `query` and replacing it with `with`, the keyboard typing
     /// into `field`; `hits` are the matches, each a line and the
     /// characters of it from one place to another.
-    Find { query: String, with: String, field: Field, hits: Vec<(usize, usize, usize)> },
+    Find { query: Line, with: Line, field: Field, hits: Vec<(usize, usize, usize)> },
     /// Going to the line whose number is typed.
-    Goto { line: String },
+    Goto { line: Line },
 }
 
 /// The cursor and the other end of what is selected.
@@ -977,18 +978,28 @@ impl Editor {
     /// Open the bar that finds and replaces, looking for what is selected
     /// within a line.
     pub fn open_find(&mut self) {
-        let query = self.selected().filter(|text| !text.contains('\n')).unwrap_or_default();
+        let query = Line::from(self.selected().filter(|text| !text.contains('\n')).unwrap_or_default());
         let hits = self.search(&query);
-        self.bar = Some(Bar::Find { query, with: String::new(), field: Field::Query, hits });
+        self.bar = Some(Bar::Find { query, with: Line::default(), field: Field::Query, hits });
         self.bubble = false;
         self.keys = true;
     }
 
     /// Open the bar that goes to a line by its number.
     pub fn open_goto(&mut self) {
-        self.bar = Some(Bar::Goto { line: String::new() });
+        self.bar = Some(Bar::Goto { line: Line::default() });
         self.bubble = false;
         self.keys = true;
+    }
+
+    /// The field of the bar the keyboard types into.
+    pub fn bar_field(&mut self) -> Option<&mut Line> {
+        match &mut self.bar {
+            Some(Bar::Find { query, field: Field::Query, .. }) => Some(query),
+            Some(Bar::Find { with, .. }) => Some(with),
+            Some(Bar::Goto { line }) => Some(line),
+            None => None,
+        }
     }
 
     /// Where `query` stands in the text: capitals and small letters alike,
@@ -1103,29 +1114,29 @@ impl Editor {
         n
     }
 
-    /// A key of the keyboard typed into the bar: `ch` goes after what its
-    /// field holds, and none takes the last character away. What is looked
-    /// for is looked for again from where the selection starts; the bar
-    /// that goes to a line takes digits alone.
+    /// A key of the keyboard typed into the bar: `ch` goes where the
+    /// cursor of its field stands, and none takes the character before the
+    /// cursor away. What is looked for is looked for again from where the
+    /// selection starts; the bar that goes to a line takes digits alone.
     pub fn bar_typed(&mut self, ch: Option<char>) {
         let from = self.target().0;
         let searched = match &mut self.bar {
             Some(Bar::Find { query, with, field, .. }) => {
                 let text = if *field == Field::Query { query } else { with };
                 match ch {
-                    Some(ch) => text.push(ch),
+                    Some(ch) => text.insert(ch),
                     None => {
-                        text.pop();
+                        text.backspace();
                     }
                 }
                 *field == Field::Query
             }
             Some(Bar::Goto { line }) => {
                 match ch {
-                    Some(ch) if ch.is_ascii_digit() && line.len() < 9 => line.push(ch),
+                    Some(ch) if ch.is_ascii_digit() && line.len() < 9 => line.insert(ch),
                     Some(_) => {}
                     None => {
-                        line.pop();
+                        line.backspace();
                     }
                 }
                 false
@@ -1585,7 +1596,7 @@ mod tests {
         ed.bar_typed(Some('7'));
         ed.goto();
         assert_eq!(ed.at(), (100, 0), "past the last line, the last");
-        ed.bar = Some(Bar::Goto { line: String::new() });
+        ed.bar = Some(Bar::Goto { line: Line::default() });
         assert!(!ed.goto(), "no number, nowhere to go");
     }
 

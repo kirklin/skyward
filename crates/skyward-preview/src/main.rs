@@ -1471,7 +1471,7 @@ fn main() -> Result<()> {
     }
 
     // The panel mid-gesture, to set beside recordings of the same moves.
-    let moments: [Moment; 56] = [
+    let moments: [Moment; 58] = [
         ("08-about-light", Screen::About, false, &|_, _| 2000),
         ("08-about-dark", Screen::About, true, &|_, _| 2000),
         ("08-about-light-later", Screen::About, false, &|_, _| 9000),
@@ -1548,6 +1548,29 @@ fn main() -> Result<()> {
             app.touch(Touch::Down(0, x, y), f, 1000);
             app.touch(Touch::Up(0), f, 1060);
             1100
+        }),
+        // A field's cursor put between two characters by a tap, and held
+        // by a finger past the start of a field too narrow for its name,
+        // which comes back under the finger.
+        ("79-rename-light-cursor-inside", Screen::Rename, false, &|app, f| {
+            in_download(app, "README.txt");
+            app.state.new_name = "README-old.txt".into();
+            app.refresh();
+            let field = app.frame(f, &info).fields[0].1.clone();
+            let y = field.rect.centre().1;
+            app.touch(Touch::Down(0, field.x + field.room * 0.16, y), f, 1000);
+            app.touch(Touch::Up(0), f, 1060);
+            1200
+        }),
+        ("79-rename-dark-cursor-held-back", Screen::Rename, true, &|app, f| {
+            in_download(app, "README.txt");
+            app.state.new_name = "skyward-v0.6.0-ishtar-OS3.0.308.0.WMACNXM-recovery-backup.img".into();
+            app.refresh();
+            let field = app.frame(f, &info).fields[0].1.clone();
+            let y = field.rect.centre().1;
+            app.touch(Touch::Down(0, field.x + field.room / 2.0, y), f, 1000);
+            app.touch(Touch::Move(0, field.x - 30.0, y), f, 1040);
+            1500
         }),
         // A folder's name turned down as it is typed, and the folder turned
         // down where it would go.

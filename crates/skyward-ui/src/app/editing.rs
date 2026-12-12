@@ -404,19 +404,6 @@ mod tests {
         fx
     }
 
-    /// The screen shows what the page would draw from nothing: the part
-    /// drawn again after a change left nothing stale.
-    fn check_drawn(app: &mut App, f: &Fonts, i: &DeviceInfo, now: u64) {
-        let (mut shown, mut fresh) = (Canvas::new(W, H), Canvas::new(W, H));
-        app.tick(now);
-        app.compose(&mut shown, f, i, "12:00", now);
-        app.refresh();
-        app.compose(&mut fresh, f, i, "12:00", now);
-        let row = (W * 4) as usize;
-        let stale: Vec<usize> = (0..H as usize).filter(|y| shown.data[y * row..(y + 1) * row] != fresh.data[y * row..(y + 1) * row]).collect();
-        assert_eq!((stale.first(), stale.last()), (None, None), "rows of the screen left as they were before the change");
-    }
-
     #[test]
     fn a_second_tap_selects_the_word_and_what_is_copied_is_put_in_elsewhere() {
         let (f, i) = (fonts(), info());
@@ -685,6 +672,59 @@ mod tests {
         tap_at(&mut app, &f, &i, act(EditAct::Goto), 5100);
         tap_at(&mut app, &f, &i, act(EditAct::CloseBar), 5200);
         assert_eq!((ed(&app).bar.is_none(), app.state.layer, ed(&app).at()), (true, Layer::Letters, (200, 0)), "closed, nothing moves");
+    }
+
+    #[test]
+    fn the_fields_of_the_bars_take_the_cursor_where_they_are_tapped() {
+        let (f, i) = (fonts(), info());
+        let mut app = reading(&f, "one two\ntwo three\nTWO\n");
+        tap(&mut app, &f, &i, act(EditAct::Menu));
+        tap_at(&mut app, &f, &i, act(EditAct::Find), 1000);
+        type_text(&mut app, &f, &i, "to");
+        assert_eq!(ed(&app).hits(), []);
+        let fields = |app: &App| match &ed(app).bar {
+            Some(EditBar::Find { query, with, field, .. }) => (query.clone(), with.clone(), *field),
+            other => panic!("the bar that finds is open: {other:?}"),
+        };
+        // A letter put in between two typed is looked for at once.
+        let (query, ..) = fields(&app);
+        tap_place(&mut app, &f, &i, act(EditAct::Into(editor::Field::Query)), &query, 1, 2000);
+        assert_eq!(fields(&app).0.caret(), 1);
+        check_drawn(&mut app, &f, &i, 2100);
+        type_text(&mut app, &f, &i, "w");
+        assert_eq!((fields(&app).0.as_str(), ed(&app).hits()), ("two", [(0, 4, 7), (1, 0, 3), (2, 0, 3)].as_slice()));
+        // The field that replaces takes the keyboard and the cursor by
+        // one tap, and gives them back by another.
+        tap_at(&mut app, &f, &i, act(EditAct::Into(editor::Field::With)), 3000);
+        type_text(&mut app, &f, &i, "next");
+        let (_, with, _) = fields(&app);
+        tap_place(&mut app, &f, &i, act(EditAct::Into(editor::Field::With)), &with, 0, 3100);
+        tap_at(&mut app, &f, &i, Action::Type(Cap::Backspace), 3200);
+        type_text(&mut app, &f, &i, "a");
+        assert_eq!((fields(&app).1.as_str(), fields(&app).2), ("anext", editor::Field::With));
+        let (query, ..) = fields(&app);
+        tap_place(&mut app, &f, &i, act(EditAct::Into(editor::Field::Query)), &query, 3, 4000);
+        tap_at(&mut app, &f, &i, Action::Type(Cap::Backspace), 4100);
+        assert_eq!((fields(&app).0.as_str(), fields(&app).0.caret(), fields(&app).2), ("tw", 2, editor::Field::Query));
+        check_drawn(&mut app, &f, &i, 4200);
+        tap_at(&mut app, &f, &i, act(EditAct::CloseBar), 5000);
+        // The number of a line is typed into the one field of its bar.
+        tap_at(&mut app, &f, &i, act(EditAct::Menu), 6000);
+        tap_at(&mut app, &f, &i, act(EditAct::Goto), 6100);
+        type_text(&mut app, &f, &i, "13");
+        let number = |app: &App| match &ed(app).bar {
+            Some(EditBar::Goto { line }) => line.clone(),
+            other => panic!("the bar that goes to a line is open: {other:?}"),
+        };
+        let line = number(&app);
+        tap_place(&mut app, &f, &i, Action::Caret, &line, 1, 7000);
+        assert_eq!(number(&app).caret(), 1);
+        check_drawn(&mut app, &f, &i, 7100);
+        tap_at(&mut app, &f, &i, Action::Type(Cap::Backspace), 7200);
+        type_text(&mut app, &f, &i, "2");
+        assert_eq!(number(&app), "23");
+        tap_at(&mut app, &f, &i, Action::Type(Cap::Enter), 8000);
+        assert_eq!(ed(&app).at(), (3, 0), "a number past the last line is the last line");
     }
 
     #[test]

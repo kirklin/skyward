@@ -254,7 +254,7 @@ impl App {
                 self.refresh();
             }
             Action::RenameEntry => {
-                self.state.new_name = self.state.file.as_ref().expect("the file page shows an entry").name.clone();
+                self.state.new_name = self.state.file.as_ref().expect("the file page shows an entry").name.as_str().into();
                 self.state.layer = Layer::Letters;
                 self.open(Screen::Rename);
             }
@@ -551,7 +551,7 @@ impl App {
             }
             Action::Rescan => return vec![Effect::ScanWlan],
             Action::AddNetwork => {
-                self.state.adding = Some(Adding { name: String::new(), security: Security::Open, field: Field::Name, choosing: false });
+                self.state.adding = Some(Adding { name: Line::default(), security: Security::Open, field: Field::Name, choosing: false });
                 self.state.password.clear();
                 self.state.show_password = false;
                 self.state.layer = Layer::Letters;
@@ -581,6 +581,9 @@ impl App {
                 }
                 self.refresh();
             }
+            // The keyboard types into the page's one field already; where
+            // on it the finger is puts its cursor, as the touch is read.
+            Action::Caret => {}
             Action::CloseChoices => {
                 self.state.adding.as_mut().expect("the protections open on the page that adds a network").choosing = false;
                 self.refresh();
@@ -673,11 +676,12 @@ impl App {
         Vec::new()
     }
 
-    /// The text the keyboard types into on this page.
-    fn typing(&mut self) -> &mut String {
-        match self.screen() {
+    /// The field the keyboard types into on this page, where the page has
+    /// fields: the lock's code is typed with no field to show it.
+    pub(super) fn typing(&mut self) -> Option<&mut Line> {
+        Some(match self.screen() {
             Screen::Search => &mut self.state.search,
-            Screen::Decrypt => &mut self.state.code,
+            Screen::Editor => return self.state.editor.as_mut().and_then(Editor::bar_field),
             Screen::Rename | Screen::NewFolder | Screen::NewFile => &mut self.state.new_name,
             Screen::WlanPassword => &mut self.state.password,
             Screen::WlanAdd => {
@@ -694,8 +698,31 @@ impl App {
                     BackupField::Note => &mut naming.note,
                 }
             }
-            s => panic!("{s:?} has no text field"),
+            _ => return None,
+        })
+    }
+
+    /// A character typed on this page's keyboard, or with none the key
+    /// that takes one away: into the field where its cursor stands, or
+    /// onto the end of the lock's code.
+    fn typed(&mut self, ch: Option<char>) {
+        if self.screen() == Screen::Decrypt {
+            match ch {
+                Some(ch) => self.state.code.push(ch),
+                None => {
+                    self.state.code.pop();
+                }
+            }
+        } else {
+            let field = self.typing().expect("the keyboard types into a field");
+            match ch {
+                Some(ch) => field.insert(ch),
+                None => {
+                    field.backspace();
+                }
+            }
         }
+        self.edits += 1;
     }
 
     /// A key of the on-screen keyboard. A capital lasts one letter; return
@@ -708,20 +735,13 @@ impl App {
         match cap {
             Cap::Char(ch) => {
                 let shifted = self.state.layer == Layer::Shifted;
-                self.typing().push(if shifted { ch.to_ascii_uppercase() } else { ch });
-                self.edits += 1;
+                self.typed(Some(if shifted { ch.to_ascii_uppercase() } else { ch }));
                 if shifted {
                     self.state.layer = Layer::Letters;
                 }
             }
-            Cap::Space => {
-                self.typing().push(' ');
-                self.edits += 1;
-            }
-            Cap::Backspace => {
-                self.typing().pop();
-                self.edits += 1;
-            }
+            Cap::Space => self.typed(Some(' ')),
+            Cap::Backspace => self.typed(None),
             Cap::Shift => {
                 self.state.layer = if self.state.layer == Layer::Shifted { Layer::Letters } else { Layer::Shifted };
             }
@@ -740,7 +760,7 @@ impl App {
                 // A name the folder cannot take is turned down here, in
                 // the user's words; an unchanged one leaves the page.
                 Screen::Rename => {
-                    let name = self.state.new_name.clone();
+                    let name = self.state.new_name.to_string();
                     let current = &self.state.file.as_ref().expect("the file page shows an entry").name;
                     let taken = self.state.files.entries.as_ref().is_ok_and(|entries| entries.iter().any(|e| e.name == name));
                     match name.as_str() {
@@ -755,7 +775,7 @@ impl App {
                 // So is the name of a folder or a file to make, which the
                 // folder shown must not list already.
                 screen @ (Screen::NewFolder | Screen::NewFile) => {
-                    let name = self.state.new_name.clone();
+                    let name = self.state.new_name.to_string();
                     let taken = self.state.files.entries.as_ref().is_ok_and(|entries| entries.iter().any(|e| e.name == name));
                     let into = self.state.files.path.clone();
                     match name.as_str() {
@@ -776,7 +796,7 @@ impl App {
                     match refused(l, network.security, &self.state.password) {
                         Some(why) => self.say(why, now),
                         None => {
-                            let password = Secret(std::mem::take(&mut self.state.password));
+                            let password = Secret(self.state.password.take());
                             let mut fx = self.back(now);
                             fx.push(self.join_wlan(network.ssid, network.name, network.security, password, false));
                             return fx;
@@ -802,9 +822,9 @@ impl App {
                             self.say(&why, now)
                         }
                         None => {
-                            let (name, security) = (a.name.clone(), a.security);
+                            let (name, security) = (a.name.to_string(), a.security);
                             let password = match security.password() {
-                                true => Secret(std::mem::take(&mut self.state.password)),
+                                true => Secret(self.state.password.take()),
                                 false => Secret::default(),
                             };
                             let mut fx = self.back(now);

@@ -149,7 +149,7 @@ pub struct State {
     /// over.
     pub turned_down: Option<TurnedDown>,
     /// What is typed in the search field.
-    pub search: String,
+    pub search: Line,
     /// The on-screen keyboard's layer.
     pub layer: Layer,
     /// The keys of the on-screen keyboard fingers hold down, and the choice
@@ -182,7 +182,7 @@ pub struct State {
     pub clip: Option<Clip>,
     /// What is typed as an entry's new name, or as the name of a folder or
     /// a file to make.
-    pub new_name: String,
+    pub new_name: Line,
     /// The text file the editor page shows, as typed so far.
     pub editor: Option<Editor>,
     /// The text last cut or copied in the editor, kept to put in again
@@ -237,7 +237,7 @@ pub struct State {
     pub adding: Option<Adding>,
     /// The password typed on the password page or the page that adds a
     /// network, and whether it shows.
-    pub password: String,
+    pub password: Line,
     pub show_password: bool,
     /// The phone maker's update server is known, and the update page asks
     /// it.
@@ -312,7 +312,7 @@ impl Default for State {
             data: Data::Closed,
             code: String::new(),
             turned_down: None,
-            search: String::new(),
+            search: Line::default(),
             layer: Layer::Letters,
             held: Vec::new(),
             files: Folder::new("/"),
@@ -326,7 +326,7 @@ impl Default for State {
             ticked: None,
             folder_menu: false,
             clip: None,
-            new_name: String::new(),
+            new_name: Line::default(),
             editor: None,
             text_clip: None,
             asking_delete: false,
@@ -346,7 +346,7 @@ impl Default for State {
             joining: None,
             details: None,
             adding: None,
-            password: String::new(),
+            password: Line::default(),
             show_password: false,
             update_server: false,
             check: Check::Idle,

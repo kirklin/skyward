@@ -1628,6 +1628,8 @@ pub fn search(cx: &Ctx) -> Frame {
     let field = widgets::search_field(&mut c, t, f, at.x, at.w, at.y + at.h / 2.0, &s.search, l.pick(texts::search::HINT));
     widgets::cancel_button(&mut c, t, cancel);
     out.push(Hit { rect: cancel, action: Action::CloseSearch });
+    // Under the button that clears it, which is pushed after.
+    out.push(Hit { rect: field.text.rect, action: Action::Caret });
     let top = field.field.y + field.field.h + m.dp(12.0);
     let kb_top = m.h as f32 - widgets::keyboard_height(t);
     if s.search.trim().is_empty() {
@@ -1650,7 +1652,7 @@ pub fn search(cx: &Ctx) -> Frame {
     if let Some(rect) = field.clear {
         out.push(Hit { rect, action: Action::ClearSearch });
     }
-    Frame { back: false, header: false, caret: Some(field.caret), ..Frame::new(t, c, out, find, 0.0) }
+    Frame { back: false, header: false, caret: Some(field.caret), fields: vec![(Action::Caret, field.text)], ..Frame::new(t, c, out, find, 0.0) }
 }
 
 /// Backing up: what to take, where it goes, and how.
@@ -1732,19 +1734,16 @@ pub fn backup_name(cx: &Ctx) -> Frame {
     let mut c = page(cx);
     let mut out = Vec::new();
     let top = m.content_top;
-    let field = |y: f32| Rect::new(m.margin, y, m.w as f32 - m.margin * 2.0, m.dp(56.0));
     let y = widgets::section_first(&mut c, t, f, top, l.pick(said::NAME));
-    let (below, mut caret) = widgets::text_field(&mut c, t, f, y, &naming.name);
-    out.push(Hit { rect: field(y), action: Action::TypeIntoBackup(BackupField::Name) });
-    let y = widgets::section(&mut c, t, f, below, l.pick(said::NOTE));
-    let (below, typed) = widgets::text_field(&mut c, t, f, y, &naming.note);
-    out.push(Hit { rect: field(y), action: Action::TypeIntoBackup(BackupField::Note) });
-    if naming.field == BackupField::Note {
-        caret = typed;
-    }
-    widgets::footnote(&mut c, t, f, below, l.pick(said::HOW));
+    let name = widgets::text_field(&mut c, t, f, y, &naming.name, false);
+    let y = widgets::section(&mut c, t, f, name.bottom, l.pick(said::NOTE));
+    let note = widgets::text_field(&mut c, t, f, y, &naming.note, false);
+    let fields = vec![(Action::TypeIntoBackup(BackupField::Name), name.text), (Action::TypeIntoBackup(BackupField::Note), note.text)];
+    out.extend(fields.iter().map(|(action, text)| Hit { rect: text.rect, action: *action }));
+    let caret = if naming.field == BackupField::Note { note.caret } else { name.caret };
+    widgets::footnote(&mut c, t, f, note.bottom, l.pick(said::HOW));
     keyboard_hits(&mut c, t, f, s, l.pick(texts::common::DONE), &mut out);
-    Frame { caret: Some(caret), ..Frame::new(t, c, out, l.pick(said::TITLE), top) }
+    Frame { caret: Some(caret), fields, ..Frame::new(t, c, out, l.pick(said::TITLE), top) }
 }
 
 /// The backups found, newest first, to restore one, each by its name or,
@@ -2820,12 +2819,13 @@ pub fn wlan_password(cx: &Ctx) -> Frame {
     let mut out = Vec::new();
     let top = t.m.content_top;
     let y = widgets::section_first(&mut c, t, f, top, &network.name);
-    let shown = if s.show_password { s.password.clone() } else { "•".repeat(s.password.chars().count()) };
-    let (y, caret) = widgets::text_field(&mut c, t, f, y, &shown);
-    let show = widgets::list(&mut c, t, f, y + t.m.card_gap, &[Row::new(l.pick(texts::wlan::SHOW_PASSWORD)).trail(Trail::Switch(s.show_password))]);
+    let field = widgets::text_field(&mut c, t, f, y, &s.password, !s.show_password);
+    out.push(Hit { rect: field.text.rect, action: Action::Caret });
+    let show =
+        widgets::list(&mut c, t, f, field.bottom + t.m.card_gap, &[Row::new(l.pick(texts::wlan::SHOW_PASSWORD)).trail(Trail::Switch(s.show_password))]);
     out.extend(hits(&show.rows, &[Action::Toggle(Switch::ShowPassword)]));
     keyboard_hits(&mut c, t, f, s, l.pick(texts::wlan::CONNECT), &mut out);
-    Frame { caret: Some(caret), ..Frame::new(t, c, out, l.pick(texts::wlan::ENTER_PASSWORD), top) }
+    Frame { caret: Some(field.caret), fields: vec![(Action::Caret, field.text)], ..Frame::new(t, c, out, l.pick(texts::wlan::ENTER_PASSWORD), top) }
 }
 
 /// A network added by hand: its name, how it is protected, its password
@@ -2839,29 +2839,30 @@ pub fn wlan_add(cx: &Ctx) -> Frame {
     let mut c = page(cx);
     let mut out = Vec::new();
     let top = m.content_top;
-    let field = |y: f32| Rect::new(m.margin, y, m.w as f32 - m.margin * 2.0, m.dp(56.0));
     let y = widgets::section_first(&mut c, t, f, top, l.pick(texts::wlan::NETWORK_NAME));
-    let (below, mut caret) = widgets::text_field(&mut c, t, f, y, &a.name);
-    out.push(Hit { rect: field(y), action: Action::TypeInto(Field::Name) });
+    let name = widgets::text_field(&mut c, t, f, y, &a.name, false);
+    let mut caret = name.caret;
+    let mut fields = vec![(Action::TypeInto(Field::Name), name.text)];
     // Held down while its list is open, as the stock row stays.
     let tone = if a.choosing { Tone::page(&t.pressed()) } else { Tone::page(t) };
     let protection = [Row::new(l.pick(texts::wlan::SECURITY_TITLE)).trail(Trail::Choice(fmt::security(l, a.security)))];
-    let security = widgets::list_toned(&mut c, t, f, below + m.card_gap, &protection, &tone);
+    let security = widgets::list_toned(&mut c, t, f, name.bottom + m.card_gap, &protection, &tone);
     out.extend(hits(&security.rows, &[Action::ChooseSecurity]));
     if a.security.password() {
         let y = widgets::section(&mut c, t, f, security.bottom, l.pick(texts::wlan::PASSWORD));
-        let shown = if s.show_password { s.password.clone() } else { "•".repeat(s.password.chars().count()) };
-        let (below, typed) = widgets::text_field(&mut c, t, f, y, &shown);
-        out.push(Hit { rect: field(y), action: Action::TypeInto(Field::Password) });
+        let password = widgets::text_field(&mut c, t, f, y, &s.password, !s.show_password);
+        fields.push((Action::TypeInto(Field::Password), password.text));
         if a.field == Field::Password {
-            caret = typed;
+            caret = password.caret;
         }
-        let show = widgets::list(&mut c, t, f, below + m.card_gap, &[Row::new(l.pick(texts::wlan::SHOW_PASSWORD)).trail(Trail::Switch(s.show_password))]);
+        let rows = [Row::new(l.pick(texts::wlan::SHOW_PASSWORD)).trail(Trail::Switch(s.show_password))];
+        let show = widgets::list(&mut c, t, f, password.bottom + m.card_gap, &rows);
         out.extend(hits(&show.rows, &[Action::Toggle(Switch::ShowPassword)]));
     }
+    out.extend(fields.iter().map(|(action, text)| Hit { rect: text.rect, action: *action }));
     keyboard_hits(&mut c, t, f, s, l.pick(texts::wlan::CONNECT), &mut out);
     if !a.choosing {
-        return Frame { caret: Some(caret), ..Frame::new(t, c, out, l.pick(texts::wlan::ADD_NETWORK), top) };
+        return Frame { caret: Some(caret), fields, ..Frame::new(t, c, out, l.pick(texts::wlan::ADD_NETWORK), top) };
     }
     // A touch anywhere off the list closes it.
     out.clear();
@@ -3154,40 +3155,32 @@ pub fn permissions(cx: &Ctx) -> Frame {
 
 /// A new name for the entry the file page shows, typed on the keyboard.
 pub fn rename(cx: &Ctx) -> Frame {
+    name_page(cx, texts::files::RENAME, texts::files::RENAME_NOTE)
+}
+
+/// A page that types an entry's name: the field at its top, `note` under
+/// it, and the keyboard.
+fn name_page(cx: &Ctx, title: Text, note: Text) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let mut c = page(cx);
-    let mut out = Vec::new();
     let top = t.m.content_top;
-    let (y, caret) = widgets::text_field(&mut c, t, f, top, &s.new_name);
-    widgets::footnote(&mut c, t, f, y, l.pick(texts::files::RENAME_NOTE));
+    let field = widgets::text_field(&mut c, t, f, top, &s.new_name, false);
+    let mut out = vec![Hit { rect: field.text.rect, action: Action::Caret }];
+    widgets::footnote(&mut c, t, f, field.bottom, l.pick(note));
     keyboard_hits(&mut c, t, f, s, l.pick(texts::common::DONE), &mut out);
-    Frame { caret: Some(caret), ..Frame::new(t, c, out, l.pick(texts::files::RENAME), top) }
+    Frame { caret: Some(field.caret), fields: vec![(Action::Caret, field.text)], ..Frame::new(t, c, out, l.pick(title), top) }
 }
 
 /// The name of a folder to make in the folder the file manager shows,
 /// typed on the keyboard as an entry's new name is.
 pub fn new_folder(cx: &Ctx) -> Frame {
-    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
-    let mut c = page(cx);
-    let mut out = Vec::new();
-    let top = t.m.content_top;
-    let (y, caret) = widgets::text_field(&mut c, t, f, top, &s.new_name);
-    widgets::footnote(&mut c, t, f, y, l.pick(texts::files::NEW_FOLDER_NOTE));
-    keyboard_hits(&mut c, t, f, s, l.pick(texts::common::DONE), &mut out);
-    Frame { caret: Some(caret), ..Frame::new(t, c, out, l.pick(texts::files::NEW_FOLDER), top) }
+    name_page(cx, texts::files::NEW_FOLDER, texts::files::NEW_FOLDER_NOTE)
 }
 
 /// The name of a file to make in the folder the file manager shows and
 /// open in the editor, typed on the keyboard as a new folder's is.
 pub fn new_file(cx: &Ctx) -> Frame {
-    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
-    let mut c = page(cx);
-    let mut out = Vec::new();
-    let top = t.m.content_top;
-    let (y, caret) = widgets::text_field(&mut c, t, f, top, &s.new_name);
-    widgets::footnote(&mut c, t, f, y, l.pick(texts::files::NEW_FILE_NOTE));
-    keyboard_hits(&mut c, t, f, s, l.pick(texts::common::DONE), &mut out);
-    Frame { caret: Some(caret), ..Frame::new(t, c, out, l.pick(texts::files::NEW_FILE), top) }
+    name_page(cx, texts::files::NEW_FILE, texts::files::NEW_FILE_NOTE)
 }
 
 /// The list open under the file manager's second round button: what can
@@ -3390,11 +3383,19 @@ pub fn editor(cx: &Ctx) -> Frame {
     let look = editor::Look { lang: l, held: &held, clip: s.text_clip.is_some() };
     let drawn = editor::draw(&mut c, t, f, &lay, ed, &look);
     out.extend(drawn.parts.into_iter().map(|(rect, part)| Hit { rect, action: Action::Edit(part) }));
+    // A field of the bar that finds answers as the part that types into
+    // it; the one that takes a line's number is the only field there.
+    let fields: Vec<(Action, widgets::TextBox)> = drawn
+        .fields
+        .into_iter()
+        .map(|(field, text)| (field.map_or(Action::Caret, |field| Action::Edit(EditPart::Do(EditAct::Into(field)))), text))
+        .collect();
+    out.extend(fields.iter().filter(|(action, _)| *action == Action::Caret).map(|(action, text)| Hit { rect: text.rect, action: *action }));
     let button = Some((widgets::Glyph::More, Action::Edit(EditPart::Do(EditAct::Menu))));
     let second = ed.changed().then_some((widgets::Glyph::Done, Action::SaveText));
     let menu = ed.menu.then(|| editor_menu(t, f, s));
     let title = editor::name(&ed.path).to_string();
-    Frame { header: false, scrollback: Some((lay.card, lay.pitch)), caret: drawn.caret, button, second, menu, ..Frame::new(t, c, out, title, 0.0) }
+    Frame { header: false, scrollback: Some((lay.card, lay.pitch)), caret: drawn.caret, fields, button, second, menu, ..Frame::new(t, c, out, title, 0.0) }
 }
 
 /// The list open under the editor's round button: what else can be done

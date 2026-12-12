@@ -149,6 +149,26 @@ impl Face {
         span
     }
 
+    /// How far along the line the pen stands before each character of
+    /// `text` set at `em_px` and after the last, kerning and all: one
+    /// more place than the text has characters.
+    pub fn stops(&self, text: &str, em_px: f32) -> Vec<f32> {
+        let scale = self.scale(em_px);
+        let scaled = self.font.as_scaled(scale);
+        let (mut pen, mut prev) = (0.0, None);
+        let mut stops = vec![0.0];
+        for ch in text.chars() {
+            let (id, advance) = self.glyph(ch, scale);
+            if let Some(p) = prev {
+                pen += scaled.kern(p, id);
+            }
+            pen += advance;
+            prev = Some(id);
+            stops.push(pen);
+        }
+        stops
+    }
+
     fn bounds(&self, ch: char, em_px: f32) -> (f32, f32) {
         let glyph = self.font.glyph_id(ch).with_scale_and_position(self.scale(em_px), ab_glyph::point(0.0, 0.0));
         let og = self.font.outline_glyph(glyph).unwrap_or_else(|| panic!("font has no outline for {ch:?}"));

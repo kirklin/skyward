@@ -63,8 +63,8 @@ pub struct Naming {
     /// The backup found that they are typed for, by its place and its
     /// folder's name; none for the backup about to be made.
     pub of: Option<(Place, String)>,
-    pub name: String,
-    pub note: String,
+    pub name: Line,
+    pub note: Line,
     /// What the keyboard types into.
     pub field: BackupField,
 }
@@ -246,7 +246,7 @@ impl App {
             }
             _ => (None, self.state.backup_name.clone(), self.state.backup_note.clone()),
         };
-        self.state.naming = Some(Naming { of, name: name.unwrap_or_default(), note: note.unwrap_or_default(), field });
+        self.state.naming = Some(Naming { of, name: name.unwrap_or_default().into(), note: note.unwrap_or_default().into(), field });
         self.state.layer = Layer::Letters;
         self.open(Screen::BackupName);
     }
@@ -541,7 +541,7 @@ mod tests {
         app.set_backups(vec![entry.clone(), found(Place::UsbDrive, 1_792_000_000, [true; 5])]);
         tap(&mut app, &f, &i, Action::OpenBackup(0));
         tap(&mut app, &f, &i, Action::NameBackup(BackupField::Name));
-        let untyped = Naming { of: Some((Place::Storage, entry.name.clone())), name: String::new(), note: String::new(), field: BackupField::Name };
+        let untyped = Naming { of: Some((Place::Storage, entry.name.clone())), name: Line::default(), note: Line::default(), field: BackupField::Name };
         assert_eq!(app.state.naming, Some(untyped));
         assert!(tap(&mut app, &f, &i, Action::Type(Cap::Enter)).is_empty(), "as the backup has them, nothing is written");
         assert_eq!(app.screen(), Screen::RestoreBackup);

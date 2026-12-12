@@ -11,9 +11,10 @@ use crate::color::{mix, over, Rgba};
 use crate::font::{Face, Fonts};
 use crate::geom::Rect;
 use crate::lang::Lang;
+use crate::line::Line;
 use crate::texts;
 use crate::theme::Theme;
-use crate::widgets::{self, Caret};
+use crate::widgets::{self, Caret, TextBox};
 
 /// Type size, line pitch and inner padding of the card, in dp.
 const TEXT_DP: f32 = 13.0;
@@ -206,6 +207,10 @@ impl Layout {
 pub struct Drawn {
     pub caret: Option<Caret>,
     pub parts: Vec<(Rect, EditPart)>,
+    /// Where the text of each field of the bar under the card stands: of
+    /// the two that find and replace, and of the one that takes a line's
+    /// number, which is no part of its own.
+    pub fields: Vec<(Option<Field>, TextBox)>,
 }
 
 /// What the page is drawn from beside the editor itself.
@@ -318,11 +323,20 @@ pub fn draw(c: &mut Canvas, t: &Theme, f: &Fonts, l: &Layout, ed: &Editor, look:
         let reach = m.dp(THUMB_HIT_DP);
         parts.push((Rect::new(l.card.x + l.card.w - reach, thumb.y - m.dp(6.0), reach + m.margin, thumb.h + m.dp(12.0)), EditPart::Thumb));
     }
+    let mut fields = Vec::new();
     match &ed.bar {
         None if ed.keys => keys(c, t, f, l, ed, look, &mut parts),
         None => {}
-        Some(Bar::Find { query, with, field, .. }) => caret = Some(find_bar(c, t, f, l, ed, look, (query, with, *field), &mut parts)),
-        Some(Bar::Goto { line }) => caret = Some(goto_bar(c, t, f, l, ed, look, line, &mut parts)),
+        Some(Bar::Find { query, with, field, .. }) => {
+            let (over, [find, put]) = find_bar(c, t, f, l, ed, look, (query, with, *field), &mut parts);
+            caret = Some(over);
+            fields.extend([(Some(Field::Query), find), (Some(Field::With), put)]);
+        }
+        Some(Bar::Goto { line }) => {
+            let (over, [number]) = goto_bar(c, t, f, l, ed, look, line, &mut parts);
+            caret = Some(over);
+            fields.push((None, number));
+        }
     }
     if editing {
         let in_view = |(row, x): (usize, usize)| row.checked_sub(ed.top()).filter(|&i| i < l.rows).map(|i| (x0 + x as f32 * l.cell, l.row_y(i) + l.pitch));
@@ -337,7 +351,7 @@ pub fn draw(c: &mut Canvas, t: &Theme, f: &Fonts, l: &Layout, ed: &Editor, look:
             bubble(c, t, f, l, ed, look, &mut parts);
         }
     }
-    Drawn { caret, parts }
+    Drawn { caret, parts, fields }
 }
 
 /// The columns of a row, whose text starts at character `start` of its
@@ -651,7 +665,7 @@ fn word_width(c: &Canvas, t: &Theme, f: &Fonts, word: &str) -> f32 {
 /// A field of a bar under the card.
 struct Entry<'a> {
     at: Rect,
-    text: &'a str,
+    text: &'a Line,
     /// What it asks for, in grey while it holds nothing.
     hint: &'a str,
     /// What stands at its right end, and whether that tells of nothing
@@ -662,9 +676,10 @@ struct Entry<'a> {
 }
 
 /// Draw a field of a bar under the card from (`x`, `y`), with its cursor
-/// after its text if `caret`; text too long for it shows its end. Returns
-/// where the cursor is.
-fn draw_entry(c: &mut Canvas, t: &Theme, f: &Fonts, e: &Entry, x: f32, y: f32, caret: bool) -> Rect {
+/// where it stands in its text if `caret`; text too long for it shows the
+/// stretch the cursor stands in. Returns where the cursor and the text
+/// are.
+fn draw_entry(c: &mut Canvas, t: &Theme, f: &Fonts, e: &Entry, x: f32, y: f32, caret: bool) -> (Rect, TextBox) {
     let m = &t.m;
     let (w, h) = (e.at.w, e.at.h);
     c.fill_round_rect(x, y, w, h, m.dp(KEY_RADIUS_DP), t.pal.card);
@@ -680,16 +695,11 @@ fn draw_entry(c: &mut Canvas, t: &Theme, f: &Fonts, e: &Entry, x: f32, y: f32, c
         c.text_vc(&f.value, note, x + w - pad - nw, cy, m.label_px, ink, None);
         room -= nw + m.dp(8.0);
     }
-    let mut shown = e.text;
-    while c.text_width(&f.body, shown, px) > room {
-        let mut rest = shown.chars();
-        rest.next();
-        shown = rest.as_str();
-    }
+    let (shown, to_cursor) = widgets::field_text(&f.body, e.text, px, room);
     let (ink_top, ink_bottom) = f.body.ink(px);
     let base = cy - (ink_top + ink_bottom) / 2.0;
     let (top, bottom) = f.body.line(px);
-    let at = widgets::caret_rect(t, x + pad + c.text_width(&f.body, shown, px), base + top, base + bottom);
+    let at = widgets::caret_rect(t, x + pad + to_cursor, base + top, base + bottom);
     if caret {
         widgets::draw_caret(c, t, at);
     }
@@ -698,22 +708,23 @@ fn draw_entry(c: &mut Canvas, t: &Theme, f: &Fonts, e: &Entry, x: f32, y: f32, c
     } else {
         c.text(&f.body, shown, x + pad, base, px, t.pal.text, None);
     }
-    at
+    (at, TextBox::new(Rect::new(x, y, w, h), x + pad, room, &f.body, e.text, px))
 }
 
 /// Draw the fields of a bar, and give the cursor of the one the keyboard
-/// types into.
-fn entries(c: &mut Canvas, t: &Theme, f: &Fonts, all: &[Entry]) -> Caret {
+/// types into and where the text of each stands.
+fn entries<const N: usize>(c: &mut Canvas, t: &Theme, f: &Fonts, all: [Entry; N]) -> (Caret, [TextBox; N]) {
     let mut caret = None;
-    for e in all {
-        let at = draw_entry(c, t, f, e, e.at.x, e.at.y, false);
+    let texts = all.map(|e| {
+        let (at, text) = draw_entry(c, t, f, &e, e.at.x, e.at.y, false);
         if e.focused {
             caret = Some(widgets::caret_over(at, |art, dx, dy| {
-                draw_entry(art, t, f, e, e.at.x - dx, e.at.y - dy, true);
+                draw_entry(art, t, f, &e, e.at.x - dx, e.at.y - dy, true);
             }));
         }
-    }
-    caret.expect("the keyboard types into a field of the bar")
+        text
+    });
+    (caret.expect("the keyboard types into a field of the bar"), texts)
 }
 
 /// Draw the bar that finds and replaces under the card: what to find,
@@ -728,9 +739,9 @@ fn find_bar(
     l: &Layout,
     ed: &Editor,
     look: &Look,
-    (query, with, field): (&str, &str, Field),
+    (query, with, field): (&Line, &Line, Field),
     parts: &mut Vec<(Rect, EditPart)>,
-) -> Caret {
+) -> (Caret, [TextBox; 2]) {
     let m = &t.m;
     let lang = look.lang;
     let gap = m.dp(KEY_GAP_DP);
@@ -766,14 +777,23 @@ fn find_bar(
     let put = Entry { at: Rect::new(left, y, x - left, h), text: with, hint: lang.pick(texts::editor::REPLACE_WITH), note: None, focused: field == Field::With };
     parts.push((find.at, EditPart::Do(EditAct::Into(Field::Query))));
     parts.push((put.at, EditPart::Do(EditAct::Into(Field::With))));
-    entries(c, t, f, &[find, put])
+    entries(c, t, f, [find, put])
 }
 
 /// Draw the bar that goes to a line under the card: the line's number,
 /// asked for as the first and the last there are, going there, and closing
 /// the bar.
 #[allow(clippy::too_many_arguments)]
-fn goto_bar(c: &mut Canvas, t: &Theme, f: &Fonts, l: &Layout, ed: &Editor, look: &Look, line: &str, parts: &mut Vec<(Rect, EditPart)>) -> Caret {
+fn goto_bar(
+    c: &mut Canvas,
+    t: &Theme,
+    f: &Fonts,
+    l: &Layout,
+    ed: &Editor,
+    look: &Look,
+    line: &Line,
+    parts: &mut Vec<(Rect, EditPart)>,
+) -> (Caret, [TextBox; 1]) {
     let m = &t.m;
     let gap = m.dp(KEY_GAP_DP);
     let (left, right) = (m.margin, m.w as f32 - m.margin);
@@ -788,5 +808,5 @@ fn goto_bar(c: &mut Canvas, t: &Theme, f: &Fonts, l: &Layout, ed: &Editor, look:
     parts.push((go, EditPart::Do(EditAct::Go)));
     let range = format!("1–{}", ed.line_count());
     let field = Entry { at: Rect::new(left, y, go.x - gap - left, h), text: line, hint: &range, note: None, focused: true };
-    entries(c, t, f, &[field])
+    entries(c, t, f, [field])
 }

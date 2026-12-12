@@ -257,6 +257,38 @@ pub(super) fn swipe_at(app: &mut App, f: &Fonts, i: &DeviceInfo, which: Confirm,
     fx
 }
 
+/// The screen shows what the page would draw from nothing: the part
+/// drawn again after a change left nothing stale.
+pub(super) fn check_drawn(app: &mut App, f: &Fonts, i: &DeviceInfo, now: u64) {
+    let (mut shown, mut fresh) = (Canvas::new(W, H), Canvas::new(W, H));
+    app.tick(now);
+    app.compose(&mut shown, f, i, "12:00", now);
+    app.refresh();
+    app.compose(&mut fresh, f, i, "12:00", now);
+    let row = (W * 4) as usize;
+    let stale: Vec<usize> = (0..H as usize).filter(|y| shown.data[y * row..(y + 1) * row] != fresh.data[y * row..(y + 1) * row]).collect();
+    assert_eq!((stale.first(), stale.last()), (None, None), "rows of the screen left as they were before the change");
+}
+
+/// Where the field answering `action` shows the place before character
+/// `k` of `line`, the line it holds: how far across the page, and the
+/// field's middle height on the glass.
+pub(super) fn place(app: &mut App, f: &Fonts, i: &DeviceInfo, action: Action, line: &Line, k: usize) -> (f32, f32) {
+    let scroll = app.top().1;
+    let frame = app.frame(f, i);
+    let (_, field) = frame.fields.iter().find(|(of, _)| *of == action).expect("the field is on the page");
+    (field.at(line, k), field.rect.centre().1 - scroll)
+}
+
+/// Tap the field answering `action` on the place before character `k`
+/// of `line`, the line it holds.
+pub(super) fn tap_place(app: &mut App, f: &Fonts, i: &DeviceInfo, action: Action, line: &Line, k: usize, now: u64) -> Vec<Effect> {
+    let (x, y) = place(app, f, i, action, line, k);
+    let mut fx = app.touch(Touch::Down(0, x, y), f, now);
+    fx.extend(app.touch(Touch::Up(0), f, now));
+    fx
+}
+
 /// Type `text` on the keyboard of the page showing, one tap a key, in
 /// the letters layer.
 pub(super) fn type_text(app: &mut App, f: &Fonts, i: &DeviceInfo, text: &str) {

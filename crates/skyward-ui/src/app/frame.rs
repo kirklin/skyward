@@ -48,6 +48,9 @@ pub struct Frame {
     pub dock: Option<Dock>,
     /// A text field's blinking cursor, in page coordinates.
     pub caret: Option<widgets::Caret>,
+    /// Where the text of each field stands, by what a finger on the field
+    /// does: on its text, the finger also puts the cursor.
+    pub fields: Vec<(Action, widgets::TextBox)>,
     /// The round button at the right end of the bar: what it shows, and
     /// what touching it does.
     pub button: Option<(widgets::Glyph, Action)>,
@@ -228,6 +231,7 @@ impl Frame {
             scrollback: None,
             dock: None,
             caret: None,
+            fields: Vec::new(),
             button: None,
             second: None,
             menu: None,

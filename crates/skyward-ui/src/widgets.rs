@@ -5,6 +5,7 @@ use crate::font::{Face, Fonts};
 use crate::geom::Rect;
 use crate::icons::{self, Icon};
 use crate::lang::Lang;
+use crate::line::{self, Line};
 use crate::sprite::Sprite;
 use crate::texts;
 use crate::theme::Theme;
@@ -1059,6 +1060,94 @@ pub struct SearchField {
     /// The clear button, while there is text to clear.
     pub clear: Option<Rect>,
     pub caret: Caret,
+    pub text: TextBox,
+}
+
+/// Where a field's text stands on the page, for a finger to put the
+/// cursor between the two characters it is nearest to.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextBox {
+    /// The field, where a finger counts as on it.
+    pub rect: Rect,
+    /// Where the first character shown starts, and how wide the text may
+    /// run from there.
+    pub x: f32,
+    pub room: f32,
+    /// How far along the line the pen stands before each character the
+    /// field holds and after the last, as the field sets them.
+    stops: Vec<f32>,
+}
+
+impl TextBox {
+    /// The text of a field at `rect` holding `line` as it shows it, set in
+    /// `face` at `px` from page width `x` across `room`.
+    pub fn new(rect: Rect, x: f32, room: f32, face: &Face, line: &Line, px: f32) -> TextBox {
+        TextBox { rect, x, room, stops: face.stops(line, px) }
+    }
+
+    /// Whether the field was drawn holding a line as long as `line`.
+    pub fn holds(&self, line: &Line) -> bool {
+        self.stops.len() == line.count() + 1
+    }
+
+    /// The characters of `line` the field shows: from the first to one
+    /// past the last.
+    fn span(&self, line: &Line) -> (usize, usize) {
+        assert!(self.holds(line), "the field was drawn holding this line");
+        line::window(line.count(), line.caret(), line.first(), |from, to| self.stops[to] - self.stops[from] <= self.room)
+    }
+
+    /// How far across the page the field shows the place before character
+    /// `k` of `line`, which is among those it shows.
+    #[cfg(test)]
+    pub fn at(&self, line: &Line, k: usize) -> f32 {
+        let (from, to) = self.span(line);
+        assert!((from..=to).contains(&k), "character {k} shows in the field, which shows {from}..{to}");
+        self.x + self.stops[k] - self.stops[from]
+    }
+
+    /// Put the cursor of `line` between the characters shown nearest to
+    /// page width `x`, the field staying where it shows the line from.
+    pub fn put(&self, line: &mut Line, x: f32) {
+        let (from, to) = self.span(line);
+        let off = |k: usize| (self.x + self.stops[k] - self.stops[from] - x).abs();
+        let nearest = (from..=to).min_by(|&a, &b| off(a).total_cmp(&off(b))).expect("a field shows its line's start at least");
+        line.place(nearest, from);
+    }
+
+    /// Which way `line` has characters out of sight past the end of the
+    /// field a finger at page width `x` is beyond: true for those before
+    /// the first one shown, false for those after the last.
+    pub fn past(&self, line: &Line, x: f32) -> Option<bool> {
+        let (from, to) = self.span(line);
+        if x < self.x && from > 0 {
+            Some(true)
+        } else if x > self.x + self.room && to < line.count() {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
+    /// Move the cursor of `line` over the nearest character out of sight
+    /// that way, which the field then shows at that end.
+    pub fn creep(&self, line: &mut Line, back: bool) {
+        let (from, to) = self.span(line);
+        if back {
+            line.place(from - 1, from - 1);
+        } else {
+            line.place(to + 1, from);
+        }
+    }
+}
+
+/// What a field `room` wide shows of `line`, set in `face` at `px`: the
+/// characters, and how far after their start the cursor stands.
+pub fn field_text<'a>(face: &Face, line: &'a Line, px: f32, room: f32) -> (&'a str, f32) {
+    let stops = face.stops(line, px);
+    let (from, to) = line::window(line.count(), line.caret(), line.first(), |from, to| stops[to] - stops[from] <= room);
+    let shown = line.span(from, to);
+    (shown, face.stops(shown, px)[line.caret() - from])
 }
 
 /// A text field's cursor: the stretch of the field it stands in, drawn
@@ -1253,23 +1342,23 @@ pub fn cancel_art(t: &Theme) -> (Sprite, Sprite) {
 /// The search field with nothing typed in it, filling `r`: the home page's
 /// bar as it moves to where the search page has its field.
 pub fn search_capsule(c: &mut Canvas, t: &Theme, f: &Fonts, r: Rect, placeholder: &str) {
-    draw_search_field(c, t, f, r.x, r.w, r.y + r.h / 2.0, "", placeholder, false);
+    draw_search_field(c, t, f, r.x, r.w, r.y + r.h / 2.0, &Line::default(), placeholder, false);
 }
 
 /// The search bar opened for typing, from `x` across `w` and centred on
 /// `cy`: the text typed so far, or the placeholder, a button that clears
 /// the text, and the cursor where the typing goes.
 #[allow(clippy::too_many_arguments)]
-pub fn search_field(c: &mut Canvas, t: &Theme, f: &Fonts, x: f32, w: f32, cy: f32, text: &str, placeholder: &str) -> SearchField {
-    let (field, clear, at) = draw_search_field(c, t, f, x, w, cy, text, placeholder, false);
+pub fn search_field(c: &mut Canvas, t: &Theme, f: &Fonts, x: f32, w: f32, cy: f32, text: &Line, placeholder: &str) -> SearchField {
+    let (field, clear, at, text_box) = draw_search_field(c, t, f, x, w, cy, text, placeholder, false);
     let caret = caret_over(at, |art, dx, dy| {
         draw_search_field(art, t, f, x - dx, w, cy - dy, text, placeholder, true);
     });
-    SearchField { field, clear, caret }
+    SearchField { field, clear, caret, text: text_box }
 }
 
 /// Draw the search field, with its cursor if `caret`; returns where the
-/// field, its clear button and the cursor are.
+/// field, its clear button, the cursor and the text are.
 #[allow(clippy::too_many_arguments)]
 fn draw_search_field(
     c: &mut Canvas,
@@ -1278,10 +1367,10 @@ fn draw_search_field(
     x: f32,
     w: f32,
     cy: f32,
-    text: &str,
+    text: &Line,
     placeholder: &str,
     caret: bool,
-) -> (Rect, Option<Rect>, Rect) {
+) -> (Rect, Option<Rect>, Rect, TextBox) {
     let m = &t.m;
     let h = m.search_h;
     let y = cy - h / 2.0;
@@ -1295,15 +1384,10 @@ fn draw_search_field(
     let clear_d = m.dp(18.0);
     let room = w - m.search_text_inset - clear_d - m.dp(24.0);
     let px = m.row_title_px;
-    // A long query shows its end, where the typing is.
-    let mut shown = text;
-    while c.text_width(&f.heading, shown, px) > room {
-        let mut chars = shown.chars();
-        chars.next();
-        shown = chars.as_str();
-    }
+    // A long query shows the stretch its cursor stands in.
+    let (shown, to_cursor) = field_text(&f.heading, text, px, room);
     // The text goes over the cursor, as the stock field draws them.
-    let at = cursor(t, f, tx + c.text_width(&f.heading, shown, px), cy, px);
+    let at = cursor(t, f, tx + to_cursor, cy, px);
     if caret {
         c.fill_round_rect(at.x, at.y, at.w, at.h, m.dp(CARET_RADIUS_DP), t.pal.accent);
     }
@@ -1320,7 +1404,8 @@ fn draw_search_field(
         c.line(ccx - s, cy + s, ccx + s, cy - s, m.dp(1.6), t.pal.search);
         Rect::new(ccx - h / 2.0, y, h, h)
     });
-    (Rect::new(x, y, w, h), clear, at)
+    let field = Rect::new(x, y, w, h);
+    (field, clear, at, TextBox::new(field, tx, room, &f.heading, text, px))
 }
 
 /// Where a cursor stands, with its left edge on `x`, in text of `px`
@@ -1448,37 +1533,41 @@ pub fn dock_bar(t: &Theme, f: &Fonts, bg: Rgba, caption: Option<&str>, buttons: 
     (c, rects)
 }
 
-/// A card holding text being typed, with the cursor after it; text too long
-/// for the card shows its end, where the cursor is. Returns where the card
-/// ends, and the cursor.
-pub fn text_field(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, text: &str) -> (f32, Caret) {
-    let at = draw_text_field(c, t, f, t.m.margin, top, text, false);
+/// A text field's card and what it holds, drawn.
+pub struct TextField {
+    /// Where the card ends.
+    pub bottom: f32,
+    pub caret: Caret,
+    pub text: TextBox,
+}
+
+/// A card holding text being typed, with the cursor where it stands in
+/// the text, each character a dot if `hidden`; text too long for the card
+/// shows the stretch the cursor stands in.
+pub fn text_field(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, text: &Line, hidden: bool) -> TextField {
+    let seen = if hidden { text.masked() } else { text.clone() };
+    let (at, text) = draw_text_field(c, t, f, t.m.margin, top, &seen, false);
     let caret = caret_over(at, |art, dx, dy| {
-        draw_text_field(art, t, f, t.m.margin - dx, top - dy, text, true);
+        draw_text_field(art, t, f, t.m.margin - dx, top - dy, &seen, true);
     });
-    (top + t.m.dp(56.0), caret)
+    TextField { bottom: top + t.m.dp(56.0), caret, text }
 }
 
 /// Draw the text field's card from `x0`, `top`, with its cursor if
-/// `caret`; returns where the cursor is.
-fn draw_text_field(c: &mut Canvas, t: &Theme, f: &Fonts, x0: f32, top: f32, text: &str, caret: bool) -> Rect {
+/// `caret`; returns where the cursor and the text are.
+fn draw_text_field(c: &mut Canvas, t: &Theme, f: &Fonts, x0: f32, top: f32, text: &Line, caret: bool) -> (Rect, TextBox) {
     let m = &t.m;
     let (w, h) = (m.w as f32 - m.margin * 2.0, m.dp(56.0));
     c.fill_round_rect(x0, top, w, h, m.card_radius, t.pal.card);
     let (x, room) = (x0 + m.inner, w - m.inner * 2.0 - m.dp(4.0));
     let px = m.row_title_px;
-    let mut shown = text;
-    while c.text_width(&f.heading, shown, px) > room {
-        let mut rest = shown.chars();
-        rest.next();
-        shown = rest.as_str();
-    }
-    let at = cursor(t, f, x + c.text_width(&f.heading, shown, px), top + h / 2.0, px);
+    let (shown, to_cursor) = field_text(&f.heading, text, px, room);
+    let at = cursor(t, f, x + to_cursor, top + h / 2.0, px);
     if caret {
         c.fill_round_rect(at.x, at.y, at.w, at.h, m.dp(CARET_RADIUS_DP), t.pal.accent);
     }
     c.text_vc(&f.heading, shown, x, top + h / 2.0, px, t.pal.text, None);
-    at
+    (at, TextBox::new(Rect::new(x0, top, w, h), x, room, &f.heading, text, px))
 }
 
 /// A full-width button in the accent colour (capped at 420 dp and centred on
@@ -3427,18 +3516,107 @@ mod tests {
         // The cursor's pixels are blue, darker where the placeholder crosses
         // it; the field, its text and the placeholder are grey.
         let blue = |p: &[u8]| p[2] as i32 - p[0] as i32 > 60;
-        for text in ["", "bf"] {
+        // After what is typed, and between two of its characters.
+        for (text, before) in [("", ""), ("bf", "bf"), ("bf", "b")] {
+            let mut line = Line::from(text);
+            line.place(before.chars().count(), 0);
             let mut c = Canvas::new(t.m.w, t.m.dp(120.0) as u32);
-            let field = search_field(&mut c, &t, &f, x, w, cy, text, "搜索功能与分区");
+            let field = search_field(&mut c, &t, &f, x, w, cy, &line, "搜索功能与分区");
             assert_eq!(ink_box(&c, field.field, blue).0, f32::MAX, "{text:?}: the field is drawn without its cursor");
             // The cursor laid over the field, as the page does while it shows.
             c.lay(&field.caret.art, field.caret.x, field.caret.y, 1.0);
             let (cl, ct, cr, cb) = ink_box(&c, field.field, blue);
-            let left = x + t.m.search_text_inset + c.text_width(&f.heading, text, px);
+            let left = x + t.m.search_text_inset + c.text_width(&f.heading, before, px);
             let across = format!("{cl}..{cr} × {ct}..{cb}");
-            assert!((cl - left).abs() <= 1.0 && (cr - left - t.m.dp(2.0)).abs() <= 1.0, "{text:?}: 2 dp wide from where the next character goes: {across}");
-            assert!((ct - (base + line_top)).abs() <= 1.0 && (cb - (base + line_bottom)).abs() <= 1.0, "{text:?}: as tall as the line: {across}");
+            let said = format!("{text:?} after {before:?}");
+            assert!((cl - left).abs() <= 1.0 && (cr - left - t.m.dp(2.0)).abs() <= 1.0, "{said}: 2 dp wide from where the next character goes: {across}");
+            assert!((ct - (base + line_top)).abs() <= 1.0 && (cb - (base + line_bottom)).abs() <= 1.0, "{said}: as tall as the line: {across}");
         }
+    }
+
+    /// A field 100 wide from 50 across the page, holding `line` in the
+    /// heading face at 10 px.
+    fn text_box(f: &Fonts, line: &Line) -> TextBox {
+        TextBox::new(Rect::new(40.0, 0.0, 120.0, 30.0), 50.0, 100.0, &f.heading, line, 10.0)
+    }
+
+    #[test]
+    fn a_finger_on_a_field_puts_the_cursor_between_the_characters_nearest_it() {
+        let f = crate::font::bundled();
+        let mut line = Line::from("boot.img");
+        let field = text_box(&f, &line);
+        let stops = f.heading.stops("boot.img", 10.0);
+        assert_eq!(stops.len(), 9);
+        for (k, stop) in stops.iter().enumerate() {
+            field.put(&mut line, 50.0 + stop);
+            assert_eq!(line.caret(), k, "on the place before character {k}");
+        }
+        field.put(&mut line, 50.0 + stops[2] + (stops[3] - stops[2]) * 0.4);
+        assert_eq!(line.caret(), 2, "nearer the start of a character, before it");
+        field.put(&mut line, 50.0 + stops[2] + (stops[3] - stops[2]) * 0.6);
+        assert_eq!(line.caret(), 3, "nearer its end, after it");
+        field.put(&mut line, 0.0);
+        assert_eq!(line.caret(), 0, "left of the text, at its start");
+        field.put(&mut line, 500.0);
+        assert_eq!(line.caret(), 8, "right of the text, at its end");
+        assert_eq!(field.past(&line, 500.0), None, "a line that fits has nothing out of sight");
+    }
+
+    #[test]
+    fn a_field_too_narrow_for_its_line_shows_where_the_cursor_is_and_moves_under_a_finger_past_its_end() {
+        let f = crate::font::bundled();
+        let text = "0123456789".repeat(6);
+        let mut line = Line::from(text.as_str());
+        let field = text_box(&f, &line);
+        let stops = f.heading.stops(&text, 10.0);
+        // The field holds the characters whose stops lie within 100 of the
+        // first one shown.
+        let fits = |from: usize, to: usize| stops[to] - stops[from] <= 100.0;
+        let (shown, to_cursor) = field_text(&f.heading, &line, 10.0, 100.0);
+        let shown = shown.to_string();
+        let first = 60 - shown.chars().count();
+        assert!(first > 0 && fits(first, 60) && !fits(first - 1, 60), "typed at its end, the line shows its end: {shown:?}");
+        assert!((to_cursor - f.heading.stops(&shown, 10.0)[shown.chars().count()]).abs() < 0.01, "the cursor after it");
+        // A finger in the field puts the cursor there, and nothing moves.
+        field.put(&mut line, 50.0 + stops[first + 4] - stops[first]);
+        assert_eq!((line.caret(), line.first()), (first + 4, first));
+        assert_eq!(field_text(&f.heading, &line, 10.0, 100.0).0, shown, "the field shows what it showed");
+        // Left of the field, the cursor stands at the first character
+        // shown, with more before it: held there, it moves on back.
+        field.put(&mut line, 10.0);
+        assert_eq!((line.caret(), field.past(&line, 10.0)), (first, Some(true)));
+        field.creep(&mut line, true);
+        assert_eq!((line.caret(), line.first()), (first - 1, first - 1));
+        let (shown, to_cursor) = field_text(&f.heading, &line, 10.0, 100.0);
+        assert!(shown.starts_with(&text[first - 1..first + 3]) && to_cursor == 0.0, "the field shows from the cursor on: {shown:?}");
+        // Right of the field, it moves on through what follows the last
+        // character shown.
+        let last = first - 1 + shown.chars().count();
+        assert!(last < 60, "the line's end is out of sight");
+        field.put(&mut line, 400.0);
+        assert_eq!((line.caret(), field.past(&line, 400.0)), (last, Some(false)));
+        field.creep(&mut line, false);
+        assert_eq!(line.caret(), last + 1);
+        let (shown, _) = field_text(&f.heading, &line, 10.0, 100.0);
+        assert_eq!(shown.chars().last(), text.chars().nth(last), "the character that was out of sight shows last");
+        // At either end of the line nothing more is out of sight.
+        line.place(0, 0);
+        assert_eq!(field.past(&line, 10.0), None);
+        line.place(60, 60);
+        assert_eq!(field.past(&line, 400.0), None);
+    }
+
+    #[test]
+    fn a_field_that_hides_its_text_puts_the_cursor_by_its_dots() {
+        let f = crate::font::bundled();
+        let mut line = Line::from("sky2024");
+        let field = text_box(&f, &line.masked());
+        let dots = f.heading.stops(&"•".repeat(7), 10.0);
+        assert!(dots[7] <= 100.0, "the dots fit the field");
+        field.put(&mut line, 50.0 + dots[4] + 0.2);
+        assert_eq!(line.caret(), 4, "the cursor counts dots, each a character");
+        line.insert('-');
+        assert_eq!(line, "sky2-024");
     }
 
     #[test]

@@ -56,6 +56,12 @@ impl App {
     /// by other fingers go with it and stay on after it, where a tap of
     /// theirs lasts one key.
     fn strike(&mut self, action: Action, now: u64) -> Vec<Effect> {
+        // A key typed while another finger is on a field changes what the
+        // field holds: that finger puts the cursor nowhere more.
+        self.field = None;
+        if matches!(self.drag, Drag::Caret { .. }) {
+            self.drag = Drag::Held;
+        }
         let mut fx = self.act(action, now);
         self.keep_keys_of_page();
         for k in 0..self.key_holds.len() {
@@ -163,6 +169,60 @@ impl App {
         hold.edge = None;
         let action = hold.action;
         self.strike(action, now)
+    }
+
+    /// The text of the field a finger on `action` is on, as the page
+    /// drawn shows it.
+    pub(super) fn field_of(&self, action: Action) -> Option<widgets::TextBox> {
+        let fields = &self.frame.as_ref()?.fields;
+        fields.iter().find(|(of, _)| *of == action).map(|(_, field)| field.clone())
+    }
+
+    /// The line the keyboard types into, where `field` was drawn holding
+    /// a line as long: the one a finger on it moves the cursor of.
+    fn line_of(&mut self, field: &widgets::TextBox) -> Option<&mut Line> {
+        self.typing().filter(|line| field.holds(line))
+    }
+
+    /// The cursor of the field the keyboard types into moved: it shows
+    /// where it now stands, lit, above the keyboard, which stays as drawn.
+    fn caret_moved(&mut self) {
+        self.edits += 1;
+        let t = self.theme();
+        self.refresh_rows(0, (t.m.h as f32 - widgets::keyboard_height(&t)).floor() as u32);
+    }
+
+    /// A finger tapped `field`, which the keyboard types into, at page
+    /// width `x`: the cursor goes between the characters nearest there.
+    pub(super) fn put_caret(&mut self, field: &widgets::TextBox, x: f32) {
+        if let Some(line) = self.line_of(field) {
+            field.put(line, x);
+            self.caret_moved();
+        }
+    }
+
+    /// A finger dragging along `field` is at page width `x`: the cursor
+    /// follows it, and past an end of the field with text out of sight
+    /// there it moves on at `next`.
+    pub(super) fn drag_caret(&mut self, field: widgets::TextBox, x: f32, next: u64) -> Drag {
+        let Some(line) = self.line_of(&field) else { return Drag::Held };
+        field.put(line, x);
+        let past = field.past(line, x);
+        self.caret_moved();
+        Drag::Caret { field, x, past, next }
+    }
+
+    /// The cursor a finger holds past an end of its field moves on a
+    /// character through the text out of sight there.
+    pub(super) fn creep_caret(&mut self, now: u64) {
+        let Drag::Caret { field, x, past: Some(back), .. } = std::mem::replace(&mut self.drag, Drag::Held) else {
+            unreachable!("only a cursor held past its field's end moves on")
+        };
+        let Some(line) = self.line_of(&field) else { return };
+        field.creep(line, back);
+        let past = field.past(line, x);
+        self.caret_moved();
+        self.drag = Drag::Caret { field, x, past, next: now + CARET_CREEP_MS };
     }
 
     /// The fingers on keys let them go, with nothing more coming of them:
@@ -705,6 +765,189 @@ mod tests {
         app.touch(Touch::Move(0, dots[4].0, dots[4].1 - scroll), &f, 0);
         app.touch(Touch::Move(0, dots[7].0, dots[7].1 - scroll), &f, 0);
         assert_eq!(app.touch(Touch::Up(0), &f, 0), vec![Effect::Unlock { user: 0, code: "1258".into() }]);
+    }
+
+    #[test]
+    fn a_tap_on_a_field_puts_its_cursor_there_and_the_keys_type_and_erase_at_it() {
+        let (f, i) = (fonts(), info());
+        let mut app = in_sdcard(&f, &i);
+        hold_entry(&mut app, &f, &i, 1);
+        tap(&mut app, &f, &i, Action::RenameEntry);
+        assert_eq!((app.state.new_name.as_str(), app.state.new_name.caret()), ("a.zip", 5), "the cursor starts after the name");
+        let name = app.state.new_name.clone();
+        let (x, y) = place(&mut app, &f, &i, Action::Caret, &name, 1);
+        let blinks = app.edits;
+        app.touch(Touch::Down(0, x + 2.0, y), &f, 1000);
+        assert_eq!(app.state.new_name.caret(), 5, "a finger down moves nothing yet");
+        app.touch(Touch::Up(0), &f, 1050);
+        assert_eq!(app.state.new_name.caret(), 1, "lifted, the cursor stands where it was");
+        assert!(app.edits > blinks, "and shows at once");
+        check_drawn(&mut app, &f, &i, 1100);
+        type_text(&mut app, &f, &i, "bc");
+        assert_eq!((app.state.new_name.as_str(), app.state.new_name.caret()), ("abc.zip", 3));
+        tap(&mut app, &f, &i, Action::Type(Cap::Backspace));
+        assert_eq!((app.state.new_name.as_str(), app.state.new_name.caret()), ("ab.zip", 2));
+        check_drawn(&mut app, &f, &i, 1200);
+        // Left of the text is its start, where nothing is before the
+        // cursor to erase; right of it is its end.
+        let field = app.frame(&f, &i).fields[0].1.clone();
+        let (left, right) = (field.rect.x + 2.0, field.rect.x + field.rect.w - 2.0);
+        app.touch(Touch::Down(0, left, y), &f, 2000);
+        app.touch(Touch::Up(0), &f, 2050);
+        tap(&mut app, &f, &i, Action::Type(Cap::Backspace));
+        assert_eq!((app.state.new_name.as_str(), app.state.new_name.caret()), ("ab.zip", 0));
+        app.touch(Touch::Down(0, right, y), &f, 3000);
+        app.touch(Touch::Up(0), &f, 3050);
+        assert_eq!(app.state.new_name.caret(), 6);
+        let rename = Effect::Rename { path: "/sdcard/a.zip".into(), name: "ab.zip".into() };
+        assert_eq!(tap(&mut app, &f, &i, Action::Type(Cap::Enter)), vec![rename]);
+    }
+
+    #[test]
+    fn a_finger_sliding_along_a_field_takes_the_cursor_and_moves_a_long_line_under_it() {
+        let (f, i) = (fonts(), info());
+        let mut app = opened(Screen::Search, &f, &i);
+        let text = "0123456789".repeat(8);
+        app.state.search = text.as_str().into();
+        app.refresh();
+        let field = app.frame(&f, &i).fields[0].1.clone();
+        let line = app.state.search.clone();
+        let (x, y) = place(&mut app, &f, &i, Action::Caret, &line, 70);
+        let first = (0..=80).find(|&k| place_shows(&field, &line, k)).expect("the line shows its end");
+        assert!(first > 10, "the field is too narrow for the line: it shows from character {first}");
+        // Sliding inside the field, the cursor follows and the line stays.
+        app.touch(Touch::Down(0, x, y), &f, 1000);
+        let to = field.at(&line, first + 5);
+        app.touch(Touch::Move(0, to, y), &f, 1020);
+        assert_eq!((app.state.search.caret(), app.state.search.first()), (first + 5, first));
+        assert!(matches!(app.drag, Drag::Caret { past: None, .. }), "within the field nothing is timed");
+        check_drawn(&mut app, &f, &i, 1030);
+        // Held left of the field, it moves back a character every so often.
+        app.touch(Touch::Move(0, field.x - 30.0, y), &f, 1040);
+        assert_eq!(app.state.search.caret(), first, "at the first character shown");
+        // The first is due a while after the finger began to slide.
+        let due = 1020 + CARET_CREEP_MS;
+        assert!(matches!(app.drag, Drag::Caret { past: Some(true), next, .. } if next == due), "with more before it, it is timed");
+        assert!(app.deadline(1040).is_some_and(|at| at <= due), "and the app asks to be woken by then");
+        app.tick(due - 1);
+        assert_eq!(app.state.search.caret(), first, "not before it is due");
+        app.tick(due);
+        app.tick(due + CARET_CREEP_MS);
+        app.tick(due + 2 * CARET_CREEP_MS);
+        assert_eq!((app.state.search.caret(), app.state.search.first()), (first - 3, first - 3), "the line comes back under the finger");
+        check_drawn(&mut app, &f, &i, due + 2 * CARET_CREEP_MS);
+        // Held right of it, it moves on through what follows.
+        let shown = app.frame(&f, &i).fields[0].1.clone();
+        let line = app.state.search.clone();
+        let last = (first - 3..=80).rev().find(|&k| place_shows(&shown, &line, k)).expect("the field shows the cursor");
+        assert!(last < 80, "the line's end is out of sight again");
+        app.touch(Touch::Move(0, field.x + field.room + 30.0, y), &f, 2000);
+        assert_eq!(app.state.search.caret(), last, "at the last character shown");
+        app.tick(2000 + CARET_CREEP_MS);
+        app.tick(2000 + 2 * CARET_CREEP_MS);
+        assert_eq!(app.state.search.caret(), last + 2);
+        check_drawn(&mut app, &f, &i, 2000 + 2 * CARET_CREEP_MS);
+        // Let go, it stays, and the keys type there.
+        app.touch(Touch::Up(0), &f, 3000);
+        app.tick(4000);
+        assert_eq!(app.state.search.caret(), last + 2, "let go, it moves no further");
+        tap(&mut app, &f, &i, key('x'));
+        assert_eq!(app.state.search.chars().nth(last + 2), Some('x'));
+        assert_eq!(app.state.search.count(), 81);
+    }
+
+    /// Whether `field` shows the place before character `k` of `line`.
+    fn place_shows(field: &widgets::TextBox, line: &Line, k: usize) -> bool {
+        let (mut start, mut end) = (line.clone(), line.clone());
+        field.put(&mut start, -1e6);
+        field.put(&mut end, 1e6);
+        (start.caret()..=end.caret()).contains(&k)
+    }
+
+    #[test]
+    fn a_key_typed_while_a_finger_slides_along_the_field_lets_the_cursor_go() {
+        let (f, i) = (fonts(), info());
+        let mut app = opened(Screen::Search, &f, &i);
+        app.state.search = "partition".into();
+        app.refresh();
+        let line = app.state.search.clone();
+        let (x, y) = place(&mut app, &f, &i, Action::Caret, &line, 8);
+        let (to, _) = place(&mut app, &f, &i, Action::Caret, &line, 4);
+        app.touch(Touch::Down(0, x, y), &f, 0);
+        app.touch(Touch::Move(0, to, y), &f, 10);
+        assert_eq!(app.state.search.caret(), 4);
+        tap_with(&mut app, &f, &i, 1, key('s'), 20);
+        assert_eq!((app.state.search.as_str(), app.state.search.caret()), ("partsition", 5), "the key types where the cursor was taken");
+        app.touch(Touch::Move(0, x, y), &f, 30);
+        app.touch(Touch::Up(0), &f, 40);
+        assert_eq!(app.state.search.caret(), 5, "the finger still down moves it no more");
+        // The button that clears the field still answers over the text.
+        tap(&mut app, &f, &i, Action::ClearSearch);
+        assert_eq!((app.state.search.as_str(), app.state.search.caret()), ("", 0));
+    }
+
+    #[test]
+    fn a_tap_on_one_of_two_fields_types_into_it_from_where_the_finger_was() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.wlan = Some(Wlan { power: Power::On, networks: Vec::new(), joined: None });
+        app.act(Action::Open(Screen::Wlan), 0);
+        tap(&mut app, &f, &i, Action::AddNetwork);
+        type_text(&mut app, &f, &i, "home");
+        tap(&mut app, &f, &i, Action::ChooseSecurity);
+        tap(&mut app, &f, &i, Action::PickSecurity(Security::Psk));
+        let adding = |app: &App| app.state.adding.clone().expect("the page adds a network");
+        // The password shows as dots, and its cursor counts them.
+        tap(&mut app, &f, &i, Action::TypeInto(Field::Password));
+        assert_eq!(adding(&app).field, Field::Password);
+        type_text(&mut app, &f, &i, "abcdefgh");
+        let password = app.state.password.clone();
+        tap_place(&mut app, &f, &i, Action::TypeInto(Field::Password), &password.masked(), 3, 1000);
+        assert_eq!((adding(&app).field, app.state.password.caret()), (Field::Password, 3));
+        type_text(&mut app, &f, &i, "z");
+        assert_eq!(app.state.password, "abczdefgh");
+        check_drawn(&mut app, &f, &i, 1100);
+        // A tap on the other field types into that one, at the finger.
+        let name = adding(&app).name;
+        tap_place(&mut app, &f, &i, Action::TypeInto(Field::Name), &name, 2, 2000);
+        assert_eq!((adding(&app).field, adding(&app).name.caret()), (Field::Name, 2));
+        type_text(&mut app, &f, &i, "x");
+        assert_eq!((adding(&app).name.as_str(), app.state.password.as_str()), ("hoxme", "abczdefgh"));
+        assert_eq!(app.state.password.caret(), 4, "the field left keeps its cursor");
+        check_drawn(&mut app, &f, &i, 2100);
+        // Sliding along the field not typed into takes the keyboard to it.
+        let password = app.state.password.clone();
+        let (x, y) = place(&mut app, &f, &i, Action::TypeInto(Field::Password), &password.masked(), 8);
+        let (to, _) = place(&mut app, &f, &i, Action::TypeInto(Field::Password), &password.masked(), 1);
+        app.touch(Touch::Down(0, x, y), &f, 3000);
+        app.touch(Touch::Move(0, to, y), &f, 3020);
+        app.touch(Touch::Up(0), &f, 3040);
+        assert_eq!((adding(&app).field, app.state.password.caret()), (Field::Password, 1));
+        check_drawn(&mut app, &f, &i, 3100);
+    }
+
+    #[test]
+    fn the_fields_that_name_a_backup_take_the_cursor_where_they_are_tapped() {
+        let (f, i) = (fonts(), info());
+        let mut app = opened(Screen::Backup, &f, &i);
+        app.data_waiting(None);
+        tap(&mut app, &f, &i, Action::NameBackup(BackupField::Name));
+        type_text(&mut app, &f, &i, "stock");
+        tap(&mut app, &f, &i, Action::TypeIntoBackup(BackupField::Note));
+        type_text(&mut app, &f, &i, "rooted");
+        let naming = |app: &App| app.state.naming.clone().expect("the page names a backup");
+        let name = naming(&app).name;
+        tap_place(&mut app, &f, &i, Action::TypeIntoBackup(BackupField::Name), &name, 0, 1000);
+        type_text(&mut app, &f, &i, "my");
+        tap(&mut app, &f, &i, Action::Type(Cap::Space));
+        assert_eq!((naming(&app).field, naming(&app).name.as_str(), naming(&app).name.caret()), (BackupField::Name, "my stock", 3));
+        let note = naming(&app).note;
+        tap_place(&mut app, &f, &i, Action::TypeIntoBackup(BackupField::Note), &note, 4, 2000);
+        tap(&mut app, &f, &i, Action::Type(Cap::Backspace));
+        assert_eq!((naming(&app).field, naming(&app).note.as_str()), (BackupField::Note, "rooed"));
+        check_drawn(&mut app, &f, &i, 2100);
+        assert!(tap(&mut app, &f, &i, Action::Type(Cap::Enter)).is_empty());
+        assert_eq!((app.state.backup_name.as_deref(), app.state.backup_note.as_deref()), (Some("my stock"), Some("rooed")));
     }
 
     #[test]

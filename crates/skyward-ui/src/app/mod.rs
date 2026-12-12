@@ -14,6 +14,7 @@ use crate::font::Fonts;
 use crate::geom::Rect;
 use crate::glow::{self, GlowClock};
 use crate::lang::{same, Lang, Text};
+use crate::line::Line;
 use crate::motion::{self, Spring};
 use crate::pages::{self, Band, Ctx};
 use crate::sprite::{Blurs, Sprite};
@@ -435,6 +436,9 @@ pub enum Action {
     AddNetwork,
     /// Type into this field of the page that adds a network.
     TypeInto(Field),
+    /// The field of a page that has one: a finger on its text puts the
+    /// cursor there.
+    Caret,
     /// Open the protections a network added by hand can have.
     ChooseSecurity,
     /// Take this protection, and close the list.
@@ -726,6 +730,12 @@ enum Drag {
     /// Dragging the mark that shows how far down its text the editor's
     /// view stands, held `grab` below the mark's top.
     Thumb { grab: f32 },
+    /// Moving a field's cursor along its text: the field as the page
+    /// showed it when the finger came down, where the finger is across
+    /// the page, which way the field has text out of sight past the end
+    /// the finger is beyond (true for before what it shows), and when
+    /// the cursor next moves on a character that way.
+    Caret { field: widgets::TextBox, x: f32, past: Option<bool>, next: u64 },
     Pattern,
     /// A finger that landed just after the panel lit; nothing it does
     /// counts until it lifts.
@@ -856,6 +866,9 @@ const DOUBLE_TAP_DP: f32 = 16.0;
 /// How often the editor's text scrolls a row under a handle of the
 /// selection held past the card's first or last row.
 const HANDLE_SCROLL_MS: u64 = 60;
+/// How often a field's cursor moves on a character under a finger held
+/// past the end of the field, where the field has text out of sight.
+const CARET_CREEP_MS: u64 = 60;
 /// A finger lifted slower than this, in dp per second, leaves the page
 /// where it is.
 const MIN_FLING_DP: f32 = 50.0;
@@ -1298,6 +1311,9 @@ pub struct App {
     /// the decrypt page's grid, is wiped from it.
     pattern_wipe: Option<u64>,
     drag: Drag,
+    /// The field the finger `drag` follows came down on, as the page
+    /// showed its text then.
+    field: Option<widgets::TextBox>,
     /// The finger `drag` follows: the first to come down anywhere but on a
     /// key of the on-screen keyboard, until it lifts. The page follows it
     /// alone; fingers beside it only type.
@@ -1436,6 +1452,7 @@ impl App {
             toast: None,
             pattern_wipe: None,
             drag: Drag::Idle,
+            field: None,
             finger: None,
             key_holds: Vec::new(),
             tracker: Tracker::default(),
@@ -1612,6 +1629,7 @@ impl App {
             Drag::Press { action: Some(Action::OpenEntry(_)), at, .. } => Some(at + LONG_PRESS_MS),
             Drag::Press { action: None, at, .. } if self.screen() == Screen::Editor => Some(at + LONG_PRESS_MS),
             Drag::Handle { at, off, next } if self.handle_past(off, at).is_some() => Some(next),
+            Drag::Caret { past: Some(_), next, .. } => Some(next),
             _ => None,
         };
         let repeat = match self.button {
@@ -1695,6 +1713,13 @@ impl App {
         {
             self.drag = Drag::Handle { off, at, next: now + HANDLE_SCROLL_MS };
             self.pull_handle(rows, off, at);
+        }
+        // A field's cursor held past the end of the field moves on through
+        // the text out of sight there, a character at a time.
+        if let Drag::Caret { past: Some(_), next, .. } = self.drag
+            && now >= next
+        {
+            self.creep_caret(now);
         }
         if let Some((key, Press::Power { spot: Spot { stop: Stop::Hit(Action::OpenEntry(i)), .. }, at, .. })) = self.button
             && now >= at + LONG_PRESS_MS

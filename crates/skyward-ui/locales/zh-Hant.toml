@@ -699,6 +699,22 @@ internal_storage = "內建儲存空間"
 free_of = "可用空間 {free} / 總容量 {total}"
 total_unmounted = "總容量 {total} · data 分割區未掛載"
 
+[access]
+title = "Recovery 存取保護"
+none = "無"
+pin = "數字密碼"
+password = "混合密碼"
+pattern = "圖形密碼"
+note = "可自由選用。啟用後，每次啟動 Recovery 只需驗證一次。此密碼與系統鎖定畫面密碼各自獨立。"
+unlock = "請輸入 Recovery 密碼"
+current = "請輸入目前的 Recovery 密碼"
+new_pin = "請設定 4 至 16 位數字密碼"
+new_password = "請輸入 6 至 32 個字元，至少包含一個英文字母和一個數字。"
+new_pattern = "請至少連接 4 個點"
+repeat = "請再次輸入以確認"
+mismatch = "兩次輸入不一致，請重新設定。"
+failed = "無法讀取或儲存 Recovery 密碼"
+
 [decrypt]
 data_partition = "解密 data 分割區"
 reading_lock = "正在讀取螢幕鎖定方式"
@@ -935,6 +951,7 @@ in_about = "設定 > 關於手機"
 in_specs = "設定 > 關於手機 > 全部規格與資訊"
 
 [search.keys]
+access = "cunqubaohu cqbh mima mm shuzi hunhe tuxing pin password pattern lock"
 wlan = "wuxianwangluo wxwl wangluo wl lianwang"
 dual_boot = "shuangxitong sxt qiehuanxitong qhxt duoxitong dxt"
 install = "anzhuang az shuaji sj"

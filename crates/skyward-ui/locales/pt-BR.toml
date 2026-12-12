@@ -709,6 +709,22 @@ internal_storage = "Armazenamento interno"
 free_of = "{free} livres de {total}"
 total_unmounted = "{total} no total · partição data não montada"
 
+[access]
+title = "Bloqueio do recovery"
+none = "Nenhum"
+pin = "PIN"
+password = "Senha"
+pattern = "Padrão"
+note = "Opcional. Solicitado uma vez a cada início do recovery, separado do bloqueio do Android."
+unlock = "Desbloqueie o recovery"
+current = "Confirme o bloqueio atual"
+new_pin = "Escolha um PIN de 4 a 16 dígitos"
+new_password = "Use de 6 a 32 caracteres com pelo menos uma letra e um número."
+new_pattern = "Ligue pelo menos 4 pontos"
+repeat = "Repita para confirmar"
+mismatch = "As entradas não coincidem. Recomece."
+failed = "Não foi possível ler ou salvar o bloqueio"
+
 [decrypt]
 data_partition = "Descriptografar a partição data"
 reading_lock = "Lendo o bloqueio de tela"
@@ -953,6 +969,7 @@ in_about = "Configurações > Sobre o telefone"
 in_specs = "Configurações > Sobre o telefone > Todas as especificações"
 
 [search.keys]
+access = "pin senha padrao bloqueio"
 wlan = "rede internet conexao"
 dual_boot = "segundo sistema trocar"
 install = "instalar flashar pacote"

@@ -1,3 +1,5 @@
+pub(super) mod access;
+
 use crate::backup;
 use crate::decrypt::{self, Decryptor};
 use crate::filework;
@@ -1249,14 +1251,31 @@ fn job_end(end: filework::End) -> JobEnd {
     }
 }
 
+fn open_surface() -> Result<KmsSurface> {
+    let mut surface = KmsSurface::open("/dev/dri/card0")?;
+    let (w, h) = surface.size();
+    // A touch controller that follows the panel wakes as the panel goes
+    // from rest to running, and at no other time. The recovery service
+    // running again finds it as the earlier run left it, at rest where the
+    // panel rested then, so the panel is put to rest and woken with a dark
+    // frame, as every later wake wakes it, before the touchscreen is taken
+    // in and told its settings: a controller at rest answers none of them.
+    if skyward_sys::runs_again() {
+        surface.rest()?;
+        surface.present(&Canvas::new(w, h))?;
+        surface.settle()?;
+    }
+    Ok(surface)
+}
+
 /// Run the pages. What `request`, read from misc, asks for decides the
 /// first of them; asking for nothing, they start at `start`. `programs`
 /// are the phone's own that the recovery keeps running: the
 /// configuration's, and those the phone's partitions name for its keys.
-/// `kept` is what the settings file held as the recovery started.
+/// `granted` carries the settings read at the recovery lock.
 #[allow(clippy::too_many_arguments)]
-pub fn run(cfg: &DeviceConfig, programs: &[Service], font: &Path, mono: &Path, kept: Kept, request: bcb::Request, start: Screen, dump: Option<&Path>) -> Result<()> {
-    let mut pages = Pages::open(cfg, programs, font, mono, kept, request, start, dump)?;
+pub fn run(cfg: &DeviceConfig, programs: &[Service], font: &Path, mono: &Path, granted: access::Granted, request: bcb::Request, start: Screen, dump: Option<&Path>) -> Result<()> {
+    let mut pages = Pages::open(cfg, programs, font, mono, granted, request, start, dump)?;
     pages.begin()?;
     // The phone sleeps while its screen is off and nothing needs it awake.
     let sleeper = Sleeper::start()?;
@@ -1402,7 +1421,7 @@ impl<'a> Pages<'a> {
     /// `kept` from the starts before leave them, with none of the work the
     /// request asks for started yet.
     #[allow(clippy::too_many_arguments)]
-    fn open(cfg: &'a DeviceConfig, programs: &'a [Service], font: &Path, mono: &Path, kept: Kept, request: bcb::Request, start: Screen, dump: Option<&'a Path>) -> Result<Pages<'a>> {
+    fn open(cfg: &'a DeviceConfig, programs: &'a [Service], font: &Path, mono: &Path, granted: access::Granted, request: bcb::Request, start: Screen, dump: Option<&'a Path>) -> Result<Pages<'a>> {
         if cfg.display.density == 0 {
             return Err(anyhow!("{}: [display] density is required to lay out the UI", cfg.device.codename));
         }
@@ -1425,19 +1444,8 @@ impl<'a> Pages<'a> {
             skyward_info::DeviceInfo::of_config(cfg, battery)
         });
         let fonts = Fonts::load(font, 0, mono)?;
-        let mut surface = KmsSurface::open("/dev/dri/card0")?;
+        let surface = open_surface()?;
         let (w, h) = surface.size();
-        // A touch controller that follows the panel wakes as the panel goes
-        // from rest to running, and at no other time. The recovery service
-        // running again finds it as the earlier run left it, at rest where the
-        // panel rested then, so the panel is put to rest and woken with a dark
-        // frame, as every later wake wakes it, before the touchscreen is taken
-        // in and told its settings: a controller at rest answers none of them.
-        if skyward_sys::runs_again() {
-            surface.rest()?;
-            surface.present(&Canvas::new(w, h))?;
-            surface.settle()?;
-        }
         eprintln!("display {}", surface.describe());
         let inputs = Inputs::open(w, h, cfg.touch.writes.clone())?;
         let started = Instant::now();
@@ -1485,6 +1493,7 @@ impl<'a> Pages<'a> {
         // language chosen then, or else the one the system named with the
         // work it asks for, or the one the installed system is built to
         // start in, or else the one they last spoke.
+        let kept = granted.settings;
         if kept == Kept::Unreadable {
             missing.push(Missing::Settings);
         }
@@ -1498,6 +1507,7 @@ impl<'a> Pages<'a> {
             }
         };
         app.take_settings(kept.held(), named);
+        app.state.access_method = granted.method;
         for what in missing {
             app.started_without(what);
         }
@@ -3091,6 +3101,8 @@ impl Pages<'_> {
             }
             Effect::EnterRecovery => self.enter_recovery()?,
             Effect::FileTransfer(on) => self.file_transfer(on, now)?,
+            Effect::ChangeAccess(change) => self.change_access(change)?,
+            Effect::LeaveAccess | Effect::Answer(_) => unreachable!("only the isolated prompt takes answers"),
             Effect::Adb(on) => self.adb(on, now)?,
         }
         Ok(Vec::new())

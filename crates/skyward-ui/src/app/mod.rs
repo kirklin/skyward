@@ -37,6 +37,7 @@ use skyward_vab::{BootSlots, Hold, Slot, SnapshotState, Standing};
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
+mod access;
 mod act;
 mod backup;
 mod brightness;
@@ -71,6 +72,7 @@ mod wlan;
 
 pub use backup::*;
 pub use brightness::*;
+pub use access::*;
 pub use decrypt::*;
 pub use entry::*;
 pub use filesystem::*;
@@ -113,6 +115,8 @@ pub enum Screen {
     Specs,
     /// How long the screen stays on with nothing touched.
     ScreenOff,
+    /// How entry to the recovery is protected.
+    RecoveryLock,
     /// Finding a feature or partition by name, typed on the screen's own
     /// keyboard.
     Search,
@@ -265,6 +269,8 @@ pub enum Confirm {
 /// What a control does when touched.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
+    ChangeAccess(AccessMethod),
+    LeaveAccess,
     Open(Screen),
     /// Leave the decrypt page for the page it was opened from; the page
     /// the recovery started on, for the home page without keeping it
@@ -509,6 +515,9 @@ pub enum Shot {
 /// Work the runtime carries out on the UI's behalf.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
+    ChangeAccess(AccessMethod),
+    LeaveAccess,
+    Answer(Answer),
     Reboot(Target),
     /// A short tap of the vibration motor.
     Haptic,

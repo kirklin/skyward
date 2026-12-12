@@ -714,6 +714,22 @@ internal_storage = "Внутренняя память"
 free_of = "Свободно {free} из {total}"
 total_unmounted = "Всего {total} · раздел data не смонтирован"
 
+[access]
+title = "Блокировка рекавери"
+none = "Нет"
+pin = "ПИН-код"
+password = "Пароль"
+pattern = "Графический ключ"
+note = "По желанию. Запрашивается один раз при каждом запуске рекавери, независимо от блокировки Android."
+unlock = "Разблокируйте рекавери"
+current = "Подтвердите текущий ключ"
+new_pin = "Выберите ПИН-код из 4–16 цифр"
+new_password = "От 6 до 32 символов, включая хотя бы одну букву и одну цифру."
+new_pattern = "Соедините не менее 4 точек"
+repeat = "Повторите для подтверждения"
+mismatch = "Введённые значения не совпадают. Начните заново."
+failed = "Не удалось прочитать или сохранить блокировку"
+
 [decrypt]
 data_partition = "Расшифровка раздела data"
 reading_lock = "Определение типа блокировки"
@@ -962,6 +978,7 @@ in_about = "Настройки > О телефоне"
 in_specs = "Настройки > О телефоне > Все параметры"
 
 [search.keys]
+access = "pin parol graficheskii klyuch blokirovka"
 wlan = "vayfay set internet"
 dual_boot = "dvoynaya zagruzka vtoraya sistema"
 install = "ustanovka ustanovit proshivka proshit"

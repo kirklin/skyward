@@ -709,6 +709,22 @@ internal_storage = "Almacenamiento interno"
 free_of = "{free} libres de {total}"
 total_unmounted = "{total} en total · partición data no montada"
 
+[access]
+title = "Bloqueo del recovery"
+none = "Ninguno"
+pin = "PIN"
+password = "Contraseña"
+pattern = "Patrón"
+note = "Opcional. Se pide una vez al iniciar el recovery. Es independiente del bloqueo de Android."
+unlock = "Desbloquea el recovery"
+current = "Confirma el bloqueo actual"
+new_pin = "Elige un PIN de 4 a 16 dígitos"
+new_password = "Usa de 6 a 32 caracteres con al menos una letra y un número."
+new_pattern = "Une al menos 4 puntos"
+repeat = "Repite para confirmar"
+mismatch = "No coinciden. Vuelve a empezar."
+failed = "No se puede leer o guardar el bloqueo"
+
 [decrypt]
 data_partition = "Descifrar la partición data"
 reading_lock = "Leyendo el bloqueo de pantalla"
@@ -953,6 +969,7 @@ in_about = "Ajustes > Acerca del teléfono"
 in_specs = "Ajustes > Acerca del teléfono > Especificaciones"
 
 [search.keys]
+access = "pin contrasena patron bloqueo"
 wlan = "red inalambrica internet conexion"
 dual_boot = "arranque dual segundo sistema"
 install = "instalar flashear paquete imagen"

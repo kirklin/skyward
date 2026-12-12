@@ -704,6 +704,22 @@ internal_storage = "Bộ nhớ trong"
 free_of = "Còn trống {free} trên tổng {total}"
 total_unmounted = "Tổng {total} · phân vùng data chưa gắn kết"
 
+[access]
+title = "Khóa recovery"
+none = "Không"
+pin = "Mã PIN"
+password = "Mật khẩu"
+pattern = "Hình mở khóa"
+note = "Tùy chọn. Chỉ cần mở khóa một lần mỗi khi khởi động recovery. Độc lập với khóa màn hình Android."
+unlock = "Mở khóa recovery"
+current = "Xác nhận khóa hiện tại"
+new_pin = "Chọn mã PIN từ 4 đến 16 chữ số"
+new_password = "Dùng 6–32 ký tự, gồm ít nhất một chữ cái và một chữ số."
+new_pattern = "Nối ít nhất 4 điểm"
+repeat = "Nhập lại để xác nhận"
+mismatch = "Không khớp. Hãy bắt đầu lại."
+failed = "Không thể đọc hoặc lưu khóa"
+
 [decrypt]
 data_partition = "Giải mã phân vùng data"
 reading_lock = "Đang đọc kiểu khóa màn hình"
@@ -944,6 +960,7 @@ in_about = "Cài đặt > Về điện thoại"
 in_specs = "Cài đặt > Về điện thoại > Tất cả thông số"
 
 [search.keys]
+access = "pin mat khau hinh mo khoa"
 wlan = "mang khongday khong day"
 dual_boot = "khoidongkep khoi dong kep haihethong"
 install = "caidat cai dat flash"

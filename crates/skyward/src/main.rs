@@ -7,6 +7,8 @@ use skyward_sys::{bcb, Power};
 use skyward_vab::SnapshotState;
 use std::path::{Path, PathBuf};
 
+#[cfg(any(target_os = "android", test))]
+mod access;
 #[cfg(target_os = "android")]
 mod backup;
 #[cfg(target_os = "android")]
@@ -448,6 +450,7 @@ fn main() -> Result<()> {
         #[cfg(target_os = "android")]
         Cmd::Ui { config, font, mono, unlock, dump } => {
             let cfg = DeviceConfig::load(&config)?;
+            let granted = ui::access::guard(&cfg, &font, &mono)?;
             let start = if unlock { skyward_ui::app::Screen::Decrypt } else { skyward_ui::app::Screen::Home };
             // The programs the recovery service started for the phone's
             // keys are read from the partitions again, as it read them;
@@ -457,9 +460,7 @@ fn main() -> Result<()> {
                 Ok(steps) => programs.extend(keys::programs(&steps)),
                 Err(e) => eprintln!("the programs of the phone's keys are not known: {e:#}"),
             }
-            let kept = settings::read()?;
-            skyward_sys::usb::set_adb(kept.adb());
-            ui::run(&cfg, &programs, &font, &mono, kept, bcb::Request::default(), start, dump.as_deref())
+            ui::run(&cfg, &programs, &font, &mono, granted, bcb::Request::default(), start, dump.as_deref())
         }
     }
 }
@@ -765,9 +766,8 @@ fn adopt_installed_version(props: &std::collections::HashMap<String, String>) ->
 }
 
 /// The recovery service. Its own folder is made and its log kept there from
-/// the start. The settings kept are read next, for whether adb is on, and
-/// where it is adb comes up before anything else, so a failure later on
-/// can be inspected; file transfer joins the port once the screen starts.
+/// the start. The recovery lock is answered before adb or any work
+/// requested by the system. File transfer joins once the pages start.
 /// Then the boot request in misc is read. A request whose work
 /// goes on stays in misc until the work is done; any other is cleared at
 /// once, so that any reboot from here boots the system. Failures go to the
@@ -781,20 +781,10 @@ fn recovery() -> Result<()> {
         std::fs::set_permissions(skyward_sys::RUN, std::fs::Permissions::from_mode(0o755))
             .with_context(|| format!("open {} to the recovery's other users", skyward_sys::RUN))?;
         skyward_sys::keep_log(Path::new(skyward_sys::LOG))?;
-        // adb is on unless its switch was turned off: with no settings kept,
-        // or none that can be read, a computer can still look into the
-        // phone. Turned off, adbd is never started, as init starts it only
-        // for a port that offers adb.
+        let cfg = DeviceConfig::load(Path::new("/").join(ramdisk::CONFIG))?;
         #[cfg(target_os = "android")]
-        let kept = settings::read()?;
-        #[cfg(target_os = "android")]
-        skyward_sys::usb::set_adb(kept.adb());
+        let granted = ui::access::guard(&cfg, &Path::new("/").join(ramdisk::FONT), &Path::new("/").join(ramdisk::MONO))?;
         let rest = skyward_sys::usb::resting();
-        // A recovery that ended with a function of its own in the port took
-        // the port with it; going through "none" takes that function off.
-        if skyward_sys::prop("sys.usb.state").is_some_and(|s| s != rest) {
-            skyward_sys::usb::set("none", std::time::Duration::from_secs(5))?;
-        }
         if rest != "none" {
             skyward_sys::set_prop("sys.usb.config", rest)?;
         }
@@ -804,7 +794,6 @@ fn recovery() -> Result<()> {
         if !request.work.lasts() {
             bcb::clear(&misc)?;
         }
-        let cfg = DeviceConfig::load(Path::new("/").join(ramdisk::CONFIG))?;
         skyward_sys::kmsg(&format!(
             "{} {} recovery up, misc command {:?} args {:?}, asking for {:?}",
             cfg.device.codename,
@@ -863,7 +852,7 @@ fn recovery() -> Result<()> {
                 programs.extend(prepare(&cfg, booted_slot()?)?);
             }
             let root = Path::new("/");
-            ui::run(&cfg, &programs, &root.join(ramdisk::FONT), &root.join(ramdisk::MONO), kept, request, Screen::Home, None)
+            ui::run(&cfg, &programs, &root.join(ramdisk::FONT), &root.join(ramdisk::MONO), granted, request, Screen::Home, None)
         }
         #[cfg(not(target_os = "android"))]
         {

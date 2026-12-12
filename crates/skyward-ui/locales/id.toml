@@ -699,6 +699,22 @@ internal_storage = "Penyimpanan internal"
 free_of = "{free} kosong dari {total}"
 total_unmounted = "Total {total} · partisi data tidak di-mount"
 
+[access]
+title = "Kunci recovery"
+none = "Tidak ada"
+pin = "PIN"
+password = "Kata sandi"
+pattern = "Pola"
+note = "Opsional. Diminta sekali setiap kali recovery dimulai. Terpisah dari kunci layar Android."
+unlock = "Buka kunci recovery"
+current = "Masukkan kunci saat ini"
+new_pin = "Pilih PIN 4 hingga 16 digit"
+new_password = "Gunakan 6–32 karakter dengan setidaknya satu huruf dan satu angka."
+new_pattern = "Hubungkan setidaknya 4 titik"
+repeat = "Ulangi untuk mengonfirmasi"
+mismatch = "Tidak cocok. Mulai lagi."
+failed = "Tidak dapat membaca atau menyimpan kunci"
+
 [decrypt]
 data_partition = "Dekripsi partisi data"
 reading_lock = "Membaca kunci layar"
@@ -935,6 +951,7 @@ in_about = "Setelan > Tentang ponsel"
 in_specs = "Setelan > Tentang ponsel > Semua spesifikasi"
 
 [search.keys]
+access = "pin kata sandi pola kunci"
 wlan = "jaringan nirkabel internet"
 dual_boot = "sistem kedua ganda beralih"
 install = "instal pasang paket"

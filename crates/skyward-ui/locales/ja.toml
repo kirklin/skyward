@@ -699,6 +699,22 @@ internal_storage = "内部ストレージ"
 free_of = "空き {free} / 合計 {total}"
 total_unmounted = "合計 {total} · data パーティション未マウント"
 
+[access]
+title = "Recovery ロック"
+none = "なし"
+pin = "PIN"
+password = "パスワード"
+pattern = "パターン"
+note = "任意で設定できます。Recovery の起動ごとに一度だけ認証します。Android の画面ロックとは別です。"
+unlock = "Recovery のロックを解除"
+current = "現在のロックを確認してください"
+new_pin = "4～16 桁の PIN を設定してください"
+new_password = "英字と数字をそれぞれ 1 文字以上含む 6～32 文字で入力してください。"
+new_pattern = "4 点以上を結んでください"
+repeat = "確認のためもう一度入力してください"
+mismatch = "入力が一致しません。もう一度設定してください。"
+failed = "ロック情報を読み取りまたは保存できません"
+
 [decrypt]
 data_partition = "data パーティションを復号"
 reading_lock = "画面ロックの種類を読み取り中"
@@ -935,6 +951,7 @@ in_about = "設定 > デバイス情報"
 in_specs = "設定 > デバイス情報 > すべての仕様"
 
 [search.keys]
+access = "pin pasuwado patan rokku password pattern"
 wlan = "waifai nettowaku musen"
 dual_boot = "dyuarubuto duarubuto sekandoshisutemu kirikae"
 install = "insutoru furasshu yaku"

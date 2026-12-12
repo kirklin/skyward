@@ -704,6 +704,22 @@ internal_storage = "Dahili depolama"
 free_of = "{free} boş, toplam {total}"
 total_unmounted = "Toplam {total} · data bölümü bağlı değil"
 
+[access]
+title = "Kurtarma kilidi"
+none = "Yok"
+pin = "PIN"
+password = "Parola"
+pattern = "Desen"
+note = "İsteğe bağlıdır. Kurtarma her başlatıldığında bir kez sorulur. Android ekran kilidinden bağımsızdır."
+unlock = "Kurtarma kilidini açın"
+current = "Geçerli kilidi doğrulayın"
+new_pin = "4 ile 16 haneli bir PIN seçin"
+new_password = "En az bir harf ve bir rakam içeren 6–32 karakter kullanın."
+new_pattern = "En az 4 noktayı birleştirin"
+repeat = "Doğrulamak için tekrarlayın"
+mismatch = "Girişler eşleşmedi. Baştan deneyin."
+failed = "Kilit okunamadı veya kaydedilemedi"
+
 [decrypt]
 data_partition = "data bölümünün şifresini çöz"
 reading_lock = "Ekran kilidi okunuyor"
@@ -944,6 +960,7 @@ in_about = "Ayarlar > Telefon hakkında"
 in_specs = "Ayarlar > Telefon hakkında > Tüm özellikler"
 
 [search.keys]
+access = "pin parola sifre desen kilit"
 wlan = "kablosuz ag internet"
 dual_boot = "cift onyukleme ikinci sistem"
 install = "yukle kur kurulum flashla"

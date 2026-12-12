@@ -801,6 +801,22 @@ internal_storage = "Internal storage"
 free_of = "{free} free of {total}"
 total_unmounted = "{total} in all · data partition not mounted"
 
+[access]
+title = "Recovery lock"
+none = "None"
+pin = "PIN"
+password = "Password"
+pattern = "Pattern"
+note = "Optional. Protects entry to recovery until you unlock it once per start. Separate from the Android screen lock."
+unlock = "Unlock to use recovery"
+current = "Enter your current recovery lock"
+new_pin = "Choose a PIN of 4–16 digits"
+new_password = "Use 6–32 characters with at least one letter and one digit."
+new_pattern = "Join at least 4 dots"
+repeat = "Enter it again to confirm"
+mismatch = "Entries did not match. Start again."
+failed = "Cannot read or save the recovery lock"
+
 [decrypt]
 data_partition = "Decrypt the data partition"
 reading_lock = "Reading the screen lock"
@@ -1095,6 +1111,7 @@ in_specs = "Settings > About phone > All specs"
 # them in Latin ones. The English words answer in every language, so the
 # names every language borrows, such as adb and ota, are given here alone.
 [search.keys]
+access = "pin password pattern lock"
 wlan = "wifi wlan"
 dual_boot = "dualboot multiboot linux"
 install = "install"

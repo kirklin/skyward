@@ -24,6 +24,8 @@ skyward-sys = { path = "../skyward-sys" }
 skyward-lp = { path = "../skyward-lp" }
 
 [dev-dependencies]
+skyward-crypto = { path = "../skyward-crypto" }
+skyward-ui = { path = "../skyward-ui" }
 skyward-backup = { path = "../skyward-backup" }
 skyward-files = { path = "../skyward-files" }
 tempfile = "3.27.0"

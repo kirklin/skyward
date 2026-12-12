@@ -699,6 +699,22 @@ internal_storage = "机身存储"
 free_of = "可用存储 {free} / 总存储 {total}"
 total_unmounted = "总存储 {total} · data 分区未挂载"
 
+[access]
+title = "Recovery 访问保护"
+none = "无"
+pin = "数字密码"
+password = "混合密码"
+pattern = "图案密码"
+note = "可选。启用后，每次启动 Recovery 只需验证一次。此密码独立于系统锁屏密码。"
+unlock = "请输入 Recovery 密码"
+current = "请输入当前 Recovery 密码"
+new_pin = "请设置 4 至 16 位数字密码"
+new_password = "请输入 6 至 32 个字符，至少包含一个英文字母和一个数字。"
+new_pattern = "请至少连接 4 个点"
+repeat = "请再次输入以确认"
+mismatch = "两次输入不一致，请重新设置。"
+failed = "无法读取或保存 Recovery 密码"
+
 [decrypt]
 data_partition = "解密 data 分区"
 reading_lock = "正在读取锁屏方式"
@@ -935,6 +951,7 @@ in_about = "设置 > 关于本机"
 in_specs = "设置 > 关于本机 > 全部参数与信息"
 
 [search.keys]
+access = "fangwenbaohu fwbh mima mm shuzi hunhe tuan pin password pattern lock"
 wlan = "wuxianwangluo wxwl wangluo wl lianwang"
 dual_boot = "shuangxitong sxt qiehuanxitong qhxt duoxitong dxt"
 install = "anzhuang az shuaji sj"

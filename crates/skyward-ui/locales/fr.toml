@@ -709,6 +709,22 @@ internal_storage = "Stockage interne"
 free_of = "{free} libres sur {total}"
 total_unmounted = "{total} au total · partition data non montée"
 
+[access]
+title = "Verrou du recovery"
+none = "Aucun"
+pin = "Code PIN"
+password = "Mot de passe"
+pattern = "Schéma"
+note = "Facultatif. Demandé à chaque démarrage du recovery, indépendamment du verrouillage Android."
+unlock = "Déverrouillez le recovery"
+current = "Confirmez le verrou actuel"
+new_pin = "Choisissez un PIN de 4 à 16 chiffres"
+new_password = "Utilisez 6 à 32 caractères avec au moins une lettre et un chiffre."
+new_pattern = "Reliez au moins 4 points"
+repeat = "Répétez pour confirmer"
+mismatch = "Les saisies diffèrent. Recommencez."
+failed = "Lecture ou enregistrement du verrou impossible"
+
 [decrypt]
 data_partition = "Déchiffrer la partition data"
 reading_lock = "Lecture du verrouillage de l’écran"
@@ -953,6 +969,7 @@ in_about = "Paramètres > À propos du téléphone"
 in_specs = "Paramètres > À propos du téléphone > Spécifications"
 
 [search.keys]
+access = "pin mot de passe schema verrou"
 wlan = "reseau internet sansfil connexion"
 dual_boot = "double demarrage second systeme basculer"
 install = "installer installation flasher rom"

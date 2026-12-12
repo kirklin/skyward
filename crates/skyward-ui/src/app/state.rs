@@ -152,6 +152,10 @@ pub struct State {
     /// Why the second system's start stopped, as its first program told
     /// it, which the systems page shows.
     pub system_notice: Option<String>,
+    /// The Settings page shows whether startup is protected. The answer
+    /// itself is collected only in a separate instance of the app.
+    pub access_method: AccessMethod,
+    pub access: Option<Access>,
     /// Where the data partition stands, and what is typed at the screen
     /// lock its users' own files wait on.
     pub data: Data,
@@ -326,6 +330,8 @@ impl Default for State {
             system_pick: None,
             systems_work: None,
             system_notice: None,
+            access_method: AccessMethod::Off,
+            access: None,
             data: Data::Closed,
             code: String::new(),
             turned_down: None,

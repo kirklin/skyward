@@ -132,3 +132,13 @@ fn with_metadata<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
     mount::umount(at)?;
     done
 }
+
+const ACCESS: &str = "/metadata/skyward/access.json";
+
+pub fn read_access() -> Result<skyward_crypto::access::Lock> {
+    with_metadata(|| crate::access::read(Path::new(ACCESS)))
+}
+
+pub fn write_access(lock: &skyward_crypto::access::Lock) -> Result<()> {
+    write_whole(ACCESS, &lock.text()?, Some(0o600))
+}

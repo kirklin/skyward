@@ -188,6 +188,45 @@ fn main() -> Result<()> {
     let light = Theme::light(w, h, ppd);
 
     match args.get(2).map(String::as_str) {
+        Some("--access") => {
+            use skyward_ui::app::{AccessMethod, Prompt};
+            let info = nezha(&cfg);
+            for (name, prompt, keys, dark, w, h) in [
+                ("pin", Prompt::Start, Keys::Digits, false, w, h),
+                ("password", Prompt::New, Keys::Letters, false, w, h),
+                ("pattern", Prompt::New, Keys::Pattern, true, w, h),
+                ("unreadable", Prompt::Unreadable, Keys::Digits, true, w, h),
+                ("wait", Prompt::Start, Keys::Digits, true, 720, 1280),
+                ("tablet", Prompt::Start, Keys::Pattern, false, 2560, 1600),
+            ] {
+                let mut app = App::access(w, h, ppd, prompt, keys);
+                app.state.lang = lang;
+                app.state.dark = dark;
+                if name == "wait" {
+                    app.held_off(30000, 0);
+                }
+                write_png(&out.join(format!("{name}.png")), &whole_page(&mut app, &fonts, &info))?;
+            }
+            for (name, method) in [("methods", AccessMethod::Password), ("off", AccessMethod::Off)] {
+                let mut app = opened(Screen::Settings, w, h, ppd);
+                app.state.access_method = method;
+                if method == AccessMethod::Password {
+                    write_png(&out.join("settings.png"), &whole_page(&mut app, &fonts, &info))?;
+                }
+                // Open the entry so the preview includes the real title and back control.
+                let entry = Action::Open(Screen::RecoveryLock);
+                let hit = app.frame(&fonts, &info).hits.iter().find(|hit| hit.action == entry).expect("recovery lock in Settings");
+                let (x, y) = hit.rect.centre();
+                app.touch(Touch::Down(0, x, y), &fonts, 0);
+                app.touch(Touch::Up(0), &fonts, 10);
+                assert_eq!(app.screen(), Screen::RecoveryLock);
+                app.tick(1000);
+                let mut canvas = Canvas::new(w, h);
+                app.compose(&mut canvas, &fonts, &info, CLOCK, 1000);
+                write_png(&out.join(format!("{name}.png")), &canvas)?;
+            }
+            return Ok(());
+        }
         Some("--calibrate") => {
             let path = out.join("calibrate.png");
             write_png(&path, &calibrate(&fonts, &light)?)?;

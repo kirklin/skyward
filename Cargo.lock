@@ -2559,14 +2559,19 @@ version = "0.6.1"
 dependencies = [
  "aes-gcm",
  "anyhow",
+ "getrandom 0.4.3",
  "hex",
  "hmac",
  "libc",
  "rusqlite",
  "scrypt",
+ "serde",
+ "serde_json",
  "sha2 0.10.9",
  "skyward-binder",
  "skyward-block",
+ "subtle",
+ "zeroize",
 ]
 
 [[package]]
@@ -2809,6 +2814,7 @@ dependencies = [
  "unicode-script",
  "unicode-width",
  "vt100",
+ "zeroize",
 ]
 
 [[package]]

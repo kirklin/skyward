@@ -6,7 +6,13 @@ impl App {
     /// Carry out a tapped control.
     pub(super) fn act(&mut self, action: Action, now: u64) -> Vec<Effect> {
         let l = self.state.lang;
+        if self.state.access.is_some() && !matches!(action, Action::Type(_) | Action::Pattern | Action::LeaveAccess | Action::Back) {
+            return Vec::new();
+        }
         match action {
+            Action::ChangeAccess(AccessMethod::Off) if self.state.access_method == AccessMethod::Off => {}
+            Action::ChangeAccess(change) => return vec![Effect::ChangeAccess(change)],
+            Action::LeaveAccess => return vec![Effect::LeaveAccess],
             Action::Open(s) => {
                 if s == Screen::Search && self.screen() == Screen::Home && !self.split_active() {
                     // The bar moves up from where it stands unfolded: a
@@ -704,6 +710,7 @@ impl App {
     fn typed(&mut self, ch: Option<char>) {
         if self.screen() == Screen::Decrypt {
             match ch {
+                Some(_) if self.state.access.is_some_and(|access| self.state.code.len() >= access.capacity()) => {}
                 Some(ch) => self.state.code.push(ch),
                 None => {
                     self.state.code.pop();

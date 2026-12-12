@@ -1,11 +1,12 @@
 //! Erasing what the system, the wipe page or an update asks to erase, the
 //! way a phone's own recovery erases it, on a thread of its own.
 
+use crate::reset;
 use anyhow::{ensure, Context, Result};
 use skyward_block::fstab::{self, Entry};
 use skyward_block::{erase, mount};
 use skyward_crypto::data::{self, Opening};
-use skyward_sys::bcb;
+use skyward_sys::bcb::{self, Keeps};
 use skyward_sys::worker::Worker;
 use skyward_vab::Hold;
 use std::ffi::CString;
@@ -14,7 +15,8 @@ use std::os::fd::RawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -80,6 +82,13 @@ const BUG_REPORTS: &str = "com.android.shell/files/bugreports";
 /// Where the system downloads an update before it installs it.
 const UPDATES: &str = "/data/ota_package";
 
+/// Where a root tool keeps the modules it loads, and the ones it is to
+/// put in their place as the system next starts.
+const MODULES: [&str; 2] = ["/data/adb/modules", "/data/adb/modules_update"];
+
+/// The folder that holds the second system.
+const SYSTEMS: &str = "/data/skyward";
+
 /// The folder on the cache partition the recovery's logs are kept in, and
 /// the most of each one kept while the partition is made afresh, as
 /// Android's own recovery keeps them.
@@ -111,6 +120,18 @@ pub enum Step {
     Logs,
     /// The updates the system downloaded.
     Updates,
+    /// The modules a root tool loads as the system starts.
+    Modules,
+    /// The second system, in a reset that keeps the users' files and not
+    /// it.
+    Systems,
+    /// The apps and their data, in such a reset.
+    Apps,
+    /// The accounts, the settings and all else the system keeps, in such a
+    /// reset.
+    Settings,
+    /// What goes of shared storage in such a reset.
+    Storage,
 }
 
 impl Step {
@@ -189,7 +210,7 @@ pub fn factory_reset(reformat: Option<String>) -> Result<Plan, Stop> {
 /// as /metadata tells it: mounted already, or mounted read-only to tell. A
 /// /metadata that does not mount keeps track of no update to lose, and
 /// erasing makes it afresh.
-fn update_hold() -> Result<Option<Hold>> {
+pub fn update_hold() -> Result<Option<Hold>> {
     let Some(current) = skyward_vab::current_slot()? else { return Ok(None) };
     let at = Path::new(METADATA);
     if !mount::is_mount_point(at)? {
@@ -270,8 +291,8 @@ pub struct Parts {
 /// storage leaves the backups kept in it.
 pub fn parts(steps: Vec<Step>, logs: &[String], reformat: Option<String>, keep_backups: bool) -> Result<Parts, Stop> {
     assert!(
-        steps.iter().all(|s| !matches!(s, Step::Data | Step::Metadata)),
-        "the data partition and /metadata are erased whole only by a factory reset, not {steps:?}"
+        steps.iter().all(|s| !matches!(s, Step::Data | Step::Metadata | Step::Systems | Step::Apps | Step::Settings | Step::Storage)),
+        "what only a factory reset erases is not erased on its own: {steps:?}"
     );
     let cache = match steps.contains(&Step::Cache) {
         false => None,
@@ -321,16 +342,227 @@ impl Parts {
                 Step::Art => clear_files(&ART_CACHES.map(PathBuf::from), tell),
                 Step::Logs => users.logs(&self.logs).and_then(|folders| clear_files(&folders, tell)),
                 Step::Updates => clear_files(&[PathBuf::from(UPDATES)], tell),
+                Step::Modules => modules().and_then(|paths| clear(&paths, tell)),
                 Step::Cache => {
                     let cache = self.cache.as_ref().expect("the cache partition was found as the parts were");
                     remake_cache(cache, self.reformat.as_deref().unwrap_or(&cache.filesystem))
                 }
-                Step::Data | Step::Metadata => unreachable!("only a factory reset erases {step:?}"),
+                Step::Data | Step::Metadata | Step::Systems | Step::Apps | Step::Settings | Step::Storage => {
+                    unreachable!("only a factory reset erases {step:?}")
+                }
             };
             erased.map_err(failed(step))?;
         }
         Ok(())
     }
+}
+
+/// The modules a root tool keeps, each by its full path: what erasing them
+/// deletes, the tool itself staying.
+fn modules() -> Result<Vec<PathBuf>> {
+    let mut out = Vec::new();
+    for folder in MODULES {
+        out.extend(folder_contents(Path::new(folder))?);
+    }
+    Ok(out)
+}
+
+/// A factory reset that keeps the users' files, once it is known that it
+/// can start.
+pub struct Reset {
+    keeps: Keeps,
+    /// A second system is installed, and with `keep_systems` it stays.
+    second: bool,
+    keep_systems: bool,
+    cache: Option<Entry>,
+}
+
+/// Find what a factory reset that keeps `keeps` of the owner's internal
+/// storage erases; with `keep_systems`, a second system stays too. An
+/// update the system has still to finish holds it back, as it holds back
+/// one that erases everything: what the update wrote is in the data
+/// partition.
+pub fn reset(keeps: Keeps, keep_systems: bool) -> Result<Reset, Stop> {
+    let found = (|| -> Result<Result<Reset, Refusal>> {
+        if let Some(hold) = update_hold()? {
+            return Ok(Err(Refusal::Update(hold)));
+        }
+        // A /metadata that does not mount keeps track of no second system.
+        let second = match mount::is_mount_point(Path::new(METADATA))? {
+            true => {
+                let state = skyward_systems::install::state()?;
+                state.system.is_some() || state.store.is_some()
+            }
+            false => false,
+        };
+        Ok(Ok(Reset { keeps, second, keep_systems, cache: cache()? }))
+    })();
+    match found {
+        Ok(Ok(reset)) => Ok(reset),
+        Ok(Err(refusal)) => Err(Stop::Refused(refusal)),
+        Err(e) => Err(Stop::Failed(Step::Apps, e)),
+    }
+}
+
+impl Reset {
+    /// The parts, in the order they are erased.
+    pub fn steps(&self) -> Vec<Step> {
+        let systems = (self.second && !self.keep_systems).then_some(Step::Systems);
+        let cache = self.cache.as_ref().map(|_| Step::Cache);
+        systems.into_iter().chain([Step::Apps, Step::Settings, Step::Storage]).chain(cache).collect()
+    }
+
+    /// Erase each part, telling `tell` of each as it begins and how far it
+    /// has come. The owner's files have to be open: what goes of shared
+    /// storage is told from what stays by its names, and whoever opened
+    /// them knows the screen lock the system asks for afterwards. Before
+    /// the first file goes, misc is told to bring the phone back here
+    /// until every part is through, so a reset cut off part way is gone on
+    /// with, not started from by a system that finds half its files.
+    pub fn carry_out(self, tell: &mut dyn FnMut(Event)) -> Result<(), Stop> {
+        let closed = |e: anyhow::Error| Stop::Closed(format!("{e:#}"));
+        let root = Path::new(DATA);
+        if !mount::is_mount_point(root).map_err(closed)? {
+            let opening = crate::decrypt::with_data_keys(data::open_without_credential).map_err(Stop::Closed)?;
+            tell(Event::Opened(opening));
+        }
+        let storage = Path::new(data::SHARED_STORAGE);
+        if !skyward_crypto::fscrypt::unlocked(&storage.join(reset::OWNER)).map_err(closed)? {
+            return Err(Stop::Locked(vec![0]));
+        }
+        let first = self.steps()[0];
+        let misc = bcb::misc();
+        bcb::write(&misc, &bcb::reset(self.keeps, self.keep_systems)).map_err(failed(first))?;
+        if self.second && !self.keep_systems {
+            tell(Event::At(Step::Systems));
+            skyward_systems::install::remove().map_err(failed(Step::Systems))?;
+        }
+        tell(Event::At(Step::Apps));
+        let sorted = reset::sorted(root, self.second && self.keep_systems).map_err(failed(Step::Apps))?;
+        clear(&sorted.apps, tell).map_err(failed(Step::Apps))?;
+        tell(Event::At(Step::Settings));
+        let locks = Path::new(skyward_crypto::locksettings::DATABASE);
+        if locks.exists() {
+            skyward_crypto::locksettings::forget_others(locks, 0).map_err(failed(Step::Settings))?;
+        }
+        let keys = Path::new(skyward_crypto::keystore2::DATABASE);
+        if keys.exists() {
+            skyward_crypto::keystore2::forget_all_but_lock(keys, 0).map_err(failed(Step::Settings))?;
+        }
+        clear(&sorted.settings, tell).map_err(failed(Step::Settings))?;
+        tell(Event::At(Step::Storage));
+        reset::storage(storage, self.keeps).and_then(|paths| clear(&paths, tell)).map_err(failed(Step::Storage))?;
+        if let Some(cache) = &self.cache {
+            tell(Event::At(Step::Cache));
+            remake_cache(cache, &cache.filesystem).map_err(failed(Step::Cache))?;
+        }
+        bcb::clear(&misc).map_err(failed(*self.steps().last().expect("a reset has parts")))
+    }
+}
+
+/// What the wipe pages are told of the data partition as it is found.
+pub enum Found {
+    /// How much a part takes.
+    Size(Step, u64),
+    /// The users besides the owner.
+    Others(Vec<u32>),
+    /// Whether a root tool keeps modules.
+    Modules(bool),
+}
+
+/// Measuring what each part of the data partition takes, on a thread of
+/// its own: walking all a user keeps takes a while.
+pub struct Measurer {
+    worker: Worker<Found>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Measurer {
+    /// Measure the parts of a data partition that is open; `logs` are the
+    /// phone's own log folders in it. What is found comes back as events,
+    /// the parts quick to measure first.
+    pub fn start(logs: &[String]) -> Result<Measurer> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let (asked, logs) = (stop.clone(), logs.iter().map(PathBuf::from).collect::<Vec<_>>());
+        let worker = Worker::start("measurer", move |teller| {
+            let measured = measure(&logs, &asked, &mut |found| {
+                teller.tell(found);
+            });
+            if let Err(e) = measured
+                && !e.is::<skyward_files::Cancelled>()
+            {
+                skyward_sys::kmsg(&format!("the data partition was not measured through: {e:#}")).expect("the kernel log takes a line");
+            }
+        })?;
+        Ok(Measurer { worker, stop })
+    }
+
+    /// Readable while events wait.
+    pub fn fd(&self) -> RawFd {
+        self.worker.fd()
+    }
+
+    /// The events since the last call.
+    pub fn events(&self) -> Vec<Found> {
+        self.worker.events()
+    }
+
+    /// Whether everything is measured, or measuring stopped.
+    pub fn ended(&self) -> bool {
+        self.worker.ended()
+    }
+
+    /// Stop measuring and wait for the thread to let go of the partition.
+    pub fn stop(self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Measure each part of the data partition the wipe pages tell the size
+/// of. The parts found only by name in users' own files are measured once
+/// those files are open.
+fn measure(logs: &[PathBuf], stop: &AtomicBool, tell: &mut dyn FnMut(Found)) -> Result<()> {
+    let root = Path::new(DATA);
+    if !mount::is_mount_point(root)? {
+        return Ok(());
+    }
+    tell(Found::Size(Step::Data, used(root)?));
+    tell(Found::Modules(!modules()?.is_empty()));
+    tell(Found::Others(reset::other_users(root)?));
+    let mut size = |step: Step, paths: &[PathBuf]| -> Result<()> {
+        tell(Found::Size(step, skyward_files::size(paths, stop)?));
+        Ok(())
+    };
+    let users = Users::of_the_phone();
+    let folders = |all: &[&str]| all.iter().map(PathBuf::from).collect::<Vec<_>>();
+    let modules = modules()?;
+    size(Step::Modules, &modules)?;
+    size(Step::Updates, &[PathBuf::from(UPDATES)])?;
+    size(Step::Logs, &users.logs(logs)?)?;
+    size(Step::SystemCaches, &folders(&SYSTEM_CACHES))?;
+    size(Step::Art, &folders(&ART_CACHES))?;
+    size(Step::Systems, &[PathBuf::from(SYSTEMS)])?;
+    if users.locked()?.is_empty() {
+        size(Step::AppCaches, &users.app_caches()?)?;
+        size(Step::AppData, &users.app_data()?.0)?;
+    }
+    if skyward_crypto::fscrypt::unlocked(&users.storage(0))? {
+        size(Step::Storage, &reset::storage(&users.storage, Keeps::Storage)?)?;
+    }
+    size(Step::Media, &shared_storage(&users.storage, false)?)?;
+    let sorted = reset::sorted(root, true)?;
+    size(Step::Settings, &sorted.settings)?;
+    size(Step::Apps, &sorted.apps)
+}
+
+/// The bytes in use on the filesystem mounted at `at`.
+fn used(at: &Path) -> Result<u64> {
+    let path = path_cstr(at)?;
+    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(path.as_ptr(), &mut stat) } != 0 {
+        return Err(std::io::Error::last_os_error()).with_context(|| format!("measure {}", at.display()));
+    }
+    Ok((stat.f_blocks - stat.f_bfree) * stat.f_frsize)
 }
 
 /// Where the data partition keeps each user's apps' data and shared
@@ -608,8 +840,9 @@ fn clear_files(folders: &[PathBuf], tell: &mut dyn FnMut(Event)) -> Result<()> {
     told(tell, |cancel, progress| skyward_files::delete_files(folders, cancel, progress))
 }
 
-/// Do `work`, telling `tell` how far it has come at most every
-/// [`PROGRESS_EVERY`], and once more as it ends.
+/// Do `work`, telling `tell` how much it is to delete as it starts, how
+/// far it has come at most every [`PROGRESS_EVERY`], and once more as it
+/// ends.
 fn told(
     tell: &mut dyn FnMut(Event),
     work: impl FnOnce(&AtomicBool, &mut dyn FnMut(skyward_files::Progress)) -> Result<()>,
@@ -617,6 +850,9 @@ fn told(
     let mut since = Instant::now() - PROGRESS_EVERY;
     let mut last = None;
     let done = work(&AtomicBool::new(false), &mut |p| {
+        if last.is_none() {
+            tell(Event::Size(p.total_bytes));
+        }
         last = Some((p.entries, p.total_entries));
         if since.elapsed() >= PROGRESS_EVERY {
             since = Instant::now();
@@ -763,6 +999,8 @@ fn read_logs(device: &Path, at: &Path) -> Result<Option<(Look, Vec<Log>)>> {
 /// What erasing tells the screen.
 pub enum Event {
     At(Step),
+    /// How many bytes the part under way is deleting.
+    Size(u64),
     /// How far the part under way has come: entries done, of how many.
     Progress(u64, u64),
     /// Erasing opened the data partition, as far as it opens without any

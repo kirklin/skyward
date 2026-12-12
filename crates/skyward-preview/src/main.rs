@@ -16,7 +16,7 @@ use skyward_systems::{Named, Other, Overview, Who};
 use skyward_ui::app::{
     Action, Adding, App, Asked, BackupAt, BackupEnd, BackupEntry, BackupField, BackupJob, BackupRefusal, Choice, Clip, Damage, Data, DownloadEnd,
     DownloadJob, EraseStop, Field, FileKind, FileOp, FileRow, FileTask, FolderRefused, FsAction, FsRow, Have, Held, Install, ItemEnd, JobEnd,
-    Key, Keys, LeftOut, LeftOutWhy, LogSources, Missing, MountFailure, MountRow, Naming, Part, PartKind, PartStop, Pick, Place, Region, Screen,
+    Keep, Key, Keys, LeftOut, LeftOutWhy, LogSources, Missing, MountFailure, MountRow, Naming, Part, PartKind, PartStop, Pick, Place, Region, Screen,
     SkywardEnd, SkywardJob, SkywardStage, Source, State,
     SystemChoice, SystemsWork, Target, TermEnd, Touch, UsbDrive, UsbLink, SCREEN_OFF, TARGETS, listed,
 };
@@ -126,6 +126,30 @@ fn two_systems() -> Overview {
         changed: false,
         held: skyward_systems::Held::Recorded,
     }
+}
+
+/// The data partition as the wipe pages measure one in use: what each part
+/// takes, a second user, and a root tool's modules.
+fn measured(app: &mut App) {
+    for (part, bytes) in [
+        (Part::Data, 187_400_000_000),
+        (Part::Modules, 48_300_000),
+        (Part::Updates, 0),
+        (Part::Logs, 212_000_000),
+        (Part::SystemCaches, 96_400_000),
+        (Part::Art, 1_870_000_000),
+        (Part::Systems, 32_000_000_000),
+        (Part::AppCaches, 6_210_000_000),
+        (Part::AppData, 52_700_000_000),
+        (Part::Storage, 67_300_000_000),
+        (Part::Media, 68_100_000_000),
+        (Part::Settings, 2_840_000_000),
+        (Part::Apps, 71_300_000_000),
+    ] {
+        app.wipe_measured(part, bytes);
+    }
+    app.wipe_others(vec![10]);
+    app.wipe_modules(true);
 }
 
 /// File name, page, dark theme, readings, where the data partition stands,
@@ -619,7 +643,7 @@ fn main() -> Result<()> {
     let adding = |app: &mut App, name: &str, security: Security, field: Field, choosing: bool| {
         app.state.adding = Some(Adding { name: name.into(), security, field, choosing });
     };
-    let pages: [PageShot; 226] = [
+    let pages: [PageShot; 236] = [
         ("11-install-light-locked", Screen::Install, false, &|app| {
             app.state.data = Data::Locked { user: 0, keys: Keys::Digits, checking: false };
         }),
@@ -1370,12 +1394,91 @@ fn main() -> Result<()> {
         ("90-decrypt-dark-failed", Screen::Decrypt, true, &|app| {
             app.data_failed("android.hardware.security.keymint.IKeyMintDevice/default is not running".into())
         }),
-        ("91-wipe-light-all", Screen::Wipe, false, &|app| app.state.wipe[0] = true),
+        ("91-wipe-light-measured", Screen::Wipe, false, &|app| {
+            measured(app);
+            app.state.cache_partition = true;
+            app.state.wipe = [false, false, true, true, true, true, false, false, false];
+        }),
         ("91-wipe-light-backups-second-system", Screen::Wipe, false, &|app| {
             app.state.dual_boot = true;
             app.set_systems(Ok(two_systems()));
             app.set_backups(backups.clone());
-            app.state.wipe[2] = true;
+            measured(app);
+            app.state.wipe[1] = true;
+        }),
+        ("280-reset-light", Screen::FactoryReset, false, &|app| {
+            app.state.dual_boot = true;
+            app.set_systems(Ok(two_systems()));
+            app.set_backups(backups.clone());
+            measured(app);
+        }),
+        ("281-reset-dark-keep-storage", Screen::FactoryReset, true, &|app| {
+            app.state.dual_boot = true;
+            app.set_systems(Ok(two_systems()));
+            app.set_backups(backups.clone());
+            measured(app);
+            app.state.cache_partition = true;
+            app.state.reset_keep = Some(Keep::Storage);
+        }),
+        ("282-reset-light-keep-backups", Screen::FactoryReset, false, &|app| {
+            app.state.dual_boot = true;
+            app.set_systems(Ok(two_systems()));
+            app.set_backups(backups.clone());
+            measured(app);
+            app.state.reset_keep = Some(Keep::Backups);
+            app.state.keep_systems = false;
+        }),
+        ("283-reset-dark-keep-nothing", Screen::FactoryReset, true, &|app| {
+            app.state.dual_boot = true;
+            app.set_systems(Ok(two_systems()));
+            app.set_backups(backups.clone());
+            measured(app);
+            app.state.cache_partition = true;
+            app.state.reset_keep = Some(Keep::Nothing);
+        }),
+        ("284-reset-light-needs-decrypt", Screen::FactoryReset, false, &|app| {
+            app.state.data = Data::Locked { user: 0, keys: Keys::Pattern, checking: false };
+            app.wipe_measured(Part::Data, 187_400_000_000);
+            app.state.reset_keep = Some(Keep::Storage);
+        }),
+        ("285-reset-dark-unfinished", Screen::FactoryReset, true, &|app| {
+            app.state.data = Data::Locked { user: 0, keys: Keys::Digits, checking: false };
+            app.reset_cut_off(Keep::Backups, true);
+        }),
+        ("286-reset-light-held", Screen::FactoryReset, false, &|app| {
+            measured(app);
+            app.reset_held(Some(Hold::Merging));
+            app.state.reset_keep = Some(Keep::Storage);
+        }),
+        ("287-erase-light-keeping", Screen::Erase, false, &|app| {
+            app.reset_started(Keep::Storage, true, false, vec![Part::Apps, Part::Settings, Part::Storage, Part::Cache]);
+            app.erase_size(71_300_000_000);
+            app.erase_at(Part::Settings);
+            app.erase_size(2_840_000_000);
+            app.erase_progress(18_204, 61_377);
+        }),
+        ("288-erase-dark-kept", Screen::Erase, true, &|app| {
+            app.state.dual_boot = true;
+            app.set_systems(Ok(two_systems()));
+            app.reset_started(Keep::Storage, true, false, vec![Part::Apps, Part::Settings, Part::Storage]);
+            app.erase_size(71_300_000_000);
+            app.erase_at(Part::Settings);
+            app.erase_size(2_840_000_000);
+            app.erase_at(Part::Storage);
+            app.erase_size(9_120_000_000);
+            app.erase_ended(Ok(()), 0);
+        }),
+        ("289-erase-light-kept-asked", Screen::Erase, false, &|app| {
+            app.set_asked(reset_asked());
+            app.set_backups(backups.clone());
+            app.reset_started(Keep::Backups, false, true, vec![Part::Systems, Part::Apps, Part::Settings, Part::Storage, Part::Cache]);
+            app.erase_at(Part::Apps);
+            app.erase_size(71_300_000_000);
+            app.erase_at(Part::Settings);
+            app.erase_size(2_840_000_000);
+            app.erase_at(Part::Storage);
+            app.erase_size(43_500_000_000);
+            app.erase_ended(Ok(()), 0);
         }),
         ("91-home-light-missing", Screen::Home, false, &|app| {
             app.started_without(Missing::Vibration);
@@ -1384,7 +1487,7 @@ fn main() -> Result<()> {
         ("92-wipe-dark-parts-cache", Screen::Wipe, true, &|app| {
             app.state.cache_partition = true;
             app.state.phone_logs = 7;
-            app.state.wipe = [false, false, true, true, true, false, true, false, true];
+            app.state.wipe = [false, true, false, true, true, false, true, false, true];
         }),
         ("93-erase-light-media", Screen::Erase, false, &|app| {
             app.erase_started(false, false, vec![Part::Media, Part::AppCaches, Part::SystemCaches, Part::Logs]);

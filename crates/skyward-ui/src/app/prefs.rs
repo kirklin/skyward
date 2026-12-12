@@ -37,6 +37,8 @@ pub enum Switch {
     SystemTimeZone,
     /// Leave the backups in internal storage when it is wiped.
     KeepBackups,
+    /// Leave the second system when a factory reset keeps files.
+    KeepSystems,
 }
 
 /// A log the logs page exports.

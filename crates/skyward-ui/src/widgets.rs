@@ -2236,6 +2236,19 @@ pub fn confirm(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, label: &str, dang
     Rect::new(x, top, w, h)
 }
 
+/// The swipe-to-confirm control while what it confirms cannot start yet:
+/// in the track's place and size, greyed, its knob at rest. Returns the
+/// track.
+pub fn confirm_waiting(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, label: &str) -> Rect {
+    let m = &t.m;
+    let w = (m.w as f32 - m.margin * 2.0).min(m.dp(420.0));
+    let (x, h) = ((m.w as f32 - w) / 2.0, m.dp(56.0));
+    c.fill_round_rect(x, top, w, h, h / 2.0, t.pal.badge);
+    c.text_center_in(&f.heading, label, x + w / 2.0 + h / 4.0, top + h / 2.0, m.row_title_px, t.pal.placeholder, w - h * 2.0);
+    c.fill_circle(x + h / 2.0, top + h / 2.0, (h - m.dp(8.0)) / 2.0, t.pal.switch_off);
+    Rect::new(x, top, w, h)
+}
+
 pub fn progress_bar(c: &mut Canvas, t: &Theme, x: f32, y: f32, w: f32, value: f32) {
     let m = &t.m;
     let h = m.dp(6.0);

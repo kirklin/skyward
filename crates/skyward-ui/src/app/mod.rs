@@ -32,7 +32,7 @@ use skyward_net::release::{Release, Unanswered};
 use skyward_net::saved::{Saved, SavedNetworks, SSID_MAX};
 use skyward_net::supplicant::Security;
 use skyward_net::wlan::{Joined, Network, Power, Stage as Joining, Traffic, Wlan};
-use skyward_systems::{Overview, Who};
+use skyward_systems::{Other, Overview, Who};
 use skyward_vab::{BootSlots, Hold, Slot, SnapshotState, Standing};
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -97,6 +97,9 @@ pub enum Screen {
     Settings,
     Reboot,
     Wipe,
+    /// A factory reset: what it leaves of internal storage, what it erases
+    /// and what stays.
+    FactoryReset,
     /// Mounting and unmounting the slot's partitions.
     Mount,
     Install,
@@ -229,7 +232,7 @@ pub enum Confirm {
     Restore,
     /// Start next from the slot chosen on the slot page.
     Slot,
-    /// Erase all user data, as the system offered when it could not start.
+    /// Carry out the factory reset its page has set.
     FactoryReset,
     /// Delete the entry the file page shows.
     DeleteEntry,
@@ -275,6 +278,8 @@ pub enum Action {
     RebootTarget(usize),
     /// Choose or leave out what the wipe page erases.
     WipeItem(Wipe),
+    /// Choose what a factory reset leaves of internal storage.
+    ResetKeep(Keep),
     /// A slider's track: touching or dragging it sets the slider's level.
     Slider(Slider),
     /// Mount or unmount the mount page's partition at this index.
@@ -577,13 +582,18 @@ pub enum Effect {
     /// recovery runs from the slot's partitions, then show its pages with
     /// [`App::enter_recovery`].
     EnterRecovery,
-    /// Erase all user data, as a factory reset does, telling how it goes
-    /// with [`App::erase_at`] and [`App::erase_ended`].
-    FactoryReset,
-    /// Erase what the wipe page has chosen, [`Wipe::All`] as a factory
-    /// reset does, telling how it goes with [`App::erase_at`],
-    /// [`App::erase_progress`] and [`App::erase_ended`].
+    /// Carry out a factory reset that leaves `keep` of internal storage
+    /// and, with `systems`, the second system, telling how it goes with
+    /// [`App::erase_at`] and [`App::erase_ended`].
+    FactoryReset { keep: Keep, systems: bool },
+    /// Erase what the wipe page has chosen, telling how it goes with
+    /// [`App::erase_at`], [`App::erase_progress`] and [`App::erase_ended`].
     Wipe(Vec<Wipe>),
+    /// Measure what each part of the data partition takes and tell which
+    /// update holds a factory reset back, with [`App::wipe_measured`],
+    /// [`App::wipe_others`], [`App::wipe_modules`] and
+    /// [`App::reset_held`].
+    MeasureWipe,
     /// Install the update held for the user to agree to.
     Install,
     /// Forget what the system asked of the recovery, so that the next start

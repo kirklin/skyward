@@ -27,6 +27,17 @@ pub fn current_protector(database: &Path, user: u32) -> Result<Option<String>> {
     Ok((id != NO_PROTECTOR).then(|| crate::user::protector_name(id)))
 }
 
+/// Forget all the lock settings keep for every user but `kept`, as the
+/// phone forgets a user it removes. A user the system makes later under a
+/// number one of them had then starts with no lock of the one before.
+pub fn forget_others(database: &Path, kept: u32) -> Result<()> {
+    let db = rusqlite::Connection::open_with_flags(database, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
+        .with_context(|| format!("open {}", database.display()))?;
+    db.execute("DELETE FROM locksettings WHERE user != ?1", (kept,))
+        .with_context(|| format!("forget the other users in {}", database.display()))?;
+    Ok(())
+}
+
 /// What the lock settings keep for `user` under `name`, where they keep
 /// anything. The database is opened as it lies, without being written to
 /// or waiting on anyone, since the phone it belongs to is not running; it
@@ -82,6 +93,25 @@ mod tests {
         let at = scratch("none", &[("sp-handle", 0, Some("0")), ("sp-handle", 10, None)]);
         assert_eq!(current_protector(&at, 0).unwrap(), None);
         assert_eq!(current_protector(&at, 10).unwrap(), None, "a row holding nothing");
+        std::fs::remove_file(&at).unwrap();
+    }
+
+    #[test]
+    fn forgetting_the_other_users_leaves_all_the_one_kept_has() {
+        let at = scratch("forget", &[
+            ("sp-handle", 0, Some("623346955855960006")),
+            ("lockscreen.password_type", 0, Some("65536")),
+            ("sp-handle", 999, Some("-1")),
+            ("serial-number", 999, Some("10")),
+            ("sp-handle", 10, Some("7")),
+        ]);
+        forget_others(&at, 0).unwrap();
+        assert_eq!(current_protector(&at, 0).unwrap().as_deref(), Some("08a692c0f39d97c6"));
+        let db = rusqlite::Connection::open(&at).unwrap();
+        let left: Vec<(String, u32)> =
+            db.prepare("SELECT name, user FROM locksettings ORDER BY _id").unwrap().query_map((), |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect();
+        assert_eq!(left, [("sp-handle".to_string(), 0), ("lockscreen.password_type".to_string(), 0)]);
+        assert!(forget_others(Path::new("/nowhere/locksettings.db"), 0).is_err(), "a database that is not there is not made");
         std::fs::remove_file(&at).unwrap();
     }
 

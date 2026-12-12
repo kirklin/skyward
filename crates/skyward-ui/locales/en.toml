@@ -232,6 +232,12 @@ system_caches = "System caches"
 art = "ART cache"
 logs = "Logs"
 updates = "Downloaded updates"
+modules = "Root modules"
+systems = "Second system"
+apps = "Apps and app data"
+settings = "Accounts, settings and system data"
+storage = "App files in internal storage"
+storage_rest = "Internal storage, except backups"
 
 # The part that wiping failed on.
 [wipe.failed]
@@ -245,6 +251,11 @@ system_caches = "Couldn't wipe system caches."
 art = "Couldn't wipe the ART cache."
 logs = "Couldn't wipe the logs."
 updates = "Couldn't wipe the downloaded updates."
+modules = "Couldn't wipe the root modules."
+systems = "Couldn't remove the second system."
+apps = "Couldn't wipe apps and app data."
+settings = "Couldn't wipe accounts, settings and system data."
+storage = "Couldn't wipe internal storage."
 
 # Why wiping did not start or stopped short.
 [wipe.stopped]
@@ -647,6 +658,9 @@ back_up = "Slide to back up"
 restore = "Slide to restore"
 switch = "Slide to switch"
 factory_reset = "Slide to factory reset"
+reset_keeping_storage = "Slide to reset, keeping storage"
+reset_keeping_backups = "Slide to reset, keeping backups"
+reset_all = "Slide to wipe all data"
 delete = "Slide to delete"
 install_and_wipe = "Slide to install and wipe"
 merge = "Slide to merge"
@@ -1024,19 +1038,22 @@ not_wiped = "Not wiped"
 incomplete = "Wipe incomplete"
 keep_power = "Don't power off until it's wiped."
 reset = "Factory reset"
-all = "All data"
-# All that the cache partition holds.
-everything = "Everything"
-stays = "The system and installed updates stay. The phone has to be set up again afterwards."
-second_system = "The second system, {name}, is kept on the data partition and is removed too."
+# Under the row that opens the factory reset page.
+reset_sub = "Wipes apps, accounts and settings; internal storage can be kept"
+# The parts wiped one by one, and the parts that only free up space.
+single = "Wipe separately"
+free_space = "Free up space"
+frees_note = "Nothing under Free up space is personal data. The system and apps make it again as they need it."
+# A part that is wiped, and the `size` it took.
+wiped_size = "Wiped {size}"
 # The switch under internal storage, where it holds backups.
 keep_backups = "Keep backups"
 note = "Wiping app data or app caches needs the data partition decrypted first. What is wiped can't be brought back."
 
-# What a factory reset takes of the `n` backups in internal storage.
-[wipe.backups_go]
-one = "{n} backup in internal storage ({size}) is wiped too. To keep it, copy Skyward/backups to a computer or a USB drive first."
-other = "{n} backups in internal storage ({size}) are wiped too. To keep them, copy Skyward/backups to a computer or a USB drive first."
+# The `n` parts chosen on the wipe page, and the `size` they take.
+[wipe.chosen]
+one = "{n} item chosen, {size}"
+other = "{n} items chosen, {size}"
 
 # Under the switch that keeps them: the `n` backups in internal storage.
 [wipe.backups_kept]
@@ -1053,6 +1070,7 @@ system_caches = "/data/system/package_cache, /data/resource-cache and /data/cach
 art = "/data/dalvik-cache, /data/misc/apexdata/com.android.art/dalvik-cache and /data/ota, compiled again at the next start, which then takes longer"
 logs = "System logs and crash records, such as /data/tombstones, /data/anr, /data/system/dropbox and /data/misc/logd, each user's bug reports"
 updates = "System update packages in /data/ota_package"
+modules = "Every module in /data/adb/modules. Root itself stays"
 cache = "Formats the cache partition, keeping the logs in its recovery folder"
 
 # The same, on a phone that keeps `n` log folders of its own.
@@ -1087,6 +1105,7 @@ backup = "backup"
 restore = "restore"
 mount = "mount umount"
 wipe = "wipe format"
+factory_reset = "reset factory"
 advanced = "advanced"
 files = "files file"
 terminal = "terminal shell"
@@ -1599,6 +1618,8 @@ open_data_first = "Open the data partition in Decrypt first"
 install_unfinished = "The last install hasn't ended. Try again shortly"
 choose_logs = "Choose the logs to export"
 choose_wipe = "Choose what to wipe"
+choose_reset = "Choose what to keep of internal storage"
+reset_held = "A system update isn't finished, so the phone can't be reset yet"
 choose_backup = "Choose what to back up"
 choose_restore = "Choose what to restore"
 decrypt_to_back_up = "Decrypt before backing up the data partition or internal storage"
@@ -1738,10 +1759,41 @@ made_anew = "The data partition is made anew at the next start, which then takes
 # The system could not start Android, and asks whether to wipe all data.
 [cant_start]
 title = "Can't start the system"
-what = "The system couldn't start, and this phone's data may be damaged. If every start ends on this page, a factory reset may help, though it wipes all of this phone's data."
+what = "The system couldn't start, and this phone's data may be damaged. If every start ends on this page, a factory reset may help."
 starts_again = "Starts the system again"
 wipes_nothing = "Wipes nothing"
 cant_undo = "Data a factory reset wipes can't be brought back."
+
+# The factory reset page: what to keep of internal storage, what the reset
+# wipes and what it keeps.
+[reset]
+keep_storage = "Keep everything"
+keep_storage_sub = "Photos, videos, downloads and files stay. Files apps keep there go with the apps"
+keep_backups = "Keep only Skyward backups"
+keep_backups_sub = "Everything outside Skyward/backups is wiped"
+keep_nothing = "Keep nothing"
+keep_nothing_sub = "Wipes the whole data partition and changes its encryption key"
+keep_systems = "Keep the second system"
+unfinished = "The last factory reset didn't finish. Decrypt and carry on with the same choice, or choose Keep nothing."
+needs_decrypt = "Keeping internal storage needs the data partition decrypted first."
+wipes = "To be wiped"
+keeps = "To be kept"
+kept = "Kept"
+others = "Other users"
+others_sub = "All data of users such as Second space and dual apps"
+modules_sub = "Root itself stays"
+apps_sub = "/data/app, /data/data, /data/user, /data/user_de"
+settings_sub = "System data such as /data/system and /data/misc, except the screen lock"
+storage_sub = "Android/data, Android/media, Android/obb"
+files_sub = "Photos, videos and files in /sdcard"
+data_sub = "Apps, accounts, settings and internal storage"
+metadata_sub = "The data partition's encryption key"
+backups = "Skyward backups"
+lock = "Screen lock"
+lock_sub = "Same as now. The system asks for it once after it starts"
+system = "The system and installed updates"
+same_key = "This reset doesn't change the encryption key. Before selling or giving the phone away, choose Keep nothing."
+after_keeping = "The system sets itself up as on its first start. The screen lock is the same as before, and the system asks for it once after it starts."
 
 # Something the system asked of the recovery that it does not do.
 [unhandled]

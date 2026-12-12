@@ -185,6 +185,32 @@ fn measure(paths: &[PathBuf], one_filesystem: bool) -> Result<(u64, u64)> {
     Ok(sum)
 }
 
+/// The bytes the files of `paths` hold, folders whole, for telling how much
+/// room they take: a path that is not there holds none. Stopped once
+/// `cancel` is set, the walk ends as [`Cancelled`].
+pub fn size(paths: &[PathBuf], cancel: &AtomicBool) -> Result<u64> {
+    fn walk(path: &Path, cancel: &AtomicBool, sum: &mut u64) -> Result<()> {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Cancelled.into());
+        }
+        let Some(meta) = looked_at(path)? else { return Ok(()) };
+        if meta.is_file() {
+            *sum += meta.len();
+        } else if meta.is_dir() {
+            for entry in fs::read_dir(path).with_context(|| format!("read {}", path.display()))? {
+                let entry = entry.with_context(|| format!("read {}", path.display()))?;
+                walk(&entry.path(), cancel, sum)?;
+            }
+        }
+        Ok(())
+    }
+    let mut sum = 0;
+    for path in paths {
+        walk(path, cancel, &mut sum)?;
+    }
+    Ok(sum)
+}
+
 /// The names that are taken: where entries of `sources` would go in the
 /// folder `into` and an entry of that name is already there.
 pub fn clashes(sources: &[PathBuf], into: &Path) -> Result<Vec<PathBuf>> {

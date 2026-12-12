@@ -373,6 +373,11 @@ pub fn part(l: Lang, p: Part) -> &'static str {
         Part::Art => texts::wipe::part::ART,
         Part::Logs => texts::wipe::part::LOGS,
         Part::Updates => texts::wipe::part::UPDATES,
+        Part::Modules => texts::wipe::part::MODULES,
+        Part::Systems => texts::wipe::part::SYSTEMS,
+        Part::Apps => texts::wipe::part::APPS,
+        Part::Settings => texts::wipe::part::SETTINGS,
+        Part::Storage => texts::wipe::part::STORAGE,
     })
 }
 
@@ -452,6 +457,11 @@ pub fn erase_stop(l: Lang, s: &EraseStop) -> (String, Option<String>) {
                 Part::Art => failed::ART,
                 Part::Logs => failed::LOGS,
                 Part::Updates => failed::UPDATES,
+                Part::Modules => failed::MODULES,
+                Part::Systems => failed::SYSTEMS,
+                Part::Apps => failed::APPS,
+                Part::Settings => failed::SETTINGS,
+                Part::Storage => failed::STORAGE,
             });
             (what, Some(why.clone()))
         }

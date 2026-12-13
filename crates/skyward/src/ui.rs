@@ -59,6 +59,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// program behind the new one has to start and get ready first.
 const USB_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// How long the port may stop reaching the computer before it is set up
+/// again, where it had reached it before.
+const PORT_REUP_AFTER: Duration = Duration::from_secs(5);
+
 /// How long the page shows that the work the system asked for is done
 /// before the phone starts the system or powers off.
 const LEAVE_AFTER_MS: u64 = 1500;
@@ -1291,6 +1295,10 @@ struct Pages<'a> {
     started: Instant,
     /// Whether the wait for a touch panel to come up is over.
     touch_known: bool,
+    /// Whether the port has reached a computer since it was last set up.
+    port_reached: bool,
+    /// When the port last stopped reaching the computer.
+    port_gone_at: Option<Instant>,
     /// adbd and fastbootd ask over it to go over to fastboot and back.
     control: Option<Control>,
     /// The vibration motor and the backlight, where each opened.
@@ -1650,6 +1658,8 @@ impl<'a> Pages<'a> {
             wlan: None,
             named: Vec::new(),
             scanned_at: Instant::now(),
+            port_reached: false,
+            port_gone_at: None,
             checker: None,
             downloader: None,
             skyward_checker: None,
@@ -1868,6 +1878,7 @@ impl<'a> Pages<'a> {
         self.decrypt_told(now)?;
         self.shell_told()?;
         self.take_in(drive_told, now)?;
+        self.watch_port()?;
         self.offer_storage(now)
     }
 
@@ -1895,16 +1906,22 @@ impl<'a> Pages<'a> {
 
     /// One click of the motor, as strong as the settings say.
     fn click(&mut self) -> Result<()> {
-        if let Some(h) = &mut self.haptics {
-            h.click(self.app.state.vibration)?;
+        if let Some(h) = &mut self.haptics
+            && let Err(e) = h.click(self.app.state.vibration)
+        {
+            // A motor that does not take the click leaves the pages as they
+            // are: a driver refusing the effect is no reason to end them.
+            skyward_sys::kmsg(&format!("the motor did not take the click: {e:#}"))?;
         }
         Ok(())
     }
 
     /// The motor's ticks of the screen going off.
     fn ticks(&mut self) -> Result<()> {
-        if let Some(h) = &mut self.haptics {
-            h.ticks()?;
+        if let Some(h) = &mut self.haptics
+            && let Err(e) = h.ticks()
+        {
+            skyward_sys::kmsg(&format!("the motor did not take the ticks: {e:#}"))?;
         }
         Ok(())
     }
@@ -3500,6 +3517,45 @@ impl Pages<'_> {
         {
             skyward_sys::kmsg(&format!("the port did not go over to adb turned {}: {e:#}", if on { "on" } else { "off" }))?;
             self.app.report(&format!("{e:#}"), now);
+        }
+        Ok(())
+    }
+
+    /// Set the port up again where it reached a computer and then stopped:
+    /// a computer that lost it without the cable being pulled enumerates it
+    /// again only when init binds the gadget anew, through "none".
+    fn watch_port(&mut self) -> Result<()> {
+        if self.fastboot || self.sideloading {
+            self.port_gone_at = None;
+            return Ok(());
+        }
+        let rest = skyward_sys::usb::resting();
+        if rest == "none" {
+            self.port_gone_at = None;
+            return Ok(());
+        }
+        match usb_link()? {
+            UsbLink::Connected => {
+                self.port_reached = true;
+                self.port_gone_at = None;
+            }
+            _ => {
+                if !self.port_reached {
+                    return Ok(());
+                }
+                let since = *self.port_gone_at.get_or_insert(Instant::now());
+                if since.elapsed() < PORT_REUP_AFTER {
+                    return Ok(());
+                }
+                // One attempt for each loss: a cable that is out for real
+                // leaves the port down until it is put back.
+                self.port_reached = false;
+                self.port_gone_at = None;
+                match skyward_sys::usb::restart(rest, USB_TIMEOUT) {
+                    Ok(()) => skyward_sys::kmsg("the port was set up again after the computer lost it")?,
+                    Err(e) => skyward_sys::kmsg(&format!("the port was not set up again after the computer lost it: {e:#}"))?,
+                }
+            }
         }
         Ok(())
     }

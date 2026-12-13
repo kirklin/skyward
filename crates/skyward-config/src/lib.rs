@@ -234,6 +234,11 @@ pub struct Haptics {
     /// The file the driver says the motor's resonant frequency in, in
     /// tenths of a hertz whatever its label.
     pub resonance: String,
+    /// The motor's resonant frequency in hertz, for phones whose driver
+    /// gives it in no file the recovery can read, as the Cirrus Logic
+    /// CS40L26's calibration register does; `resonance` is not read then.
+    #[serde(default)]
+    pub frequency: Option<f32>,
     pub strength: Strength,
     /// Whether the strength goes into the samples made, each made that
     /// share of itself and played at the driver's full magnitude, on
@@ -241,6 +246,12 @@ pub struct Haptics {
     /// magnitude between none and the full one it is given.
     #[serde(default)]
     pub scale_samples: bool,
+    /// Whether the click is sent as the CS40L26 driver's composite
+    /// section array, the `click` waveform played at the slider's share
+    /// of its full drive, on phones whose driver ignores the magnitude a
+    /// kept waveform is given.
+    #[serde(default)]
+    pub composite: bool,
 }
 
 /// How strongly the click plays, each as a share of the most its waveform
@@ -580,6 +591,10 @@ impl DeviceConfig {
             ensure!(
                 0.0 < lightest && lightest < strongest && strongest <= 1.0,
                 "[haptics] strength: {lightest} and {strongest} are not shares rising from above 0 to at most 1"
+            );
+            ensure!(
+                !haptics.composite || haptics.click.is_some(),
+                "[haptics] composite: the CS40L26 composite needs the click waveform's number"
             );
         }
         if let Some(logd) = &cfg.logd {

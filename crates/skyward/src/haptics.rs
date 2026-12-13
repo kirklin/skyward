@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 const EV_FF: u16 = 0x15;
 const FF_PERIODIC: u16 = 0x51;
 const FF_CUSTOM: u16 = 0x5d;
+const FF_SINE: u16 = 0x5a;
 
 /// The ticks play at this share of the drive the driver gives samples at in
 /// full, whatever the slider says: the 17 Ultra's own system plays them at
@@ -36,6 +37,9 @@ pub struct Haptics {
     strength: Strength,
     /// Whether the driver is given the strength in the samples it plays.
     scale_samples: bool,
+    /// The motor's resonant frequency in hertz, which a sine fallback is
+    /// played at.
+    hz: f32,
     /// The click playing, by its slot and its count, until it is taken
     /// away; a click taken away early by the next is not taken away again.
     playing: Arc<Mutex<Option<(i16, u64)>>>,
@@ -44,6 +48,11 @@ pub struct Haptics {
 
 /// What a click is.
 enum Click {
+    /// A waveform the driver keeps, by its number, played through the
+    /// CS40L26 driver's composite section array at the slider's share of
+    /// its full drive, as the driver ignores the magnitude a kept waveform
+    /// is given.
+    Composite(i16),
     /// A waveform the driver keeps, by its number. The driver says how long
     /// it plays as it loads it.
     Kept(i16),
@@ -58,8 +67,18 @@ impl Haptics {
     /// only as it is played.
     pub fn open(cfg: &skyward_config::Haptics) -> Result<Haptics> {
         let (path, dev) = motor()?;
-        let hz = resonance(&cfg.resonance)?;
+        // A driver that gives its motor's resonance in no file the recovery
+        // can read, as the CS40L26's does behind a hex calibration register,
+        // leaves the configuration to say it.
+        let hz = match cfg.frequency {
+            Some(hz) => hz,
+            None => resonance(&cfg.resonance)?,
+        };
         let click = match cfg.click {
+            Some(id) if cfg.composite => {
+                eprintln!("haptics {}: clicks with waveform {id} at the slider's strength through the driver's composite, ticks made for a motor swinging at {hz} Hz", path.display());
+                Click::Composite(id)
+            }
             Some(id) => {
                 eprintln!("haptics {}: clicks with waveform {id}, ticks made for a motor swinging at {hz} Hz", path.display());
                 Click::Kept(id)
@@ -70,7 +89,7 @@ impl Haptics {
             }
         };
         let ticks = Click::Samples { data: ticks(hz), rate: TICKS_RATE };
-        Ok(Haptics { dev, click, ticks, strength: cfg.strength, scale_samples: cfg.scale_samples, playing: Arc::new(Mutex::new(None)), clicks: 0 })
+        Ok(Haptics { dev, click, ticks, strength: cfg.strength, scale_samples: cfg.scale_samples, hz, playing: Arc::new(Mutex::new(None)), clicks: 0 })
     }
 
     /// One short click at the strength the slider's `position` gives, after
@@ -93,7 +112,7 @@ impl Haptics {
             erase(&self.dev, slot).context("take away the click still playing")?;
         }
         let effect = if ticks { &self.ticks } else { &self.click };
-        let loaded = upload(&self.dev, effect, share, self.scale_samples).context("load the click")?;
+        let loaded = upload(&self.dev, effect, share, self.scale_samples, self.hz).context("load the click")?;
         play(&mut self.dev, loaded.slot).context("play the click")?;
         self.clicks += 1;
         let this = (loaded.slot, self.clicks);
@@ -178,16 +197,46 @@ struct Samples {
     data: *const i8,
 }
 
+/// How long a composite click is left playing before it is taken away, as
+/// long as the waveform the driver keeps that it names.
+const COMPOSITE_CLICK: Duration = Duration::from_millis(60);
+
+/// The CS40L26 driver's composite (`WT_TYPE_V6_COMPOSITE`) custom data: a
+/// header and then a section for each kept waveform, the sections packed
+/// three bytes to a DSP word with a zero byte leading each and big-endian
+/// within the word. A section names the kept waveform by `index` and plays
+/// it at `amplitude` of its full drive, once, then the 16-bit delay to the
+/// next effect.
+fn composite(sections: &[(u8, u8)]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(4 + sections.len() * 8);
+    // The header: padding, the sections' count, and the whole repeated.
+    bytes.extend_from_slice(&[0x00, 0x00, sections.len() as u8, 0x00]);
+    for &(amplitude, index) in sections {
+        // The section's amplitude, index, repeat and flags.
+        bytes.extend_from_slice(&[0x00, amplitude, index, 0x00]);
+        // The section's flags and its 16-bit delay to the next effect.
+        bytes.extend_from_slice(&[0x00, 0x00, 0x00, 0x00]);
+    }
+    bytes
+}
+
 /// Load `click` at `share` of its full strength as a custom periodic
 /// effect in a slot of its own. The driver drives the motor at the click's
 /// highest voltage times the magnitude; where it is given the strength in
 /// the samples it plays, `scale_samples`, they are made that share of
 /// themselves and the magnitude is the full one.
-fn upload(dev: &File, click: &Click, share: f32, scale_samples: bool) -> Result<Loaded> {
+fn upload(dev: &File, click: &Click, share: f32, scale_samples: bool, hz: f32) -> Result<Loaded> {
     let share = share.clamp(0.0, 1.0);
     // Kept until the driver has copied what the effect points to.
     let lighter = match click {
         Click::Samples { data, .. } if scale_samples => Some(scaled(data, share)),
+        _ => None,
+    };
+    // The CS40L26 driver's composite section array, the click's waveform
+    // played at the slider's share of its full drive; the driver reads the
+    // strength here, not from the magnitude.
+    let mut composite = match click {
+        Click::Composite(id) => Some(composite(&[((share * 100.0).round().clamp(0.0, 100.0) as u8, *id as u8)])),
         _ => None,
     };
     // The driver tells the two kinds apart by the length in bytes of what
@@ -197,16 +246,22 @@ fn upload(dev: &File, click: &Click, share: f32, scale_samples: bool) -> Result<
     // it plays into the other two, in whole seconds and then milliseconds.
     let mut kept: [i16; 3] = [0; 3];
     let mut samples = Samples { index: 0, length: 0, rate: RATE, data: std::ptr::null() };
+    // The length the driver is given, in bytes where it reads them as they
+    // are and in 16-bit words where it copies twice as many.
     let (len, data) = match click {
+        Click::Composite(_) => {
+            let bytes = composite.as_mut().expect("a composite click is given its section array");
+            (bytes.len() as u32 / 2, bytes.as_mut_ptr().cast::<i16>())
+        }
         Click::Kept(id) => {
             kept[0] = *id;
-            (std::mem::size_of_val(&kept), kept.as_mut_ptr())
+            (std::mem::size_of_val(&kept) as u32, kept.as_mut_ptr())
         }
         Click::Samples { data, rate } => {
             samples.length = u32::try_from(data.len())?;
             samples.rate = *rate;
             samples.data = lighter.as_deref().unwrap_or(data).as_ptr();
-            (std::mem::size_of::<Samples>(), (&mut samples as *mut Samples).cast::<i16>())
+            (std::mem::size_of::<Samples>() as u32, (&mut samples as *mut Samples).cast::<i16>())
         }
     };
     let periodic = libc::ff_periodic_effect {
@@ -234,9 +289,29 @@ fn upload(dev: &File, click: &Click, share: f32, scale_samples: bool) -> Result<
     let size = std::mem::size_of::<libc::ff_effect>() as u32;
     let request = (1u32 << 30) | (size << 16) | (u32::from(b'E') << 8) | 0x80;
     if unsafe { libc::ioctl(dev.as_raw_fd(), request as _, &mut effect) } < 0 {
-        return Err(io::Error::last_os_error().into());
+        let refused = io::Error::last_os_error();
+        // A driver may take custom periodic data only in a format of its own,
+        // as the CS40L26 does, and refuse the samples a click is made of; it
+        // plays a sine at the motor's own frequency instead.
+        let sine = libc::ff_periodic_effect {
+            waveform: FF_SINE,
+            period: (1_000_000.0 / hz).round().clamp(1.0, f32::from(u16::MAX)) as u16,
+            magnitude: (share.clamp(0.0, 1.0) * f32::from(i16::MAX)).round() as i16,
+            offset: 0,
+            phase: 0,
+            envelope: libc::ff_envelope { attack_length: 0, attack_level: 0, fade_length: 0, fade_level: 0 },
+            custom_len: 0,
+            custom_data: std::ptr::null_mut(),
+        };
+        effect.id = -1;
+        effect.u = unsafe { std::mem::transmute::<libc::ff_periodic_effect, [u64; 4]>(sine) };
+        if unsafe { libc::ioctl(dev.as_raw_fd(), request as _, &mut effect) } < 0 {
+            return Err(refused.into());
+        }
+        return Ok(Loaded { slot: effect.id, length: Duration::from_millis(20) });
     }
     let length = match click {
+        Click::Composite(_) => COMPOSITE_CLICK,
         Click::Kept(id) => {
             let [_, seconds, millis] = kept;
             let length = Duration::from_secs(u64::try_from(seconds)?) + Duration::from_millis(u64::try_from(millis)?);

@@ -66,8 +66,29 @@ pub fn set(config: &str, timeout: Duration) -> Result<()> {
 /// last line writes whatever is asked for then as the port's state, before
 /// the port is set up.
 pub fn switch(config: &str, timeout: Duration) -> Result<()> {
+    // Offering it already: taking the port away and giving it back would end
+    // the connections a computer holds, adb's among them, for nothing.
+    if prop("sys.usb.state").as_deref() == Some(config) {
+        return Ok(());
+    }
     let holds_nothing = [prop("sys.usb.config"), prop("sys.usb.state")].iter().all(|held| held.as_deref() == Some("none"));
     if !holds_nothing {
+        set("none", timeout)?;
+    }
+    if config == "none" {
+        return Ok(());
+    }
+    set(config, timeout)
+}
+
+/// Hand the port over even where it offers `config` already, through "none":
+/// init ends what served it, adbd among them, takes every function off and
+/// starts them again. A computer that held the port from before a restart
+/// enumerates it again only once it has seen it go, and adbd that ended
+/// without the port showing it starts anew only for a configuration asked
+/// for after "none".
+pub fn restart(config: &str, timeout: Duration) -> Result<()> {
+    if config != "none" {
         set("none", timeout)?;
     }
     if config == "none" {

@@ -764,6 +764,50 @@ fn adopt_installed_version(props: &std::collections::HashMap<String, String>) ->
     Ok(())
 }
 
+/// Show the slot the phone started from to the scripts that install a zip.
+/// Such a script runs in a shell of its own, mounts the installed system
+/// over the recovery's /system, and then reads the slot through the
+/// installed system's getprop, which reads none of the recovery's boot
+/// properties. The recovery's own static getprop is put where the script's
+/// PATH finds it first, before the installed system's, and the slot is also
+/// left in the property file a getprop falls back to, /default.prop.
+/// Android 12+ gives the slot in bootconfig rather than the kernel's
+/// command line, so neither a property call nor the command line would
+/// otherwise find it. Kept as the slot the phone runs from, so it holds
+/// whichever slot that is.
+fn show_slot_to_install_scripts() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(slot) = skyward_vab::current_slot()? else { return Ok(()) };
+    // The recovery's own static getprop, in the folder the installer puts
+    // first on an install script's PATH, which the script's own mounts leave
+    // in place: the installed system's getprop, mounted over /system, reads
+    // none of the recovery's boot properties.
+    let tool = Path::new("/skyward/bin/getprop");
+    if !tool.exists() {
+        let lent = std::fs::create_dir_all("/skyward/bin")
+            .and_then(|_| std::fs::copy("/system/bin/toolbox_ramdisk", tool))
+            .and_then(|_| std::fs::set_permissions(tool, std::fs::Permissions::from_mode(0o755)));
+        if let Err(e) = lent {
+            let _ = skyward_sys::kmsg(&format!("the recovery's getprop was not lent to install scripts: {e:#}"));
+        }
+    }
+    let path = Path::new("/default.prop");
+    let want = format!("ro.boot.slot_suffix={}", slot.suffix());
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e).with_context(|| format!("read {}", path.display())),
+    };
+    if text.lines().any(|line| line == want) {
+        return Ok(());
+    }
+    let mut kept: String = text.lines().filter(|line| !line.starts_with("ro.boot.slot_suffix=")).map(|line| format!("{line}\n")).collect();
+    kept.push_str(&want);
+    kept.push('\n');
+    std::fs::write(path, kept).with_context(|| format!("write the slot to {}", path.display()))?;
+    Ok(())
+}
+
 /// The recovery service. Its own folder is made and its log kept there from
 /// the start. The settings kept are read next, for whether adb is on, and
 /// where it is adb comes up before anything else, so a failure later on
@@ -781,6 +825,14 @@ fn recovery() -> Result<()> {
         std::fs::set_permissions(skyward_sys::RUN, std::fs::Permissions::from_mode(0o755))
             .with_context(|| format!("open {} to the recovery's other users", skyward_sys::RUN))?;
         skyward_sys::keep_log(Path::new(skyward_sys::LOG))?;
+        // A zip that installs itself runs its own script, which mounts the
+        // installed system over the recovery's /system and then reads the
+        // slot from the property it falls back to, a file. Android 12+
+        // carries the slot in bootconfig rather than the kernel's command
+        // line, so write it where such a script looks.
+        if let Err(e) = show_slot_to_install_scripts() {
+            let _ = skyward_sys::kmsg(&format!("the slot was not written for install scripts: {e:#}"));
+        }
         // adb is on unless its switch was turned off: with no settings kept,
         // or none that can be read, a computer can still look into the
         // phone. Turned off, adbd is never started, as init starts it only
@@ -791,13 +843,13 @@ fn recovery() -> Result<()> {
         skyward_sys::usb::set_adb(kept.adb());
         let rest = skyward_sys::usb::resting();
         // A recovery that ended with a function of its own in the port took
-        // the port with it; going through "none" takes that function off.
-        if skyward_sys::prop("sys.usb.state").is_some_and(|s| s != rest) {
-            skyward_sys::usb::set("none", std::time::Duration::from_secs(5))?;
-        }
-        if rest != "none" {
-            skyward_sys::set_prop("sys.usb.config", rest)?;
-        }
+        // the port with it; going through "none" takes that function off,
+        // starts adbd anew, and makes init run its rule even where the same
+        // configuration is asked for as before, which a property set to the
+        // value it holds does not. It also shows a computer that held the
+        // port from before this restart that it went, so it enumerates it
+        // again without the cable being pulled.
+        skyward_sys::usb::restart(rest, std::time::Duration::from_secs(10))?;
         let misc = bcb::misc();
         let message = bcb::read(&misc)?;
         let request = message.request();

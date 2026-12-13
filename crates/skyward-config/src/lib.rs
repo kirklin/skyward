@@ -231,9 +231,18 @@ pub struct Haptics {
     /// driver plays the waveforms it keeps.
     #[serde(default)]
     pub click: Option<i16>,
+    /// Firmware-matched CS40L26 RAM waveforms. The profile is used only
+    /// when the running driver's firmware revision matches.
+    #[serde(default)]
+    pub cirrus_ram: Option<CirrusRam>,
     /// The file the driver says the motor's resonant frequency in, in
     /// tenths of a hertz whatever its label.
     pub resonance: String,
+    /// The motor's resonant frequency in hertz, for phones whose driver
+    /// gives it in no file the recovery can read, as the Cirrus Logic
+    /// CS40L26's calibration register does; `resonance` is not read then.
+    #[serde(default)]
+    pub frequency: Option<f32>,
     pub strength: Strength,
     /// Whether the strength goes into the samples made, each made that
     /// share of itself and played at the driver's full magnitude, on
@@ -241,6 +250,26 @@ pub struct Haptics {
     /// magnitude between none and the full one it is given.
     #[serde(default)]
     pub scale_samples: bool,
+    /// Whether the click is sent as the CS40L26 driver's composite
+    /// section array, the `click` waveform played at the slider's share
+    /// of its full drive, on phones whose driver ignores the magnitude a
+    /// kept waveform is given.
+    #[serde(default)]
+    pub composite: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct CirrusRam {
+    pub firmware: String,
+    pub click: CirrusWaveform,
+    pub screen_off: CirrusWaveform,
+}
+
+/// A finite CS40L26 RAM waveform's index and length in samples at 8 kHz.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+pub struct CirrusWaveform {
+    pub index: u16,
+    pub samples: u32,
 }
 
 /// How strongly the click plays, each as a share of the most its waveform
@@ -581,6 +610,17 @@ impl DeviceConfig {
                 0.0 < lightest && lightest < strongest && strongest <= 1.0,
                 "[haptics] strength: {lightest} and {strongest} are not shares rising from above 0 to at most 1"
             );
+            ensure!(
+                !haptics.composite || haptics.click.is_some(),
+                "[haptics] composite: the CS40L26 composite needs the click waveform's number"
+            );
+            if let Some(ram) = &haptics.cirrus_ram {
+                ensure!(!ram.firmware.trim().is_empty(), "[haptics] cirrus_ram needs a firmware revision");
+                for waveform in [&ram.click, &ram.screen_off] {
+                    ensure!(waveform.index < 128, "[haptics] cirrus_ram indices must be below 128");
+                    ensure!((1..=8000).contains(&waveform.samples), "[haptics] cirrus_ram waveforms must be finite and at most one second");
+                }
+            }
         }
         if let Some(logd) = &cfg.logd {
             for library in &logd.libraries {
@@ -710,6 +750,28 @@ mod tests {
             let s = format!("{resonance}\nstrength = {{ lightest = {lightest:?}, strongest = {strongest:?} }}");
             assert!(with(&s).is_err(), "{lightest} to {strongest} is refused");
         }
+    }
+
+    #[test]
+    fn popsicle_uses_version_gated_stock_cirrus_waveforms() {
+        let cfg = DeviceConfig::parse(include_str!("../../../devices/popsicle-4.0.10.0.toml")).unwrap();
+        let ram = cfg.haptics.unwrap().cirrus_ram.unwrap();
+        assert_eq!(ram.firmware, "42.0.26");
+        assert_eq!((ram.click.index, ram.click.samples), (3, 121));
+        assert_eq!((ram.screen_off.index, ram.screen_off.samples), (37, 516));
+    }
+
+    #[test]
+    fn cirrus_ram_profiles_need_a_revision_and_finite_waveforms() {
+        let with = |profile: &str| {
+            DeviceConfig::parse(&format!(
+                "[device]\ncodename = \"x\"\n[haptics]\nresonance = \"/sys/f0\"\nstrength = {{ lightest = 0.1, strongest = 1.0 }}\n[haptics.cirrus_ram]\n{profile}\n"
+            ))
+        };
+        assert!(with("firmware = \"42.0.26\"\nclick = { index = 3, samples = 121 }\nscreen_off = { index = 37, samples = 516 }").is_ok());
+        assert!(with("firmware = \" \"\nclick = { index = 3, samples = 121 }\nscreen_off = { index = 37, samples = 516 }").is_err());
+        assert!(with("firmware = \"42.0.26\"\nclick = { index = 128, samples = 121 }\nscreen_off = { index = 37, samples = 516 }").is_err());
+        assert!(with("firmware = \"42.0.26\"\nclick = { index = 3, samples = 0 }\nscreen_off = { index = 37, samples = 516 }").is_err());
     }
 
     #[test]

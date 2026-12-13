@@ -344,7 +344,8 @@ impl Default for Modules {
 }
 
 /// The touchscreen, on phones whose touch controller is to be told
-/// something before a recovery can read touches from it.
+/// something before a recovery can read touches from it, and on those whose
+/// controller reports its touches turned from the way the panel shows them.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct Touch {
     /// What is written once the touchscreen's input device has appeared,
@@ -352,6 +353,14 @@ pub struct Touch {
     /// step of starting the controller.
     #[serde(default)]
     pub writes: Vec<Write>,
+    /// How far the controller's own axes are turned from the panel's, as
+    /// the phone's own system turns them to lay its pages out: `0`, `90`,
+    /// `180` or `270` degrees clockwise, `0` where the controller's X runs
+    /// along the panel's width. A tablet whose panel comes up in landscape
+    /// while its controller reports the panel as it stands has `90` or
+    /// `270`, the same turn `ro.panel.pad_orientation` gives the system.
+    #[serde(default)]
+    pub rotation: u16,
 }
 
 /// Partitions as the phone itself mounts them.
@@ -551,6 +560,11 @@ impl DeviceConfig {
         for name in &cfg.partitions.mounted {
             ensure!(!name.is_empty() && !name.contains('/'), "[partitions] mounted: {name} is not a partition's name");
         }
+        ensure!(
+            matches!(cfg.touch.rotation, 0 | 90 | 180 | 270),
+            "[touch] rotation: {} is not a quarter turn",
+            cfg.touch.rotation
+        );
         for s in cfg.services.iter().filter(|s| s.oneshot) {
             let waits = s.ready_property.is_some() || s.ready_service.is_some() || s.ready_hardware_service.is_some();
             ensure!(

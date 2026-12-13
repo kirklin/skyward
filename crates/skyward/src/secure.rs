@@ -125,6 +125,9 @@ pub fn prepare_hardware_directory(wanted: &[String]) -> Result<()> {
     fs::set_permissions(RECOVERY_LABELS, std::os::unix::fs::PermissionsExt::from_mode(0o755))
         .with_context(|| format!("open {RECOVERY_LABELS} to every user"))?;
     fs::copy(from, &into).with_context(|| format!("copy {} to {}", from.display(), into.display()))?;
+    let manifest_dir = Path::new(RECOVERY_MANIFEST).parent().expect("manifest has a parent");
+    fs::create_dir_all(manifest_dir)?;
+    fs::set_permissions(manifest_dir, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
     fs::write(RECOVERY_MANIFEST, describe_hardware(wanted)?).with_context(|| format!("write {RECOVERY_MANIFEST}"))?;
     fs::set_permissions(RECOVERY_MANIFEST, std::os::unix::fs::PermissionsExt::from_mode(0o644))
         .with_context(|| format!("let every user read {RECOVERY_MANIFEST}"))?;
@@ -233,6 +236,21 @@ pub fn publish_descriptions(wanted: &[String]) -> Result<()> {
     // these. One an earlier run of the recovery service had start again
     // knows them already, and is left with what has registered with it
     // since.
+    if skyward_sys::prop("init.svc.servicemanager").is_none() {
+        // Keep the running directory's ABI after installation unmounts
+        // the system that supplied it.
+        let sdk = skyward_binder::service::installed_directory_sdk()?;
+        skyward_sys::set_prop(skyward_binder::service::INSTALLED_SDK, &sdk)?;
+        fs::create_dir_all(RECOVERY_LABELS)?;
+        fs::set_permissions(RECOVERY_LABELS, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+        let labels = Path::new(RECOVERY_LABELS).join("plat_service_contexts");
+        fs::copy("/mnt/system/system/etc/selinux/plat_service_contexts", &labels)?;
+        fs::set_permissions(labels, std::os::unix::fs::PermissionsExt::from_mode(0o644))?;
+        if directory_running().is_none() {
+            skyward_sys::set_prop("ctl.start", "skyward-servicemanager")?;
+            answering_again(None)?;
+        }
+    }
     let binder = skyward_binder::driver::Binder::open()?;
     // The first it does not know described settles that it starts again.
     let mut unknown = false;
@@ -248,8 +266,9 @@ pub fn publish_descriptions(wanted: &[String]) -> Result<()> {
         // those services again, as the installed system's init does
         // whenever its directory restarts.
         let registered = registered()?;
-        let was = crate::services::running(DIRECTORY_PROGRAM);
-        skyward_sys::set_prop("ctl.restart", DIRECTORY_SERVICE).context("have the service directory start again")?;
+        let was = directory_running();
+        let service = if skyward_sys::prop("init.svc.servicemanager").is_some() { DIRECTORY_SERVICE } else { "skyward-servicemanager" };
+        skyward_sys::set_prop("ctl.restart", service).context("have the service directory start again")?;
         answering_again(was)?;
         register_again(&registered)?;
     }
@@ -259,7 +278,7 @@ pub fn publish_descriptions(wanted: &[String]) -> Result<()> {
 /// What has registered with the service directory, each with the init
 /// service whose process serves it; the directory's own entry is left out.
 fn registered() -> Result<Vec<(String, String)>> {
-    let Some(directory) = crate::services::running(DIRECTORY_PROGRAM) else { return Ok(Vec::new()) };
+    let Some(directory) = directory_running() else { return Ok(Vec::new()) };
     let binder = skyward_binder::driver::Binder::open()?;
     let started = skyward_sys::props(SERVICE_PIDS);
     let mut out = Vec::new();
@@ -337,7 +356,7 @@ fn say_framework(dir: &Path) -> Result<usize> {
 fn answering_again(was: Option<u32>) -> Result<()> {
     let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
-        let now = crate::services::running(DIRECTORY_PROGRAM);
+        let now = directory_running();
         // Looking the directory up in itself answers nothing, and that it
         // answers at all is the whole question.
         if now.is_some() && now != was && crate::services::reachable() {
@@ -348,4 +367,9 @@ fn answering_again(was: Option<u32>) -> Result<()> {
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
+}
+
+fn directory_running() -> Option<u32> {
+    crate::services::running(DIRECTORY_PROGRAM)
+        .or_else(|| crate::services::running("/mnt/system/system/bin/servicemanager"))
 }

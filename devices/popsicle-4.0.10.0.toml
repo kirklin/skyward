@@ -93,10 +93,17 @@ recovery = "e66b80e5f1c0f54383d5a7f4e0da2d52f69c927dab32ae88b69e6695767a4a70"
 # driver's composite section array alone, so the click is waveform 5 played
 # through that at the slider's share of its full drive; a kept waveform's
 # magnitude would not change it. The strengths are the 17 Ultra's, which
-# were felt on that phone's motor.
+# were felt on that phone's motor. The firmware-gated RAM profile below uses
+# the stock click and screen-off waves validated on OS4.0.6 when fw_rev is
+# still 42.0.26; otherwise the composite path above remains the fallback.
 [haptics]
 click = 5
 composite = true
 resonance = "/sys/class/input/input6/calibration/f0_stored"
 frequency = 170.0
 strength = { lightest = 0.05, strongest = 1.0 }
+
+[haptics.cirrus_ram]
+firmware = "42.0.26"
+click = { index = 3, samples = 121 }
+screen_off = { index = 37, samples = 516 }

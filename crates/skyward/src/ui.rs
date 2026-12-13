@@ -1919,7 +1919,7 @@ impl<'a> Pages<'a> {
     /// The motor's ticks of the screen going off.
     fn ticks(&mut self) -> Result<()> {
         if let Some(h) = &mut self.haptics
-            && let Err(e) = h.ticks()
+            && let Err(e) = h.ticks(self.app.state.vibration)
         {
             skyward_sys::kmsg(&format!("the motor did not take the ticks: {e:#}"))?;
         }

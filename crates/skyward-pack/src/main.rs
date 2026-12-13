@@ -135,7 +135,7 @@ fn main() -> Result<()> {
                 anyhow::bail!("{} holds {}, which is not a stock recovery", stock.display(), e.name);
             }
             let read = |p: &PathBuf| std::fs::read(p).with_context(|| format!("read {}", p.display()));
-            skyward_config::DeviceConfig::load(&config)?;
+            let cfg = skyward_config::DeviceConfig::load(&config)?;
             rd.replace(paths::RECOVERY, read(&binary)?)?;
             // Install scripts look for the commands a stock recovery lacks
             // among its programs, and its unzip there too, a link to ziptool
@@ -155,6 +155,23 @@ fn main() -> Result<()> {
                 rd.add(paths::TASK_PROFILES, 0o644, TASK_PROFILES.to_vec())?;
             }
             rd.add(paths::MTP_RC, 0o644, MTP_RC.to_vec())?;
+            // A phone's own init starts services that only serve the system
+            // a recovery never boots, and one of them may restart the phone
+            // when that system does not come up. A maker's own init may
+            // start one of them itself, beyond any rule, so each is taken
+            // out whole: the lines that start it by name, and the service's
+            // own lines with them, which say what program it runs and how.
+            if !cfg.init.without.is_empty() {
+                let rules = &rd
+                    .find(paths::INIT_RC)
+                    .with_context(|| format!("{} is not in the ramdisk", paths::INIT_RC))?
+                    .data;
+                let kept = without_services(rules, &cfg.init.without);
+                if kept.len() == rules.len() {
+                    anyhow::bail!("[init] without: none of {:?} is in {}", cfg.init.without, paths::INIT_RC);
+                }
+                rd.replace(paths::INIT_RC, kept)?;
+            }
             // On an unlocked device adbd keeps root when ro.secure is 0 and
             // lets any computer in without authorization when ro.adb.secure is
             // 0; init lets a later line of a property file override an earlier
@@ -273,6 +290,36 @@ fn without(props: &[u8], names: &[&str]) -> Vec<u8> {
     out
 }
 
+/// Init rules without any of `names`: the lines that start one by name, and
+/// the lines that declare it, which is the `service` line naming it and
+/// every line after that belongs to it. A service's lines are the ones that
+/// begin with a blank, as init takes a line that begins with one for a
+/// property of the section it follows; a line that begins with anything
+/// else ends them.
+fn without_services(rules: &[u8], names: &[String]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(rules.len());
+    let mut in_service = false;
+    for line in rules.split_inclusive(|b| *b == b'\n') {
+        let mut words = line.split(|b| b.is_ascii_whitespace()).filter(|w| !w.is_empty());
+        let (first, second) = (words.next(), words.next());
+        let starts = first == Some(b"start") && second.is_some_and(|name| names.iter().any(|n| n.as_bytes() == name));
+        let declares = first == Some(b"service") && second.is_some_and(|name| names.iter().any(|n| n.as_bytes() == name));
+        // A line that begins with a blank belongs to the service declared
+        // above it; an empty line does not begin with one.
+        let belongs = in_service && line.first().is_some_and(|b| b.is_ascii_whitespace());
+        if starts || declares {
+            in_service = declares;
+            continue;
+        }
+        if belongs {
+            continue;
+        }
+        in_service = false;
+        out.extend_from_slice(line);
+    }
+    out
+}
+
 /// Write `bytes`, the image `img` makes, to `out`.
 fn write(out: &Path, img: &BootImage, bytes: &[u8]) -> Result<()> {
     std::fs::write(out, bytes).with_context(|| format!("write {}", out.display()))?;
@@ -373,6 +420,61 @@ ro.vendor.build.security_patch=2026-10-01\nro.vendor.build.security_patch_level=
         assert!(partition_size(&path).is_err(), "an image cut short of its partition's end");
         std::fs::write(&path, b"AVBf").unwrap();
         assert!(partition_size(&path).is_err(), "too short to end in a footer");
+    }
+
+    #[test]
+    fn a_named_service_is_left_out_whole_and_its_neighbours_stay() {
+        let rules = b"on boot\n    start servicemanager\n    #ifdef OPLUS\n    start phoenix_recovery\n    #endif\n\n\
+service phoenix_recovery /system/bin/phoenix_recovery\n    critical\n    user root\n    seclabel u:r:recovery:s0\n\
+#endif /* OPLUS_FEATURE_PHOENIX_RECOVERY */\n\n\
+service ueventd /system/bin/ueventd\n    critical\n\n\
+on property:sys.usb.config=adb\n    start adbd\n";
+        let out = without_services(rules, &["phoenix_recovery".to_string()]);
+        let text = String::from_utf8(out).expect("init rules are text");
+        assert!(!text.contains("start phoenix_recovery"), "the line that starts it is left out");
+        assert!(!text.contains("service phoenix_recovery"), "the line that declares it is left out");
+        assert!(!text.contains("seclabel u:r:recovery:s0"), "the lines that belong to it are left out");
+        assert!(!text.contains("    critical\n    user root"), "the lines that belong to it are left out");
+        assert!(text.contains("start servicemanager"), "another service is still started");
+        assert!(text.contains("start adbd"), "another service is still started");
+        assert!(text.contains("service ueventd /system/bin/ueventd"), "the next service stays whole");
+        assert!(text.contains("#ifdef OPLUS") && text.contains("#endif"), "the lines around it stay");
+    }
+
+    #[test]
+    fn a_service_declared_after_the_named_one_keeps_its_own_lines() {
+        // The lines that belong to the service taken out end where the next
+        // line begins with something other than a blank.
+        let rules = b"service a /a\n    oneshot\nservice b /b\n    oneshot\n    user root\n\n\
+on boot\n    start b\n";
+        let out = without_services(rules, &["a".to_string()]);
+        let text = String::from_utf8(out).expect("init rules are text");
+        assert_eq!(text, "service b /b\n    oneshot\n    user root\n\non boot\n    start b\n");
+    }
+
+    #[test]
+    fn a_line_that_only_names_the_service_in_another_rule_is_kept() {
+        let rules = b"service a /a\n    oneshot\non boot\n    stop a\n    restart a\n";
+        let out = without_services(rules, &["a".to_string()]);
+        let text = String::from_utf8(out).expect("init rules are text");
+        assert!(!text.contains("service a /a"));
+        assert!(text.contains("stop a"), "only a line that starts it is left out");
+        assert!(text.contains("restart a"), "a longer first word is another command");
+        assert!(text.contains("on boot"));
+    }
+
+    #[test]
+    fn a_service_is_told_by_its_words_whatever_the_blanks_around_them() {
+        for line in ["start a", "  start a", "\tstart\ta", "start a   ", "start a\r"] {
+            let out = without_services(format!("{line}\n").as_bytes(), &["a".to_string()]);
+            assert!(out.is_empty(), "{line:?} starts the service");
+        }
+        // A line whose first word merely begins with start, or whose second
+        // word merely begins with the name, is another line.
+        for line in ["startx a", "start a_b", "start ab", "start", "start  "] {
+            let out = without_services(format!("{line}\n").as_bytes(), &["a".to_string()]);
+            assert_eq!(out, format!("{line}\n").as_bytes(), "{line:?} does not start it");
+        }
     }
 
     #[test]

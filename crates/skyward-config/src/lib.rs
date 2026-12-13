@@ -34,6 +34,9 @@ pub mod ramdisk {
     pub const TASK_PROFILES: &str = "system/etc/task_profiles.json";
     /// The init rules that set up file transfer's USB function.
     pub const MTP_RC: &str = "system/etc/init/skyward-mtp.rc";
+    /// The phone's own init rules, which start the services it needs in a
+    /// recovery.
+    pub const INIT_RC: &str = "system/etc/init/hw/init.rc";
 
     /// Whether the running root is Skyward's recovery ramdisk.
     pub fn in_recovery() -> bool {
@@ -89,6 +92,23 @@ pub struct DeviceConfig {
     /// The stock build the recovery is made on.
     #[serde(default)]
     pub stock: Option<Stock>,
+    /// What the phone's own recovery init does that a recovery built on it
+    /// must not: services it starts that only serve a system it will never
+    /// boot.
+    #[serde(default)]
+    pub init: Init,
+}
+
+/// What a phone's own recovery init does that a recovery built on top of
+/// it must not do.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct Init {
+    /// Services the phone's own init starts, which are left out of the
+    /// recovery's init: one that only serves the system a recovery never
+    /// boots, or that restarts the phone when that system does not come
+    /// up, ends a recovery before its user is done with it.
+    #[serde(default)]
+    pub without: Vec<String>,
 }
 
 /// The stock build a recovery is made on: the phone maker's full update
@@ -543,6 +563,12 @@ impl DeviceConfig {
         }
         for name in &cfg.backup.efs {
             ensure!(!name.is_empty() && !name.contains('/'), "[backup] efs: {name} is not a partition's name");
+        }
+        for name in &cfg.init.without {
+            ensure!(
+                !name.is_empty() && !name.contains(char::is_whitespace) && !name.contains('/'),
+                "[init] without: {name:?} is not a service's name"
+            );
         }
         if let Some(firmware) = &cfg.firmware {
             let name = &firmware.partition;

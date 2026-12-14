@@ -130,6 +130,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::PickPartition => pick_partition(cx),
         Screen::HomeSectionView => home_section_view(cx),
         Screen::KernelSu => kernel_su(cx),
+        Screen::Magisk => magisk(cx),
         // 页面还没接上：给一个空页，别让整个 render 崩。
         _ => Frame::new(cx.t, crate::canvas::Canvas::new(1, 1), Vec::new(), "", 0.0),
     }
@@ -4892,6 +4893,93 @@ pub fn kernel_su(cx: &Ctx) -> Frame {
         )
     };
     Frame::new(t, c.crop_height(fitted(t, bottom)), out, l.pick3(["KernelSU", "KernelSU", "KernelSU"]), t.m.content_top)
+}
+
+/// Magisk 的页：现状与写进当前槽的 boot 镜像。
+pub fn magisk(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let mut y = t.m.content_top;
+    let st = s.magisk.as_ref().and_then(|r| r.as_ref().ok());
+    let version = st.and_then(|st| st.version.clone()).unwrap_or_else(|| l.pick3(["无", "無", "None"]).into());
+    let (latest_label, latest) = (
+        tr!(l, "在线最新", "線上最新", "Latest online"),
+        online_saying(l, s.latest_magisk.as_deref(), st.and_then(|st| st.version.as_deref()), !st.is_some_and(|st| st.installed)),
+    );
+    let mut rows = Vec::new();
+    match st {
+        Some(st) => {
+            let state_row = if st.installed {
+                l.pick3(["已安装", "已安裝", "Installed"])
+            } else {
+                l.pick3(["未安装", "未安裝", "Not installed"])
+            };
+            rows.push(Row::new(state_row).trail(Trail::Value(&version)));
+            rows.push(Row::new(&latest_label).trail(Trail::Value(&latest)));
+            if let Some(target) = &st.backup_target {
+                rows.push(Row::new(l.pick3(["已写入", "已寫入", "Written to"])).trail(Trail::Value(target)));
+            }
+            rows.push(Row::new(l.pick3(["目标分区", "目標分割區", "Target partition"])).trail(Trail::Value(&st.target)));
+            if let Some(slot) = &st.slot {
+                rows.push(Row::new(l.pick3(["当前槽位", "目前槽位", "Current slot"])).trail(Trail::Value(slot)));
+            }
+        }
+        None => rows.push(Row::new(l.pick3(["读取失败", "讀取失敗", "Couldn't read"])).trail(Trail::None)),
+    }
+    let list = widgets::list(&mut c, t, f, y, &rows);
+    y = list.bottom + t.m.card_gap;
+    let note = widgets::footnote(
+        &mut c,
+        t,
+        f,
+        y,
+        l.pick3([
+            "Magisk 会修改当前槽的 boot 镜像。先做备份；只写入当前槽。",
+            "Magisk 會修改目前槽的 boot 鏡像。先做備份；只寫入目前槽。",
+            "Magisk patches the current slot's boot image. The stock image is backed up first; only the current slot is written.",
+        ]),
+    );
+    y = note + t.m.card_gap;
+    let online = widgets::footnote(
+        &mut c,
+        t,
+        f,
+        y,
+        l.pick3([
+            "从 GitHub 下载最新的 Magisk APK，补丁器就在里面；需要网络。",
+            "從 GitHub 下載最新的 Magisk APK，補丁器就在裡面；需要網路。",
+            "The newest Magisk APK is downloaded from GitHub, with its boot patcher inside; it needs the network.",
+        ]),
+    );
+    y = online + t.m.card_gap;
+    let idle = tr!(l, "滑动以写入 Magisk", "滑動以寫入 Magisk", "Slide to write Magisk");
+    let (progress, write_label) = write_state(s.magisk_job.as_ref(), s.root_bytes, l, &idle);
+    let track = widgets::confirm(&mut c, t, f, y, &write_label, false, progress);
+    out.push(Hit { rect: track, action: Action::Confirm(Confirm::Magisk) });
+    y = track.y + track.h + t.m.card_gap;
+    let bottom = if st.is_some_and(|st| st.has_backup) {
+        let target = st_target(st.map(|s| s.target.clone()));
+        let saved_label = format!("{} {target}", tr!(l, "恢复原厂", "恢復原廠", "Restore stock"));
+        let saved = widgets::section(&mut c, t, f, y, &saved_label);
+        let row = Row::new(l.pick3(["已恢复", "已恢復", "Restored"])).icon(SLATE, Icon::Restore);
+        let saved = widgets::list(&mut c, t, f, saved, &[row]);
+        out.extend(hits(&saved.rows, &[Action::RestoreMagisk]));
+        saved.bottom
+    } else {
+        widgets::footnote(
+            &mut c,
+            t,
+            f,
+            y,
+            l.pick3([
+                "没有 Magisk 的原厂 boot 备份可恢复：本恢复模式还没在这里写过 Magisk。",
+                "沒有 Magisk 的原廠 boot 備份可還原：本復原模式還沒在這裡寫過 Magisk。",
+                "There is no stock boot backup to restore: this recovery has not written Magisk here.",
+            ]),
+        )
+    };
+    Frame::new(t, c.crop_height(fitted(t, bottom)), out, l.pick3(["Magisk", "Magisk", "Magisk"]), t.m.content_top)
 }
 
 #[cfg(test)]

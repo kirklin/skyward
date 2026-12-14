@@ -1,0 +1,75 @@
+name: follow-upstream
+
+# 上游 kirklin/skyward 发新版就自动跟进，开 PR 到 popsicle 分支。
+# 本仓库是真 fork（fork=true, parent=kirklin/skyward），有共同祖先，
+# 所以这里用 git merge 就够了，不需要台账。
+
+on:
+  schedule:
+    - cron: "0 4 * * *"      # 每天 UTC 04:00
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  follow:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: popsicle
+
+      - name: 拉上游
+        run: |
+          git config user.name  "upstream-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git remote add upstream https://github.com/kirklin/skyward.git
+          git fetch upstream --tags
+
+      - name: 找上游最新 tag
+        id: latest
+        run: |
+          LATEST=$(git tag -l 'v*' --sort=-v:refname | head -1)
+          echo "tag=$LATEST" >> "$GITHUB_OUTPUT"
+          echo "上游最新：$LATEST"
+
+      - name: 已跟上就退出
+        id: check
+        run: |
+          LATEST="${{ steps.latest.outputs.tag }}"
+          if git merge-base --is-ancestor "$LATEST" HEAD; then
+            echo "已经跟上 $LATEST，无需动作"
+            echo "done=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "落后于 $LATEST"
+            echo "done=no" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 开分支并合并
+        if: steps.check.outputs.done == 'no'
+        run: |
+          LATEST="${{ steps.latest.outputs.tag }}"
+          git checkout -b "follow/$LATEST"
+          if git merge "$LATEST" --no-edit -m "chore: 跟进上游 $LATEST"; then
+            echo "自动合并成功"
+          else
+            echo "有冲突，保留冲突标记交给人"
+            git add -A
+            git commit -m "chore: 跟进上游 $LATEST（有冲突待解）" || true
+          fi
+          git push -u origin "follow/$LATEST"
+
+      - name: 开 PR
+        if: steps.check.outputs.done == 'no'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          LATEST="${{ steps.latest.outputs.tag }}"
+          gh pr create \
+            --title "跟进上游 $LATEST" \
+            --body "自动跟进 kirklin/skyward 的 $LATEST。有冲突需人工解，解完照常合并。" \
+            --base popsicle \
+            --head "follow/$LATEST" || true

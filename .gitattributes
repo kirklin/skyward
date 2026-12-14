@@ -1,0 +1,14 @@
+# 仓库里统一用 LF：源码在 Windows 与 CI 上走同一份字节。
+* text=auto eol=lf
+
+# 二进制原样，不做行尾与文本处理。
+*.img  binary
+*.bin  binary
+*.a    binary
+*.ttf  binary
+*.zip  binary
+*.jar  binary
+*.apk  binary
+
+# 底座镜像正好 104857600 字节，卡在 GitHub 单文件上限（100 MiB）内，
+# 不进 LFS：本机没有 git-lfs，CI 也没装，加了反而 checkout 不出来。

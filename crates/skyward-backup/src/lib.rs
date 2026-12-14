@@ -1,3 +1,4 @@
+pub mod image;
 //! Backups: what one holds, as the manifest in its folder records it, and
 //! the files each of its parts is kept in.
 

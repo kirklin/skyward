@@ -1600,7 +1600,10 @@ pub enum Trail<'a> {
     Network { locked: bool },
     /// The value chosen, and the arrows up and down that say the row opens
     /// a list of choices.
-    Choice(&'a str),
+    Choice(&'a str),    /// 箭头那块地方空着，改画一枚同尺寸的圆钮（首页排序里改名用的铅笔）。
+    /// 箭头本身不画 —— 压在钮下面会透出一个更淡的 ＞。
+    Button,
+
 }
 
 #[derive(Clone, Copy)]
@@ -1713,6 +1716,7 @@ fn layout(c: &Canvas, t: &Theme, f: &Fonts, r: &Row) -> Layout {
     // What the row's end takes beside its value.
     let end = match r.trail {
         Trail::None => m.inner,
+        Trail::Button => m.chevron_inset + m.chevron_w + m.value_gap,
         Trail::Arrow => m.chevron_inset + m.chevron_w + m.value_gap,
         Trail::Value(_) => m.chevron_inset + m.chevron_w + m.value_gap * 2.0,
         Trail::Text(_) => m.inner + m.value_gap,
@@ -1753,7 +1757,8 @@ fn layout(c: &Canvas, t: &Theme, f: &Fonts, r: &Row) -> Layout {
             }
         }
         _ => (Vec::new(), 0.0, None),
-    };
+            Trail::Button | Trail::Network { .. } => (Vec::new(), 0.0, None),
+};
     let text_max = card_w - text_x - (end + value_w);
     let title_lines = if one_line { vec![r.title.to_string()] } else { fitted(c, &f.heading, r.title, m.row_title_px, text_max) };
     let sub_lines = r.sub.map(|s| wrap(c, &f.body, s, m.sub_px, text_max)).unwrap_or_default();
@@ -1828,7 +1833,7 @@ fn draw_row(c: &mut Canvas, t: &Theme, f: &Fonts, r: &Row, lay: &Layout, top: f3
         c.text_center(&f.body, tag, x + w / 2.0, title_cy, m.dp(TAG_PX), tone.value);
     }
     match r.trail {
-        Trail::None => {}
+        Trail::None | Trail::Button => {}
         Trail::Arrow => chevron(c, t, right - m.chevron_inset, cy, tone.chevron),
         Trail::Value(_) => {
             let chev_left = right - m.chevron_inset - m.chevron_w;

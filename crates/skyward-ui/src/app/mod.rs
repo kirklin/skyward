@@ -2,13 +2,19 @@
 //! and the clock do to it, and what it asks of the runtime in return. Each
 //! page's own types, methods and tests are in the module named for it.
 
+/// 温度门限：滑块两端与默认值。
+pub const THERMAL_LIMIT_LEAST: u8 = 40;
+pub const THERMAL_LIMIT_MOST: u8 = 55;
+pub const THERMAL_LIMIT_DEFAULT: u8 = 45;
+
+
 pub const SDCARD: &str = "/sdcard";
 
 pub use home::{Entry, Section, DEFAULT_TOP, default_rest, default_sections, rest_is_default};
 pub use state::{ModuleRow, SortKey, AppsScope, ChargeMode, ChargeNow, Fetch, ImageAction, ImageCopy, Pinyin, Record, RecordSetting, SavedWlan, SearchScope, Serving, VbmetaKept};
 pub use tiles::{DEFAULT, TILES, Tile, from_ids, to_text};
 pub use dataapp::DataApp;
-pub use kernel_su::{KernelSuEnd, KernelSuJob, KernelSuStage, KernelSuStatus, KmiRow};
+pub use kernel_su::{KernelSuEnd, KernelSuJob, KernelSuStage, KernelSuStatus, KmiRow, is_newer};
 pub use magisk::MagiskStatus;
 pub use wlan::Field;
 
@@ -563,7 +569,185 @@ pub enum Action {
     /// Stop downloading the build.
     StopSkywardUpdate,
     /// A control whose work is not wired up yet; touching it says so.
-    Unavailable(&'static str),
+    Unavailable(&'static str),    AccentBlue,
+    AccentGreen,
+    AccentRed,
+    /// 把强调色恢复成主题自带的那个。
+    AccentReset,
+    Address,
+    /// 应用管理翻一屏：负数往回。
+    AppPage(i32),
+    /// 按页上填的那组地址连（不再问 DHCP）。
+    ApplyStatic,
+    /// Turn one of verified boot's checks: `false` is dm-verity, `true` is
+    /// the bootloader's own verification.
+    Avb(bool),
+    BackBlue,
+    BackGreen,
+    BackRed,
+    /// 把背景色恢复成主题自带的那个。
+    BackgroundReset,
+    Button,
+    ChargeMode,
+    ChargeStep,
+    /// Open the data app at this place in the list.
+    DataAppOpen(usize),
+    /// Take the data app at this place in the list off the phone.
+    DataAppRemove(usize),
+    /// 删掉存储里的这一份布局（索引见 `State::layouts`）。
+    DeleteLayout(usize),
+    Dns,
+    /// Export the partition chosen into the folder the images live in.
+    DumpNow,
+    /// 改首页顶上那个大字（2026-11-27）。
+    EditHomeTitle,
+    /// 改壁纸文件夹那个路径（2026-11-28）。
+    EditWallpaperDir,
+    EntryNameReset,
+    /// 把现在这一份布局写成文件；以及从存储里第几个文件导入（2026-11-27）。
+    ExportLayout,
+    Fetch,
+    /// Take the address from a small file a computer put in Downloads.
+    FetchFromFile,
+    /// Start the download the address typed is of, and stop the one under way.
+    FetchStart,
+    FetchStop,
+    /// 展开/收起主题颜色页的一组颜色卡：0 强调色、1 页面背景、2 磁贴底色
+    /// （2026-11-28）。
+    FoldPalette(usize),
+    Foreground,
+    Gateway,
+    /// 把「其他」里的这一条直接收进正在看的这一栏。
+    HomeAdopt(Entry),
+    /// 删掉某一栏，里面的条目回到「其他」。
+    HomeDeleteSection(usize),
+    /// 改某一栏的名字，顺带能删它。
+    HomeEditSection(usize),
+    /// 新建一栏（先起名字）。
+    HomeNewSection,
+    HomeOpen,
+    /// 打开某一栏的二级页。
+    HomeOpenSection(usize),
+    /// Ask the update server for the newest system.
+    /// 打开手动 IP 页：地址、掩码、网关、DNS 四个格子。2026-11-27。
+    /// 按页上填的那组地址连（不再问 DHCP）。
+    /// 改回 DHCP。
+    /// 首页排序页：拎起这一条（再点一次放下）。2026-11-27。
+    HomePick(Entry),
+    /// 挑中第几个图标（`icons::ALL` 的下标）。
+    HomePickIcon(usize),
+    /// 把拎着的那条放到这一条之前。
+    HomePlace(Entry),
+    /// 首页恢复默认（分组清空、条目回默认顺序）。
+    HomeReset,
+    /// 把拎着的那条放到某一栏的末尾：`None` 是「其他」。
+    HomeToSection(Option<usize>),
+    /// 把拎着的那条单独放到首页最上面（不进任何分组）。
+    HomeToTop,
+    /// Do this with the image chosen.
+    ImageAction(ImageAction),
+    ImageDelete,
+    /// Choose one of the images kept, by its place in the list.
+    ImagePick(usize),
+    /// Read the images kept again: one copied in over a cable shows here
+    /// without leaving the page.
+    ImageRefresh,
+    ImageRestore,
+    ImportLayout(usize),
+    KernelSu,
+    /// 选 KernelSU 列表里这个位置的 KMI 来写。
+    KernelSuKmi(usize),
+    /// 搜索页、终端页把键盘摆出来（点了输入区），或者收回去（按了键盘上的
+    /// 「搜索」/「回车」，或手指上下划了一把）。收起来整页让给内容，手指
+    /// 滚得动（2026-11-30）。
+    Keys(bool),
+    /// 挑位置：进导出用的目录浏览、进导入用的文件浏览、上一层、进一层、
+    /// 就在这一层导出、导入这个文件（2026-11-27）。
+    LayoutBrowseExport,
+    LayoutBrowseImport,
+    LayoutEnter(usize),
+    LayoutExportHere,
+    LayoutPick(usize),
+    LayoutUp,
+    Magisk,
+    Mask,
+    /// Open the module at this place in the list.
+    ModuleOpen(usize),
+    /// 模块管理翻一屏：负数往回。
+    ModulePage(i32),
+    /// Mark the module at this place in the list to go at the next start, or
+    /// take that mark off.
+    ModuleRemove(usize),
+    /// Switch a module on or off, by its place in the list the page shows.
+    ModuleToggle(usize),
+    /// Open the OTG entry at this place.
+    OpenOtgEntry(usize),
+    /// Choose the partition on the image page to export, by its place in the
+    /// partition table.
+    PickDump(usize),
+    /// 认不出是什么的镜像：挑中的那个分区（按分区表里的位置）。
+    PickRawPartition(usize),
+    /// 换录音的那一档：分辨率、画质、帧率，点一下换下一档。
+    RecordSetting(RecordSetting),
+    /// 把备份的 KernelSU 原厂 boot 写回去。
+    RestoreKernelSu,
+    /// 把备份的 Magisk 原厂 boot 写回去。
+    RestoreMagisk,
+    /// 打开搜索页，这一次找的是应用。
+    SearchApps,
+    /// 打开搜索页，这一次找的是模块。
+    SearchModules,
+    /// Choose the folder served: the file manager's, which is opened for it,
+    /// and this is the bar it is taken from.
+    ServePick,
+    /// Start serving the folder the file manager shows, or stop.
+    ServeToggle,
+    Shutdown,
+    /// 停用系统应用：recovery 里改不了系统的包管理器状态，所以把这条
+    /// 请求记下来，由系统启动后自己执行（2026-11-23）。
+    /// 已停用列表里的第几条：把它启用回来。
+    StoppedEnable(usize),
+    SysAppDisable(usize),
+    /// 启用系统应用，走同一条路。
+    SysAppEnable(usize),
+    /// 把系统应用的安装包导出到内部存储。
+    SysAppExport(usize),
+    /// 打开系统应用页上的这一个：与用户应用一样看详情、导出安装包，
+    /// 只是不能卸载（2026-11-19）。
+    SysAppOpen(usize),
+    /// 只读的系统应用页翻一屏。
+    SysPage(i32),
+    ThermalGuard,
+    ThermalLimit,
+    TileBlue,
+    TileGreen,
+    TileRed,
+    /// 磁贴底色回到主题自带的（2026-11-28）。
+    TileReset,
+    /// 改回 DHCP。
+    UseDhcp,
+    /// 备份当前槽的 vbmeta。
+    VbmetaDump,
+    /// 选中要写回的那一份。
+    VbmetaPick(usize),
+    WallpaperClear,
+    WallpaperDim,
+    /// 路径填完了，存下来并去列目录（2026-11-28）。
+    WallpaperDirDone,
+    /// 用文件夹里的第几张（2026-11-28）。
+    WallpaperFile(usize),
+    WallpaperPanX,
+    WallpaperPanY,
+    /// 挑壁纸：点一张内置的就换上，或者去掉（2026-11-28）。
+    WallpaperPick,
+    WallpaperZoom,
+    /// 改「其他」的名字（它不能删）。
+    HomeRenameRest,
+    /// 把「其他」在各栏之间往上/下挪一格：它不能删，只能挪（2026-11-27）。
+    HomeShiftRest { up: bool },
+    /// 给首页的某一条改名：进它自己的名字页。2026-11-27。
+    EntryRename(Entry),
+
 }
 
 /// What a finger on the glass does, in screen pixels: the finger by the

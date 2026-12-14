@@ -669,6 +669,9 @@ impl App {
             }
             Action::Unavailable(text) => self.say(text, now),
             Action::FilesOtg => return vec![Effect::FindImages { storage: true, usb: true }],
+            // 旧仓库这 101 个动作各有处理（old act.rs 2989 行），还没搬进来。
+            // 先不做事，等 act.rs 那一轮。
+            _ => return Vec::new(),
         }
         Vec::new()
     }

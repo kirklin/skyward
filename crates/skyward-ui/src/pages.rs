@@ -4,6 +4,11 @@ use crate::app::{
     Menu, Missing, Part, Pick, Place, Region, Rows,
     Screen, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, Target, UsbDrive, UsbLink, Wipe,
     ADDABLE, BACKUP_PARTS, DATA_PART, DATA_PARTITION, DOWNLOADS, FASTBOOT_CHOICES, LOGS, MEDIA_PART, SCREEN_OFF, TARGETS, TIME_ZONES, UTC, WIPES, installs, listed, slider_place, starting,
+    Entry, Section, Tile, DEFAULT, TILES, from_ids, to_text, default_rest, default_sections, DEFAULT_TOP, rest_is_default, ModuleRow, ImageCopy, ImageAction, SearchScope, ChargeMode, ChargeNow, Fetch, Record, RecordSetting, Serving, VbmetaKept, SortKey, AppsScope, Pinyin, SavedWlan, KernelSuJob, KernelSuStatus, KernelSuStage, KernelSuEnd, KmiRow, MagiskStatus, SDCARD, DataApp,
+    THERMAL_LIMIT_LEAST,
+    THERMAL_LIMIT_MOST,
+    THERMAL_LIMIT_DEFAULT,
+    is_newer,
 };
 use crate::canvas::Canvas;
 use crate::color::Rgba;
@@ -4209,6 +4214,258 @@ pub fn file_transfer(cx: &Ctx) -> Frame {
     let y = widgets::footnote(&mut c, t, f, y + t.m.dp(10.0), note);
 
     Frame::new(t, fit(c, t, y), out, l.pick3(["文件传输", "檔案傳輸", "File transfer"]), top)
+}
+
+/// 首页每一条的图标颜色。
+pub(crate) fn home_color(entry: Entry) -> Rgba {
+    match entry {
+        Entry::Wlan | Entry::Files | Entry::Backup | Entry::SkywardUpdate | Entry::Decrypt | Entry::Serve | Entry::FileTransfer => BLUE,
+        Entry::Modules | Entry::DataApps | Entry::Restore | Entry::Systems | Entry::Root | Entry::Usb | Entry::Relabel => PURPLE,
+        Entry::Install | Entry::Charge | Entry::Fetch | Entry::Update => GREEN,
+        Entry::Settings | Entry::HomeOrder | Entry::Terminal | Entry::Partitions | Entry::Mount => SLATE,
+        Entry::Reboot | Entry::Logs => ORANGE,
+        Entry::Wipe | Entry::Avb | Entry::Filesystems | Entry::Record | Entry::Shutdown => RED,
+        Entry::Tasks => BLUE,
+    }
+}
+
+/// 一份镜像下面的一句：多大、什么时候写的、有没有校验。
+fn image_copy_note(l: Lang, s: &State, copy: &ImageCopy) -> String {
+    let checked = match copy.sha256 {
+        Some(_) => l.pick3(["有校验", "有核對", "checked"]),
+        None => l.pick3(["无校验", "無核對", "no checksum"]),
+    };
+    let when = match copy.made {
+        0 => "—".to_string(),
+        seconds => fmt::datetime(l, seconds, s.zone()),
+    };
+    format!("{} · {when} · {checked}", fmt::bytes(copy.size))
+}
+
+/// 分区在导出那一行下面的一句：多重，super 另外说明。
+fn image_size_note(l: Lang, name: &str, size: u64) -> String {
+    if name == "super" {
+        format!(
+            "{} · {}",
+            fmt::bytes(size),
+            l.pick3(["共享分区，包含双槽逻辑分区", "共用分割區，包含雙槽邏輯分割區", "Shared, holds both slots' logical partitions"])
+        )
+    } else {
+        fmt::bytes(size)
+    }
+}
+
+/// What the KernelSU row of the root page says beside its name.
+fn kernel_su_saying(s: &State) -> String {
+    match s.kernel_su.as_ref() {
+        Some(Ok(st)) => st.version.as_deref().map(short_version).unwrap_or_else(|| s.lang.pick3(["未安装", "未安裝", "Not installed"]).to_owned()),
+        Some(Err(why)) => clip_saying(why),
+        None => s.lang.pick3(["读取失败", "讀取失敗", "Couldn't read"]).to_owned(),
+    }
+}
+
+/// 一页画布，高到装得下 `rows` 行内容：默认三屏，行多了按行高估一个上界（标题、
+/// 节标题、脚注与卡片间隔算作六行）。上限六屏 —— 画布是整屏的像素，再长就不值
+/// 得了。`fit` 之后仍按真画到的位置裁短，所以估多了并不浪费。
+///
+/// 2026-11-25 用户报的「下拉到最后」：无线网络页把整个扫描结果一次画进画布，
+/// 三屏装不下时列表尾、卡片底圆角与「添加网络」就永远滚不到。
+fn long_page_rows(cx: &Ctx, rows: usize) -> Canvas {
+    let m = &cx.t.m;
+    let wanted = m.content_top + (rows as f32 + 6.0) * m.row_h + m.margin * 2.0;
+    let (least, most) = ((m.h * 3) as f32, (m.h * 6) as f32);
+    sheet(cx, wanted.max(least).min(most) as u32, cx.t.pal.bg)
+}
+
+/// What the Magisk row of the root page says beside its name.
+fn magisk_saying(s: &State) -> String {
+    match s.magisk.as_ref() {
+        Some(Ok(st)) => st.version.as_deref().map(short_version).unwrap_or_else(|| s.lang.pick3(["未安装", "未安裝", "Not installed"]).to_owned()),
+        Some(Err(why)) => clip_saying(why),
+        None => s.lang.pick3(["读取失败", "讀取失敗", "Couldn't read"]).to_owned(),
+    }
+}
+
+/// A length of bytes in the units the pages speak.
+fn mb(bytes: u64) -> String {
+    match bytes {
+        b if b >= 1 << 20 => format!("{:.1} MB", b as f64 / (1u64 << 20) as f64),
+        b if b >= 1 << 10 => format!("{:.1} KB", b as f64 / (1u64 << 10) as f64),
+        b => format!("{b} B"),
+    }
+}
+
+/// 在线那一版怎么写在页面上：比装着的这一版新就写「可升级」，一样或旧写
+/// 「已是最新」，装都没装就只写版本号（2026-11-26）。
+fn online_saying(l: Lang, online: Option<&str>, installed: Option<&str>, not_installed: bool) -> String {
+    let Some(online) = online else {
+        return tr!(l, "读取中…", "讀取中…", "Reading…");
+    };
+    if not_installed {
+        return online.to_string();
+    }
+    match is_newer(installed, Some(online)) {
+        Some(true) => format!("{online} · {}", tr!(l, "可升级", "可升級", "Update available")),
+        Some(false) => format!("{online} · {}", tr!(l, "已是最新", "已是最新", "Up to date")),
+        None => online.to_string(),
+    }
+}
+
+/// 排序页上的「其他」：标题（点它把拎着的条目放进来）、改名与上下挪，以及
+/// 它里面的条目。它不能删——删掉的分组的条目都落到这里。
+#[allow(clippy::too_many_arguments)]
+fn order_rest_block(
+    c: &mut Canvas,
+    t: &Theme,
+    f: &Fonts,
+    l: Lang,
+    mut y: f32,
+    out: &mut Vec<Hit>,
+    s: &State,
+    rest: &[Entry],
+    pick: Option<Entry>,
+    hint: &str,
+) -> f32 {
+    let m = &t.m;
+    let before = y;
+    let rest_name = if s.home_rest_name.is_empty() {
+        l.pick3(["其他", "其他", "Others"]).to_string()
+    } else {
+        s.home_rest_name.clone()
+    };
+    y = widgets::section_bar(c, t, f, y, &format!("{rest_name} · {}", rest.len()));
+    let d = m.dp(30.0);
+    let step = m.dp(38.0);
+    out.push(Hit {
+        rect: Rect::new(m.margin, before, m.w as f32 - m.margin * 2.0 - step * 3.0, m.section_block),
+        action: Action::HomeToSection(None),
+    });
+    let cy = before + m.section_block / 2.0;
+    let right = m.w as f32 - m.margin - d / 2.0;
+    // 三个钮：改名、上移、下移。没有删除——它是兜底的那一栏。
+    let acts = [
+        (Action::HomeRenameRest, Icon::Pencil),
+        (Action::HomeShiftRest { up: true }, Icon::SortUp),
+        (Action::HomeShiftRest { up: false }, Icon::SortDown),
+    ];
+    for (k, (action, icon)) in acts.into_iter().enumerate() {
+        let bx = right - (2 - k) as f32 * step;
+        widgets::icon_button(c, t, bx, cy, d, t.pal.subtitle, icon);
+        out.push(Hit {
+            rect: Rect::new(bx - d / 2.0 - m.dp(6.0), cy - d / 2.0 - m.dp(6.0), d + m.dp(12.0), d + m.dp(12.0)),
+            action,
+        });
+    }
+    if rest.is_empty() {
+        return widgets::footnote(c, t, f, y, l.pick3(["没有剩下的条目", "沒有剩下的條目", "Nothing left over"]));
+    }
+    let dragged = s.home_drag.map(|(entry, _)| entry);
+    let shown: Vec<Entry> = rest.to_vec();
+    let rows: Vec<Row> = shown
+        .iter()
+        .map(|entry| {
+            let mut row = Row::new(entry.shown(l, &s.entry_names)).icon(home_color(*entry), entry.icon()).trail(Trail::Button);
+            if pick == Some(*entry) {
+                row = row.subtitle(hint);
+            }
+            row
+        })
+        .collect();
+    let list = widgets::list(c, t, f, y, &rows);
+    let actions: Vec<Action> = shown
+        .iter()
+        .map(|entry| match pick {
+            Some(picked) if picked == *entry => Action::HomePick(*entry),
+            Some(_) => Action::HomePlace(*entry),
+            None => Action::HomePick(*entry),
+        })
+        .collect();
+    out.extend(hits(&list.rows, &actions));
+    pencil_buttons(c, t, out, &list.rows, &shown);
+    list.bottom
+}
+
+/// 排序页每一条右边一枚铅笔：点它进改名页；整行仍然是拎起来 / 放下。
+fn pencil_buttons(c: &mut Canvas, t: &Theme, out: &mut Vec<Hit>, rows: &[Rect], entries: &[Entry]) {
+    let m = &t.m;
+    let d = m.dp(30.0);
+    for (k, row) in rows.iter().enumerate() {
+        let cx = row.x + row.w - m.inner - d / 2.0;
+        let cy = row.y + row.h / 2.0;
+        widgets::icon_button(c, t, cx, cy, d, t.pal.subtitle, Icon::Pencil);
+        out.push(Hit {
+            rect: Rect::new(cx - d / 2.0 - m.dp(6.0), cy - d / 2.0 - m.dp(6.0), d + m.dp(12.0), d + m.dp(12.0)),
+            action: Action::EntryRename(entries[k]),
+        });
+    }
+}
+
+/// 小药丸的点击区：竖直放宽到 44dp，手指略有抖动也算点在它上面。
+fn pill_hit(t: &Theme, x: f32, y: f32, w: f32, h: f32, action: Action) -> Hit {
+    let pad = (t.m.dp(44.0) - h).max(0.0) / 2.0;
+    Hit { rect: Rect::new(x - t.m.dp(4.0), y - pad, w + t.m.dp(8.0), h + pad * 2.0), action }
+}
+
+/// The partition a backup belongs to, as the restore row's title names it.
+fn st_target(target: Option<String>) -> String {
+    match target {
+        Some(t) => t,
+        None => "\u{2014}".to_owned(),
+    }
+}
+
+/// 写入卡该停在哪、写什么：滑到底开始后停在底并说「正在写入」；写完停在底说
+/// 「已写入」；失败回到原位，让手指知道可以再滑一次（2026-11-26）。
+fn write_state(job: Option<&KernelSuJob>, bytes: Option<(u64, Option<u64>, u64)>, l: Lang, idle: &str) -> (f32, String) {
+    match job {
+        Some(job) if job.outcome.is_none() => {
+            let worked = match bytes {
+                Some((done, Some(total), rate)) if total > 0 => format!("{}% · {}", done.saturating_mul(100) / total, per_second(rate)),
+                Some((done, None, rate)) => format!("{} · {}", size_text(done), per_second(rate)),
+                _ => tr!(l, "准备中…", "準備中…", "Preparing…"),
+            };
+            (1.0, format!("{} {}", tr!(l, "正在在线写入", "正在線上寫入", "Writing online"), worked))
+        }
+        Some(job) if let Some(KernelSuEnd::Failed(why)) = &job.outcome => {
+            (0.0, format!("{} · {}", tr!(l, "未写入", "未寫入", "Not written"), clip_saying(why)))
+        }
+        Some(_) => (1.0, tr!(l, "已写入", "已寫入", "Written")),
+        None => (0.0, idle.to_string()),
+    }
+}
+
+/// 版本串只留第一段：`3.3.1-56-gcfc60f8d (uapi: 6) (32736)` 后面那截是
+/// 内核接口与编号，右栏放不下，会把左边的名字挤成「K...」。
+fn short_version(text: &str) -> String {
+    clip_saying(text.split_whitespace().next().unwrap_or(text))
+}
+
+/// 一行说法最多这么长，理由太长就截断，别把右侧那一栏撑满。
+fn clip_saying(why: &str) -> String {
+    let line = why.lines().next().unwrap_or(why).trim();
+    let mut out: String = line.chars().take(28).collect();
+    if out.chars().count() < line.chars().count() {
+        out.push('…');
+    }
+    out
+}
+
+fn per_second(rate: u64) -> String {
+    if rate == 0 {
+        "…".to_string()
+    } else if rate >= 1 << 20 {
+        format!("{:.1} MiB/s", rate as f64 / (1u64 << 20) as f64)
+    } else {
+        format!("{} KiB/s", rate / 1024)
+    }
+}
+
+fn size_text(bytes: u64) -> String {
+    if bytes >= 1 << 20 {
+        format!("{:.1} MiB", bytes as f64 / (1u64 << 20) as f64)
+    } else {
+        format!("{} KiB", bytes / 1024)
+    }
 }
 
 #[cfg(test)]

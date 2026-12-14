@@ -135,6 +135,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::Root => root(cx),
         Screen::WallpaperBrowse => wallpaper_browse(cx),
         Screen::Shutdown => shutdown(cx),
+        Screen::Tasks => tasks(cx),
         // 页面还没接上：给一个空页，别让整个 render 崩。
         _ => Frame::new(cx.t, crate::canvas::Canvas::new(1, 1), Vec::new(), "", 0.0),
     }
@@ -5256,6 +5257,63 @@ pub fn shutdown(cx: &Ctx) -> Frame {
     let track = widgets::confirm(&mut c, t, f, y + t.m.dp(28.0), label, danger, s.confirm);
     let out = vec![Hit { rect: track, action: Action::Confirm(Confirm::Shutdown) }];
     Frame::new(t, c, out, l.pick3(["关机", "關機", "Power off"]), top)
+}
+
+/// 任务页：安装进行到哪一步、安装脚本最后说了什么、系统更新在下什么。
+/// 三条路各自通向能动手的那一页，这里只把状态摊开。
+pub fn tasks(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = page(cx);
+    let top = t.m.content_top;
+    // 安装：进行中看百分比，停下时看它最后一句。
+    let writing = s.install.writes();
+    let percent = format!("{}%", (s.install_share * 100.0).round().clamp(0.0, 100.0) as u32);
+    let install = if writing {
+        percent
+    } else {
+        l.pick3(["未开始", "未開始", "Not started"]).to_string()
+    };
+    let last = s
+        .install_log
+        .last()
+        .map(|line| line.trim().to_string())
+        .filter(|line| !line.is_empty())
+        .unwrap_or_else(|| l.pick3(["还没有开始安装", "還沒有開始安裝", "Nothing has been installed"]).to_string());
+    // 安装脚本：脚本跑过才有话，最后一行就是它最后说的。
+    let script = s
+        .script_output
+        .last()
+        .map(|line| line.trim().to_string())
+        .filter(|line| !line.is_empty())
+        .unwrap_or_else(|| l.pick3(["没有跑过安装脚本", "沒有執行過安裝腳本", "No install script has run"]).to_string());
+    // 系统更新：下载到哪一步、写完了没有。
+    let (fetch, fetch_note) = match &s.fetch {
+        Fetch::Idle => (l.pick3(["空闲", "閒置", "Idle"]).to_string(), String::new()),
+        Fetch::Running { done, total } => match total {
+            Some(total) if *total > 0 => (format!("{}%", (done * 100 / total).min(100)), format!("{} / {}", mb(*done), mb(*total))),
+            _ => (mb(*done), String::new()),
+        },
+        Fetch::Done { bytes, .. } => (l.pick3(["已下载", "已下載", "Downloaded"]).to_string(), mb(*bytes)),
+        Fetch::Failed(why) => (l.pick3(["失败", "失敗", "Failed"]).to_string(), why.clone()),
+        Fetch::Stopped => (l.pick3(["已停止", "已停止", "Stopped"]).to_string(), String::new()),
+    };
+    let rows = [
+        Row::new(l.pick3(["安装进度", "安裝進度", "Install"]))
+            .icon(BLUE, Icon::Install)
+            .trail(Trail::Value(&install))
+            .subtitle(&last),
+        Row::new(l.pick3(["安装脚本最后一行", "安裝腳本最後一行", "The install script's last line"]))
+            .icon(SLATE, Icon::Terminal)
+            .trail(Trail::Arrow)
+            .subtitle(&script),
+        Row::new(l.pick3(["系统下载", "系統下載", "System download"]))
+            .icon(GREEN, Icon::Globe)
+            .trail(Trail::Value(&fetch))
+            .subtitle(&fetch_note),
+    ];
+    let list = widgets::list(&mut c, t, f, top, &rows);
+    let out = hits(&list.rows, &[Action::Open(Screen::Install), Action::Open(Screen::Install), Action::Open(Screen::Update)]);
+    Frame::new(t, c, out, l.pick3(["任务", "任務", "Tasks"]), top)
 }
 
 #[cfg(test)]

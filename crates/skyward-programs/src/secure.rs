@@ -257,6 +257,14 @@ pub fn programs(steps: &[Step]) -> Vec<&Started> {
 fn weaver(phone: &Phone) -> Result<Vec<Step>> {
     let mut out = Vec::new();
     let program = behind(phone, "the weaver", WEAVER, |file| file.contains("weaver-service"))?;
+    // Xiaomi's MiWeaver talks to the TEE directly through libGPTEE_vendor.
+    // Its ODM manifest also declares the two interfaces it registers alongside
+    // IWeaver. The piano device configuration brings up tee-supplicant first.
+    if program.name == "miweaver_hal_service" && program.path == "/odm/bin/hw/android.hardware.weaver" {
+        let registers = besides(phone, program, WEAVER, |_| false);
+        let service = started(phone, program, Ready::Service(WEAVER.into()), registers);
+        return Ok(vec![Step::Start(Box::new(service))]);
+    }
     let file = file_name(program);
     let (_, through, driver) = WEAVERS.iter().find(|(ending, ..)| file.ends_with(ending)).with_context(|| format!("{} is a weaver of a make the recovery does not know", program.path))?;
     out.extend(driver.map(Step::Drive));
@@ -419,4 +427,35 @@ fn started(phone: &Phone, program: &Program, ready: Ready, registers: Vec<String
         capabilities: program.capabilities.clone().unwrap_or_default(),
     };
     Started { service, sockets: program.sockets.clone(), environment: program.environment.clone(), anew: false }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::phone::Partition;
+    use std::fs;
+
+    #[test]
+    fn miweaver_registers_its_own_interfaces_without_an_omapi_reader() {
+        let root = tempfile::tempdir().unwrap();
+        let at = root.path();
+        for dir in ["bin/hw", "etc/init", "etc/vintf/manifest"] {
+            fs::create_dir_all(at.join(dir)).unwrap();
+        }
+        fs::write(at.join("bin/hw/android.hardware.weaver"), []).unwrap();
+        fs::write(at.join("etc/init/android.hardware.weaver.rc"),
+            "service miweaver_hal_service /odm/bin/hw/android.hardware.weaver\n    user system\n    group system drmrpc\n").unwrap();
+        fs::write(at.join("etc/vintf/manifest/android.hardware.weaver.xml"), r#"<manifest version="8.0" type="device">
+            <hal format="aidl"><name>android.hardware.weaver</name><version>2</version><fqname>IWeaver/default</fqname></hal>
+            <hal format="aidl"><name>vendor.xiaomi.hardware.miauthsecretd</name><fqname>ICpaceService/default</fqname></hal>
+            <hal format="aidl"><name>vendor.xiaomi.hardware.oldcredential</name><fqname>IOldCredentialService/default</fqname></hal>
+        </manifest>"#).unwrap();
+        let odm = Partition { name: "odm".into(), mounted: "/odm".into(), at: at.into() };
+        let phone = Phone::read(vec![odm], Default::default(), None).unwrap();
+        let steps = weaver(&phone).unwrap();
+        let [Step::Start(program)] = steps.as_slice() else { panic!("unexpected steps: {steps:?}") };
+        assert_eq!(program.service.ready_service.as_deref(), Some(WEAVER));
+        assert_eq!(program.service.registers.len(), 2);
+        assert!(!program.anew);
+    }
 }

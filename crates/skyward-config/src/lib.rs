@@ -347,11 +347,20 @@ impl Default for Modules {
 /// something before a recovery can read touches from it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct Touch {
+    /// Rotate normalized touch positions counterclockwise into native scanout.
+    #[serde(default)]
+    pub rotate_left: bool,
     /// What is written once the touchscreen's input device has appeared,
     /// each value to its file: the driver makes that device as the last
     /// step of starting the controller.
     #[serde(default)]
     pub writes: Vec<Write>,
+}
+
+impl Touch {
+    pub fn orient(&self, x: f32, y: f32) -> (f32, f32) {
+        if self.rotate_left { (y, 1.0 - x) } else { (x, y) }
+    }
 }
 
 /// Partitions as the phone itself mounts them.
@@ -656,6 +665,22 @@ mod tests {
         for command in ramdisk::COMMANDS {
             assert_eq!(folder(command), folder(ramdisk::RECOVERY), "{command}");
         }
+    }
+
+    #[test]
+    fn piano_maps_portrait_touch_to_landscape_scanout() {
+        let cfg = DeviceConfig::parse(include_str!("../../../devices/local/piano.toml")).unwrap();
+        assert_eq!((cfg.display.width, cfg.display.height), (3200, 2136));
+        assert!(cfg.touch.writes.is_empty(), "keep the controller in raw mode");
+        let thp = cfg.services.iter().find(|s| s.path == "/odm/bin/touch_report_debug").unwrap();
+        assert!(!thp.oneshot && thp.args.is_empty());
+        assert!(thp.libraries.iter().any(|path| path == "/odm/lib64"));
+        assert_eq!(cfg.touch.orient(0.0, 0.0), (0.0, 1.0));
+        assert_eq!(cfg.touch.orient(1.0, 0.0), (0.0, 0.0));
+        assert_eq!(cfg.touch.orient(1.0, 1.0), (1.0, 0.0));
+        assert_eq!(cfg.touch.orient(0.0, 1.0), (1.0, 1.0));
+        assert_eq!(cfg.touch.orient(0.25, 0.75), (0.75, 0.75));
+        assert_eq!(Touch::default().orient(0.25, 0.75), (0.25, 0.75));
     }
 
     #[test]

@@ -221,6 +221,8 @@ at the next start and brings Skyward up before anything else.
 
 ## Building
 
+For a local Xiaomi Pad 8 Pro build, see [piano](devices/local/piano.md).
+
 Skyward builds with the version of Rust that `rust-toolchain.toml` names, with its
 `aarch64-linux-android` target, the Android NDK r29 and
 [cargo-ndk](https://github.com/bbqsrc/cargo-ndk). The recovery service is built for

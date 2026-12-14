@@ -127,6 +127,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::HomeIcon => home_icon(cx),
         Screen::KernelSuKmi => kernel_su_kmi(cx),
         Screen::Layout => layout(cx),
+        Screen::PickPartition => pick_partition(cx),
         // 页面还没接上：给一个空页，别让整个 render 崩。
         _ => Frame::new(cx.t, crate::canvas::Canvas::new(1, 1), Vec::new(), "", 0.0),
     }
@@ -4619,6 +4620,47 @@ pub fn layout(cx: &Ctx) -> Frame {
         ]),
     );
     Frame::new(t, fit(c, t, note), out, l.pick3(["布局备份", "佈局備份", "Layout backup"]), m.content_top)
+}
+
+/// 认不出是什么的镜像（没有像样的文件名，头也不认识）：`by-name` 里挑一个
+/// 分区，原样写进去。以前这种文件只有一个「不是本 recovery 认识的镜像」，
+/// 而 logo、modem 之类正是这样写回手机里的（2026-12-12）。
+pub fn pick_partition(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let top = t.m.content_top;
+    let name = s
+        .raw_image
+        .as_deref()
+        .and_then(|p| Path::new(p).file_name().map(|n| n.to_string_lossy().into_owned()))
+        .unwrap_or_default();
+    let note = tr!(
+        l,
+        "「{name}」不是 recovery 认得的镜像格式，选一个分区原样写入。写错分区会让手机起不来，请核对文件名。",
+        "「{name}」不是 recovery 認得的映像格式，選一個分割區原樣寫入。寫錯分割區會讓手機起不來，請核對檔案名稱。",
+        "“{name}” isn't an image this recovery knows. Choose the partition to write it to as it is; the wrong one leaves the phone unable to start."
+    );
+    let y = widgets::footnote(&mut c, t, f, top, &note);
+    let y = widgets::section(&mut c, t, f, y + t.m.dp(12.0), l.pick3(["分区", "分割區", "Partition"]));
+    let bottom = match &s.partitions {
+        Some(Ok(list)) => {
+            let texts: Vec<(String, String)> = list.iter().map(|(name, size)| (name.clone(), fmt::bytes(*size))).collect();
+            let rows: Vec<Row> = texts.iter().map(|(name, size)| Row::new(name).trail(Trail::Text(size))).collect();
+            let block = widgets::list(&mut c, t, f, y, &rows);
+            out.extend(block.rows.iter().enumerate().map(|(k, &rect)| Hit { rect, action: Action::PickRawPartition(k) }));
+            block.bottom
+        }
+        Some(Err(why)) => widgets::list(&mut c, t, f, y, &[Row::new(l.pick3(["无法读取分区表", "無法讀取分割表", "The partition table can't be read"])).subtitle(why)]).bottom,
+        None => widgets::list(&mut c, t, f, y, &[Row::new(l.pick3(["正在读取分区表", "正在讀取分割表", "Reading the partition table"])).trail(Trail::None)]).bottom,
+    };
+    let note = l.pick3([
+        "写入前会整份核对，完成后请重启。",
+        "寫入前會整份核對，完成後請重新啟動。",
+        "It is checked whole before it is written. Restart when it is done.",
+    ]);
+    let bottom = widgets::footnote(&mut c, t, f, bottom, note);
+    Frame::new(t, fit(c, t, bottom), out, l.pick3(["写入分区", "寫入分割區", "Write to a partition"]), top)
 }
 
 #[cfg(test)]

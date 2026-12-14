@@ -107,6 +107,8 @@ pub struct State {
     pub mount_failure: Option<MountFailure>,
     /// Which of [`BACKUP_PARTS`] a backup takes.
     pub backup: [bool; 5],
+    /// Present only on the madrid B recovery. Never persisted as a preference.
+    pub madrid_from_a: Option<bool>,
     /// Where a backup goes.
     pub backup_to: Place,
     pub compress: bool,
@@ -307,6 +309,7 @@ impl Default for State {
             mounts: Ok(Vec::new()),
             mount_failure: None,
             backup: [true, true, false, false, true],
+            madrid_from_a: None,
             backup_to: Place::Storage,
             compress: false,
             verify: true,

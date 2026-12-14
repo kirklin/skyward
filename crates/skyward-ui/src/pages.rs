@@ -1839,6 +1839,18 @@ pub fn backup(cx: &Ctx) -> Frame {
     let mut out = Vec::new();
     let top = t.m.content_top;
     let y = widgets::section_first(&mut c, t, f, top, l.pick(texts::backup::CONTENTS));
+    let from_a = s.madrid_from_a == Some(true);
+    let mut y = y;
+    if let Some(selected) = s.madrid_from_a {
+        let (title, detail) = if l == Lang::Ru {
+            ("Копировать слот A", "Загрузка и система A с проверкой копии")
+        } else {
+            ("Back up slot A", "Boot and system from A with verification")
+        };
+        let source = widgets::list(&mut c, t, f, y, &[Row::new(title).subtitle(detail).trail(Trail::Switch(selected))]);
+        out.extend(hits(&source.rows, &[Action::MadridSourceA]));
+        y = source.bottom;
+    }
     let system = fmt::snapshot_backup_note(l, &i.snapshot).unwrap_or(l.pick(texts::backup::SYSTEM_HOLDS));
     let (data, media) = match s.data == Data::Open {
         true => (texts::backup::DATA_HOLDS, texts::backup::MEDIA_HOLDS),
@@ -1851,10 +1863,12 @@ pub fn backup(cx: &Ctx) -> Frame {
         .iter()
         .zip(subs)
         .enumerate()
-        .map(|(k, (name, sub))| Row::new(l.pick(*name)).subtitle(sub).trail(Trail::Check(s.backup[k])))
+        .map(|(k, (name, sub))| Row::new(l.pick(*name)).subtitle(sub).trail(Trail::Check(if from_a { k < 2 } else { s.backup[k] })))
         .collect();
     let parts = widgets::list(&mut c, t, f, y, &rows);
-    out.extend(hits(&parts.rows, &[0, 1, 2, 3, 4].map(Action::BackupPart)));
+    if !from_a {
+        out.extend(hits(&parts.rows, &[0, 1, 2, 3, 4].map(Action::BackupPart)));
+    }
     let y = widgets::section(&mut c, t, f, parts.bottom, l.pick(texts::backup::SAVE_TO));
     let storage = match (s.data.storage_open(), i.storage.and_then(|storage| storage.free).map(fmt::gb)) {
         (true, Some(free)) => texts::backup::free(l, free),
@@ -1876,9 +1890,13 @@ pub fn backup(cx: &Ctx) -> Frame {
     let y = widgets::section(&mut c, t, f, named, l.pick(texts::common::OPTIONS));
     let options = widgets::list(&mut c, t, f, y, &[
         Row::new(l.pick(texts::backup::COMPRESS)).subtitle(l.pick(texts::backup::COMPRESS_NOTE)).trail(Trail::Switch(s.compress)),
-        Row::new(l.pick(texts::backup::VERIFY)).subtitle(l.pick(texts::backup::VERIFY_NOTE)).trail(Trail::Switch(s.verify)),
+        Row::new(l.pick(texts::backup::VERIFY)).subtitle(l.pick(texts::backup::VERIFY_NOTE)).trail(Trail::Switch(from_a || s.verify)),
     ]);
-    out.extend(hits(&options.rows, &[Action::Toggle(Switch::Compress), Action::Toggle(Switch::Verify)]));
+    if from_a {
+        out.extend(hits(&options.rows[..1], &[Action::Toggle(Switch::Compress)]));
+    } else {
+        out.extend(hits(&options.rows, &[Action::Toggle(Switch::Compress), Action::Toggle(Switch::Verify)]));
+    }
     let y = widgets::footnote(&mut c, t, f, options.bottom, l.pick(texts::backup::NOTE));
     let (label, danger) = confirm_label(Confirm::Backup, cx.state);
     let track = widgets::confirm(&mut c, t, f, y + t.m.dp(24.0), label, danger, s.confirm);

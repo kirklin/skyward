@@ -332,6 +332,12 @@ impl App {
                 self.state.language_chosen = true;
                 self.refresh();
             }
+            Action::MadridSourceA => {
+                if let Some(selected) = self.state.madrid_from_a.as_mut() {
+                    *selected = !*selected;
+                    self.refresh();
+                }
+            }
             Action::BackupPart(k) => {
                 self.state.backup[k].toggle();
                 self.refresh();
@@ -879,9 +885,11 @@ impl App {
             }
             Confirm::Backup => {
                 let s = &self.state;
-                let refused = if !s.backup.contains(&true) {
+                let from_a = s.madrid_from_a == Some(true);
+                let parts = if from_a { [true, true, false, false, false] } else { s.backup };
+                let refused = if !parts.contains(&true) {
                     Some(texts::toast::CHOOSE_BACKUP)
-                } else if (s.backup[DATA_PART] || s.backup[MEDIA_PART]) && s.data != Data::Open {
+                } else if (parts[DATA_PART] || parts[MEDIA_PART]) && s.data != Data::Open {
                     Some(texts::toast::DECRYPT_TO_BACK_UP)
                 } else if s.place_open(s.backup_to) {
                     None
@@ -894,7 +902,7 @@ impl App {
                     })
                 };
                 let (name, note) = (s.backup_name.clone(), s.backup_note.clone());
-                let backup = Effect::Backup { parts: s.backup, place: s.backup_to, compress: s.compress, verify: s.verify, name, note };
+                let backup = Effect::Backup { from_a, parts, place: s.backup_to, compress: s.compress, verify: from_a || s.verify, name, note };
                 match refused {
                     Some(why) => self.say(l.pick(why), now),
                     None => fx.push(backup),

@@ -123,6 +123,7 @@ fn storage_skipped() -> Skipped {
 }
 
 pub struct BackupTask {
+    pub from_a: bool,
     /// Which of [`Part::ALL`] to take.
     pub parts: [bool; 5],
     /// The folder of backups at the place chosen; this one goes into a
@@ -398,11 +399,18 @@ pub fn unread(manifest: &Manifest) -> Vec<Unread> {
 /// Make the backup: gives its folder, and what of the phone's files did
 /// not read and so is not in it.
 fn backup(t: BackupTask, tell: &dyn Fn(Event), cancel: &AtomicBool) -> Result<(PathBuf, Vec<Unread>)> {
-    let slot = skyward_vab::current_slot()?.context("not an A/B phone")?;
+    let running = skyward_vab::current_slot()?.context("not an A/B phone")?;
     let [boot, system, data, media, efs] = t.parts;
-    if system {
+    if system || t.from_a {
         no_update()?;
     }
+    let slot = if t.from_a {
+        crate::madrid::check_request(&t.device, running.suffix(), t.parts, t.verify)
+            .map_err(anyhow::Error::msg)?;
+        Slot::A
+    } else {
+        running
+    };
     let skipped = data_skipped(&t.skipped, FORMAT);
     let storage_skipped = storage_skipped();
     let mut plan: Vec<(Part, String, Source, u64)> = Vec::new();
@@ -410,20 +418,35 @@ fn backup(t: BackupTask, tell: &dyn Fn(Event), cancel: &AtomicBool) -> Result<(P
     // the data partition's archive headers.
     let mut needed = 0;
     if boot {
-        // The boot partitions are backed up as the installed system's,
-        // whose boot set goes back into them first.
-        skyward_systems::install::ensure_installed()?;
-        for name in BOOT {
+        // The stock path may put a dual-boot set back. An A export must
+        // never call it or touch any of the running slot's devices.
+        if !t.from_a {
+            skyward_systems::install::ensure_installed()?;
+        }
+        let boot_set = if t.from_a { &crate::madrid::BOOT[..] } else { &BOOT[..] };
+        for &name in boot_set {
             let device = partition(&format!("{name}{}", slot.suffix()));
-            if device.exists() {
+            if t.from_a {
+                ensure!(device.try_exists()?, "missing {name}_a");
+            }
+            if t.from_a || device.exists() {
                 let size = skyward_block::size_bytes(&device)?;
+                if t.from_a {
+                    ensure!(size > 0, "empty boot partition {name}_a");
+                }
                 plan.push((Part::Boot, name.to_string(), Source::Block(device), size));
             }
         }
     }
     if system {
         // A partition of the slot that holds nothing has nothing to keep.
-        for (base, size) in skyward_vab::slot_sizes(slot)?.into_iter().filter(|(_, size)| *size > 0) {
+        let sizes = skyward_vab::slot_sizes(slot)?;
+        if t.from_a {
+            crate::madrid::check_layout(&sizes).map_err(anyhow::Error::msg)?;
+        } else if t.device == "madrid" {
+            ensure!(sizes.iter().any(|(_, size)| *size > 0), "empty system slot, select slot A");
+        }
+        for (base, size) in sizes.into_iter().filter(|(_, size)| *size > 0) {
             plan.push((Part::System, base.clone(), Source::Logical(base), size));
         }
     }
@@ -456,11 +479,18 @@ fn backup(t: BackupTask, tell: &dyn Fn(Event), cancel: &AtomicBool) -> Result<(P
         mount::remount_writable(at, true)?;
     }
     let folder = t.into.join(&t.stamp);
+    let mut created = false;
     let made = (|| -> Result<Vec<Unread>> {
-        skyward_files::make_folders(&folder, t.ownership)?;
+        skyward_files::make_folders(&t.into, t.ownership)?;
+        // An existing (same-second) backup must survive a failed attempt.
+        skyward_files::make_folder(&t.into, &t.stamp, t.ownership)?;
+        created = true;
         let mut items: Vec<Item> = Vec::new();
         let mut left_out = Vec::new();
         for (k, (part, name, source, size)) in plan.iter().enumerate() {
+            if t.from_a {
+                no_update()?;
+            }
             let file = match (part, t.compress) {
                 (Part::Data | Part::Media, false) => format!("{name}.tar"),
                 (Part::Data | Part::Media, true) => format!("{name}.tar.lz4"),
@@ -477,9 +507,12 @@ fn backup(t: BackupTask, tell: &dyn Fn(Event), cancel: &AtomicBool) -> Result<(P
                 }
                 Source::Logical(base) => {
                     let whole = skyward_vab::map_whole(slot, base, &format!("skyward-backup-{base}{}", slot.suffix()), true)?;
-                    let copied = File::open(&whole.device)
-                        .with_context(|| format!("open {}", whole.device.display()))
-                        .and_then(|mut from| copy(&mut from, &mut writer, whole.size, cancel, &mut telling));
+                    let copied = (|| {
+                        ensure!(!t.from_a || whole.size == *size, "slot A layout changed");
+                        let mut from = File::open(&whole.device)
+                            .with_context(|| format!("open {}", whole.device.display()))?;
+                        copy(&mut from, &mut writer, whole.size, cancel, &mut telling)
+                    })();
                     skyward_vab::unmap_whole(&whole)?;
                     copied.with_context(|| format!("back up {name}"))?;
                     Vec::new()
@@ -505,6 +538,10 @@ fn backup(t: BackupTask, tell: &dyn Fn(Event), cancel: &AtomicBool) -> Result<(P
                 check(&folder, &item.stored, cancel, &mut telling).with_context(|| format!("check {}", item.name))?;
             }
         }
+        if t.from_a {
+            no_update()?;
+            ensure!(skyward_vab::current_slot()? == Some(Slot::B), "running slot changed");
+        }
         let data_key = if data { Some(data_key()?) } else { None };
         let manifest = Manifest {
             format: Manifest::layout(&items),
@@ -524,7 +561,7 @@ fn backup(t: BackupTask, tell: &dyn Fn(Event), cancel: &AtomicBool) -> Result<(P
     })();
     // A backup that did not finish is not left half made.
     let made = match made {
-        Err(e) if folder.exists() => match fs::remove_dir_all(&folder) {
+        Err(e) if created && folder.exists() => match fs::remove_dir_all(&folder) {
             Ok(()) => Err(e),
             Err(r) => Err(e.context(format!("taking away {} afterwards failed too: {r}", folder.display()))),
         },
@@ -587,6 +624,8 @@ fn restore(t: RestoreTask, tell: &dyn Fn(Event), cancel: &AtomicBool) -> Result<
     // All that can be seen before anything is written.
     let system = items.iter().any(|i| i.part == Part::System);
     if system || items.iter().any(|i| i.part == Part::Boot) {
+        ensure!(crate::madrid::restore_allowed(&t.device, &manifest.slot, slot.suffix()),
+                "refusing to restore a different slot on madrid");
         no_update()?;
     }
     let sizes = if system { skyward_vab::slot_sizes(slot)? } else { Vec::new() };

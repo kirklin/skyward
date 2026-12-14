@@ -171,12 +171,18 @@ pub struct Inputs {
     seen: HashSet<PathBuf>,
     /// What the touchscreen is told each time its panel is taken in.
     touch_writes: Vec<Write>,
+    madrid: bool,
+    first_touch_seen: bool,
     w: f32,
     h: f32,
 }
 
+fn madrid_input(name: Option<&str>, touchscreen: bool) -> bool {
+    name != Some("Xiaomi_Touch_Input_1") && (!touchscreen || name == Some("Xiaomi_Touch_Input_0"))
+}
+
 impl Inputs {
-    pub fn open(w: u32, h: u32, touch_writes: Vec<Write>) -> Result<Self> {
+    pub fn open(w: u32, h: u32, touch_writes: Vec<Write>, madrid: bool) -> Result<Self> {
         let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
         if fd < 0 {
             return Err(io::Error::last_os_error()).context("create inotify instance");
@@ -197,6 +203,8 @@ impl Inputs {
             buttons: Vec::new(),
             seen: HashSet::new(),
             touch_writes,
+            madrid,
+            first_touch_seen: false,
             w: w as f32,
             h: h as f32,
         };
@@ -222,6 +230,10 @@ impl Inputs {
                 .is_some_and(|a| a.contains(AbsoluteAxisCode::ABS_MT_POSITION_X) && a.contains(AbsoluteAxisCode::ABS_MT_POSITION_Y));
             let keys = dev.supported_keys().is_some_and(|k| KEYS.iter().any(|c| k.contains(*c)));
             eprintln!("input {}: {:?} direct={direct} multitouch={mt} keys={keys}", path.display(), dev.name().unwrap_or("?"));
+            // Do not route DSI-2 touches (or its key events) to recovery.
+            if self.madrid && !madrid_input(dev.name(), direct && mt) {
+                continue;
+            }
             if direct && mt && self.panel.is_none() {
                 self.wakeful.add(dev.as_raw_fd())?;
                 self.panel = Some(Panel::new(path, dev)?);
@@ -313,6 +325,29 @@ impl Inputs {
             let (path, _) = self.buttons.remove(i);
             self.seen.remove(&path);
         }
+        if self.madrid && !self.first_touch_seen && out.iter().any(|e| matches!(e, Event::Touch(_, _))) {
+            self.first_touch_seen = true;
+            let _ = skyward_sys::kmsg("madrid touch: first front-panel event");
+        }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_front_panel_and_buttons_on_madrid() {
+        assert!(madrid_input(Some("Xiaomi_Touch_Input_0"), true));
+        assert!(!madrid_input(Some("Xiaomi_Touch_Input_1"), true));
+        assert!(!madrid_input(Some("Xiaomi_Touch_Input_1"), false));
+        assert!(!madrid_input(None, true));
+        assert!(madrid_input(Some("gpio-keys"), false));
+    }
+
+    #[test]
+    fn unrelated_direct_panel_is_not_front() {
+        assert!(!madrid_input(Some("unrelated"), true));
     }
 }

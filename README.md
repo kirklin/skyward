@@ -2,6 +2,8 @@
 
 # Skyward
 
+> **Xiaomi 18 Pro Max (madrid)** — [Global 4.0.5.0 installation, return to A and build guide](madrid/README.md). This phone has no standalone recovery partition. Do not follow the standard flashing instructions below for madrid.
+
 English | [简体中文](README.zh-CN.md)
 
 Skyward is a recovery written in Rust, from scratch.

@@ -125,6 +125,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::WlanAdd => wlan_add(cx),
         Screen::FileTransfer => file_transfer(cx),
         Screen::HomeIcon => home_icon(cx),
+        Screen::KernelSuKmi => kernel_su_kmi(cx),
         // 页面还没接上：给一个空页，别让整个 render 崩。
         _ => Frame::new(cx.t, crate::canvas::Canvas::new(1, 1), Vec::new(), "", 0.0),
     }
@@ -4496,6 +4497,28 @@ pub fn home_icon(cx: &Ctx) -> Frame {
     let bottom = y + rows as f32 * (size + gap);
     let note = widgets::footnote(&mut c, t, f, bottom, l.pick3(["点一个图标就用它", "點一個圖示就用它", "Tap an icon to use it"]));
     Frame::new(t, fit(c, t, note), out, l.pick3(["选个图标", "選個圖示", "Pick an icon"]), top)
+}
+
+/// The KMI the KernelSU page writes: the list, each one checked or not.
+pub fn kernel_su_kmi(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let y = t.m.content_top;
+    let st = s.kernel_su.as_ref().and_then(|r| r.as_ref().ok());
+    let rows: Vec<Row> = st
+        .map(|st| {
+            st.kmis
+                .iter()
+                .enumerate()
+                .map(|(k, row)| Row::new(&row.id).subtitle(&row.target).trail(Trail::Check(s.kernel_su_kmi == Some(k) || st.default == Some(k))))
+                .collect()
+        })
+        .unwrap_or_default();
+    let picks: Vec<Action> = (0..rows.len()).map(Action::KernelSuKmi).collect();
+    let list = widgets::list(&mut c, t, f, y, &rows);
+    out.extend(hits(&list.rows, &picks));
+    Frame::new(t, c.crop_height(fitted(t, list.bottom)), out, l.pick3(["KMI", "KMI", "KMI"]), t.m.content_top)
 }
 
 #[cfg(test)]

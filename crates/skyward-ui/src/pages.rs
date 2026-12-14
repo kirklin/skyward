@@ -124,6 +124,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::WlanNetwork => wlan_network(cx),
         Screen::WlanAdd => wlan_add(cx),
         Screen::FileTransfer => file_transfer(cx),
+        Screen::HomeIcon => home_icon(cx),
         // 页面还没接上：给一个空页，别让整个 render 崩。
         _ => Frame::new(cx.t, crate::canvas::Canvas::new(1, 1), Vec::new(), "", 0.0),
     }
@@ -4466,6 +4467,35 @@ fn size_text(bytes: u64) -> String {
     } else {
         format!("{} KiB", bytes / 1024)
     }
+}
+
+/// 挑栏目图标：全部图标排成格子，点一个就用它。
+pub fn home_icon(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let m = &t.m;
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let top = m.content_top;
+    let columns = 5usize;
+    let gap = m.dp(10.0);
+    let size = (m.w as f32 - m.margin * 2.0 - gap * (columns as f32 - 1.0)) / columns as f32;
+    let y = top;
+    for (at, icon) in crate::icons::ALL.iter().enumerate() {
+        let column = at % columns;
+        let row = at / columns;
+        let x = m.margin + column as f32 * (size + gap);
+        let at_y = y + row as f32 * (size + gap);
+        if *icon == s.section_icon {
+            // 选中的那枚加一圈浅底，一眼看得出来。
+            c.fill_round_rect(x - 4.0, at_y - 4.0, size + 8.0, size + 8.0, m.card_radius, t.pal.search);
+        }
+        icons::tile(&mut c, t, x + size / 2.0 - m.dp(24.0), at_y + size / 2.0 - m.dp(24.0), if *icon == s.section_icon { t.pal.accent } else { BLUE }, *icon);
+        out.push(Hit { rect: Rect::new(x, at_y, size, size), action: Action::HomePickIcon(at) });
+    }
+    let rows = crate::icons::ALL.len().div_ceil(columns);
+    let bottom = y + rows as f32 * (size + gap);
+    let note = widgets::footnote(&mut c, t, f, bottom, l.pick3(["点一个图标就用它", "點一個圖示就用它", "Tap an icon to use it"]));
+    Frame::new(t, fit(c, t, note), out, l.pick3(["选个图标", "選個圖示", "Pick an icon"]), top)
 }
 
 #[cfg(test)]

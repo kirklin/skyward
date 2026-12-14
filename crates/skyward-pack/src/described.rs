@@ -53,7 +53,7 @@ impl LocalImage {
 }
 
 impl fs_core::BlockRead for LocalImage {
-    fn read_at(&self, offset: u64, mut buf: &mut [u8]) -> fs_core::Result<()> {
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> fs_core::Result<()> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::FileExt;
@@ -62,6 +62,7 @@ impl fs_core::BlockRead for LocalImage {
         #[cfg(windows)]
         {
             use std::os::windows::fs::FileExt;
+            let mut buf = buf;
             let mut pos = offset;
             while !buf.is_empty() {
                 let n = self.file.seek_read(buf, pos).map_err(fs_core::Error::Io)?;

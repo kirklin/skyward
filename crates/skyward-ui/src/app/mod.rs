@@ -10,7 +10,7 @@ pub const THERMAL_LIMIT_DEFAULT: u8 = 45;
 
 pub const SDCARD: &str = "/sdcard";
 
-pub use home::{Entry, Section, DEFAULT_TOP, default_rest, default_sections, rest_is_default};
+pub use home::{Entry, Section, DEFAULT_TOP, default_rest, default_sections, factory, rest_is_default};
 pub use state::{ModuleRow, SortKey, AppsScope, ChargeMode, ChargeNow, Fetch, ImageAction, ImageCopy, Pinyin, Record, RecordSetting, SavedWlan, SearchScope, Serving, VbmetaKept};
 pub use tiles::{DEFAULT, TILES, Tile, from_ids, to_text};
 pub use dataapp::DataApp;
@@ -341,6 +341,10 @@ pub enum Confirm {
     DeleteEntries,
     /// Delete the backup the restore page shows.
     DeleteBackup,
+    /// Write the image chosen on the image page back into its partition.
+    ImageRestore,
+    /// Delete the image chosen on the image page.
+    ImageDelete,
     /// Install the update that waits to be agreed to.
     Install,
     /// Install an update that erases all user data after it.

@@ -148,6 +148,9 @@ pub struct Battery {
     pub full: Option<u64>,
     /// Voltage in µV.
     pub voltage: Option<u64>,
+    /// Current in µA, as the kernel signs it: negative while the battery is
+    /// being charged, positive while it is being drained.
+    pub current: Option<i64>,
     /// A charger charging it quickly, as Xiaomi's Qualcomm phones tell
     /// beside their power supplies.
     pub quick: bool,
@@ -157,6 +160,15 @@ pub struct Battery {
 }
 
 impl Battery {
+    /// The power going in or out of the battery, in watts: the current's
+    /// magnitude times the voltage, the current being signed by the kernel
+    /// and negative while the battery is charged. None where either is not
+    /// told.
+    pub fn watts(&self) -> Option<f32> {
+        let (current, voltage) = (self.current?, self.voltage?);
+        Some((current.unsigned_abs() as f32 * voltage as f32) / 1e12)
+    }
+
     /// Whether it charges, or is full and topped up.
     pub fn charging(&self) -> bool {
         matches!(self.charge, Charge::Charging | Charge::Full)
@@ -484,6 +496,31 @@ where
     read_opt(path)?.map(|s| parse(&s, what)).transpose()
 }
 
+/// A number read only to be shown: a file that cannot be read, or holds
+/// something that is not a number, counts as not told.
+///
+/// These fields must not sink the whole [`Battery`] read: the charge check
+/// before an install needs `level` and `charge`, and a bad value in a field
+/// that is only displayed must not hold an install up.
+fn parse_lenient<T: FromStr>(path: impl AsRef<Path>) -> Option<T> {
+    read_opt(path).ok().flatten().and_then(|s| s.trim().parse::<T>().ok())
+}
+
+/// A capacity read only if it is a positive number.
+///
+/// A phone may report `charge_full` as a negative number, which reads as a
+/// `u32` that was not filled in yet taken as signed; parsing it as `u64`
+/// fails the whole read, and an install stops on
+/// `charge_full: "-1937387632": invalid digit found in string`.
+fn parse_positive(path: impl AsRef<Path>) -> Result<Option<u64>> {
+    let Some(text) = read_opt(path)? else { return Ok(None) };
+    let text = text.trim();
+    if text.starts_with('-') {
+        return Ok(None);
+    }
+    Ok(text.parse::<u64>().ok())
+}
+
 fn cpu(root: &Path) -> Result<Cpu> {
     let ids = cpulist(&read(root.join("possible"))?)?;
     let mut max_khz: Option<u32> = None;
@@ -594,13 +631,14 @@ fn battery(root: &Path) -> Result<Option<Battery>> {
         charge,
         temp: parse_opt(dir.join("temp"), "temp")?,
         health: read_opt(dir.join("health"))?,
-        cycles: parse_opt(dir.join("cycle_count"), "cycle_count")?,
-        design: parse_opt(dir.join("charge_full_design"), "charge_full_design")?,
-        full: parse_opt(dir.join("charge_full"), "charge_full")?,
-        voltage: parse_opt(dir.join("voltage_now"), "voltage_now")?,
+        cycles: parse_lenient(dir.join("cycle_count")),
+        design: parse_positive(dir.join("charge_full_design"))?,
+        full: parse_positive(dir.join("charge_full"))?,
+        voltage: parse_lenient(dir.join("voltage_now")),
+        current: parse_lenient(dir.join("current_now")),
         // How quickly the charger charges: 0 normally, then fast, flash,
         // turbo and super, which the stock SystemUI all counts quick.
-        quick: parse_opt::<u8>(root.with_file_name("qcom-battery").join("quick_charge_type"), "quick_charge_type")?.is_some_and(|k| (1..=4).contains(&k)),
+        quick: parse_lenient::<u8>(root.with_file_name("qcom-battery").join("quick_charge_type")).is_some_and(|k| (1..=4).contains(&k)),
         plugged,
     }))
 }

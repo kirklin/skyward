@@ -11,6 +11,30 @@ pub enum Slider {
     Brightness,
     /// How strongly the motor taps.
     Vibration,
+    /// How warm the battery may get before the charge is stepped down, in
+    /// whole degrees Celsius from [`THERMAL_LIMIT_LEAST`] to
+    /// [`THERMAL_LIMIT_MOST`].
+    ThermalLimit,
+    /// 自定义强调色的三个分量（2026-11-28）。
+    AccentRed,
+    AccentGreen,
+    AccentBlue,
+    /// 自定义背景色的三个分量（2026-11-28）。
+    BackRed,
+    BackGreen,
+    BackBlue,
+    /// 磁贴底色的三个分量（2026-11-28）。
+    TileRed,
+    TileGreen,
+    TileBlue,
+    /// 前景有多实：0 全透（只剩壁纸），1 全不透明（2026-11-28）。
+    Foreground,
+    /// 壁纸压暗与缩放（2026-11-28）。
+    WallpaperDim,
+    WallpaperZoom,
+    /// 壁纸取哪一块（2026-11-28）。
+    WallpaperPanX,
+    WallpaperPanY,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +63,16 @@ pub enum Switch {
     KeepBackups,
     /// Leave the second system when a factory reset keeps files.
     KeepSystems,
+    /// Step the charge down when the battery is past the limit the charge
+    /// page keeps.
+    ThermalGuard,
+    /// A charge step, which is chosen rather than switched: the one already
+    /// chosen is not offered as something to tap.
+    ChargeStep(ChargeMode),
+    /// 首页的分组栏全都摊开（关掉就全折起来）。单独点某一栏只改那一栏，
+    /// 记住每一栏打开还是折着：开着就按上次的来，关掉就每次起来全折起
+    /// （同步自 Ff428，2026-11-28）。
+    HomeOpen,
 }
 
 /// A log the logs page exports.
@@ -419,7 +453,68 @@ impl App {
         match which {
             Slider::Brightness => slider_place(self.state.brightness),
             Slider::Vibration => self.state.vibration,
+            Slider::ThermalLimit => {
+                let span = f32::from(THERMAL_LIMIT_MOST - THERMAL_LIMIT_LEAST);
+                (f32::from(self.state.thermal_limit - THERMAL_LIMIT_LEAST) / span).clamp(0.0, 1.0)
+            }
+            Slider::AccentRed | Slider::AccentGreen | Slider::AccentBlue => {
+                let (r, g, b) = Self::accent_of(self.state.accent);
+                let at = match which {
+                    Slider::AccentRed => r,
+                    Slider::AccentGreen => g,
+                    _ => b,
+                };
+                f32::from(at) / 255.0
+            }
+            Slider::BackRed | Slider::BackGreen | Slider::BackBlue => {
+                let (r, g, b) = Self::background_of(self.state.background, self.state.theme);
+                let at = match which {
+                    Slider::BackRed => r,
+                    Slider::BackGreen => g,
+                    _ => b,
+                };
+                f32::from(at) / 255.0
+            }
+            Slider::TileRed | Slider::TileGreen | Slider::TileBlue => {
+                let (r, g, b) = Self::tile_of(self.state.tile_tint);
+                let at = match which {
+                    Slider::TileRed => r,
+                    Slider::TileGreen => g,
+                    _ => b,
+                };
+                f32::from(at) / 255.0
+            }
+            Slider::Foreground => self.state.foreground,
+            Slider::WallpaperDim => self.state.wallpaper_dim,
+            // 缩放 1..4，滑杆上按 0..1 摆。
+            Slider::WallpaperZoom => (self.state.wallpaper_zoom - 1.0) / 3.0,
+            Slider::WallpaperPanX => self.state.wallpaper_pan_x,
+            Slider::WallpaperPanY => self.state.wallpaper_pan_y,
         }
+    }
+
+    /// 当前背景色：主人没起就用这个主题自带的。
+    pub fn background_of(background: Option<(u8, u8, u8)>, theme: u8) -> (u8, u8, u8) {
+        background.unwrap_or_else(|| {
+            let t = match theme {
+                1 => crate::theme::Theme::dark(1, 1, 1.0),
+                _ => crate::theme::Theme::light(1, 1, 1.0),
+            };
+            (t.pal.bg.r, t.pal.bg.g, t.pal.bg.b)
+        })
+    }
+
+    /// 当前强调色：主人没起就用亮色主题自带的。
+    pub fn accent_of(accent: Option<(u8, u8, u8)>) -> (u8, u8, u8) {
+        accent.unwrap_or_else(|| {
+            let a = crate::theme::Theme::light(1, 1, 1.0).pal.accent;
+            (a.r, a.g, a.b)
+        })
+    }
+
+    /// 磁贴底色：主人没起就用控制中心原来那个中性深灰。
+    pub fn tile_of(tile_tint: Option<(u8, u8, u8)>) -> (u8, u8, u8) {
+        tile_tint.unwrap_or((53, 53, 55))
     }
 
     /// Set a slider to `level` of its span, the brightness to the light
@@ -427,10 +522,117 @@ impl App {
     /// again.
     pub(super) fn set_level(&mut self, t: &Theme, which: Slider, track: Rect, level: f32) {
         let level = level.clamp(0.0, 1.0);
-        match which {
-            Slider::Brightness => self.state.brightness = brightness_at(level),
-            Slider::Vibration => self.state.vibration = level,
+        // 颜色滑杆一拖，整套主题的墨色与卡片都跟着变（`App::theme()` 按底色
+        // 重算），所以不能只重画滑杆那一块：整页标脏，下一帧一起画，否则
+        // 会看到色样变了、别的没变（2026-11-28）。
+        let recolours = matches!(
+            which,
+            Slider::AccentRed
+                | Slider::AccentGreen
+                | Slider::AccentBlue
+                | Slider::BackRed
+                | Slider::BackGreen
+                | Slider::BackBlue
+                | Slider::TileRed
+                | Slider::TileGreen
+                | Slider::TileBlue
+        );
+        if recolours {
+            let part = (level * 255.0).round() as u8;
+            if matches!(which, Slider::AccentRed | Slider::AccentGreen | Slider::AccentBlue) {
+                let (r, g, b) = Self::accent_of(self.state.accent);
+                self.state.accent = Some(match which {
+                    Slider::AccentRed => (part, g, b),
+                    Slider::AccentGreen => (r, part, b),
+                    _ => (r, g, part),
+                });
+            } else if matches!(which, Slider::BackRed | Slider::BackGreen | Slider::BackBlue) {
+                let (r, g, b) = Self::background_of(self.state.background, self.state.theme);
+                self.state.background = Some(match which {
+                    Slider::BackRed => (part, g, b),
+                    Slider::BackGreen => (r, part, b),
+                    _ => (r, g, part),
+                });
+            } else {
+                let (r, g, b) = Self::tile_of(self.state.tile_tint);
+                self.state.tile_tint = Some(match which {
+                    Slider::TileRed => (part, g, b),
+                    Slider::TileGreen => (r, part, b),
+                    _ => (r, g, part),
+                });
+            }
+            // 颜色一变整套主题都变（`App::theme()` 按底色重算墨色与卡片），
+            // 缓存的那一帧必须丢掉，否则画面还是旧的——只标 dirty 不够，
+            // `compose` 会直接复用旧帧（2026-11-28 真机：颜色滑杆看着不跟手）。
+            self.refresh();
+            return;
         }
+        if matches!(
+            which,
+            Slider::Foreground
+                | Slider::WallpaperDim
+                | Slider::WallpaperZoom
+                | Slider::WallpaperPanX
+                | Slider::WallpaperPanY
+        ) {
+            match which {
+                Slider::Foreground => self.state.foreground = level,
+                Slider::WallpaperDim => self.state.wallpaper_dim = level,
+                // 缩放不改原图，按 1..4 重新采样一次（不碰磁盘）。
+                Slider::WallpaperZoom => self.state.wallpaper_zoom = 1.0 + level * 3.0,
+                Slider::WallpaperPanX => self.state.wallpaper_pan_x = level,
+                _ => self.state.wallpaper_pan_y = level,
+            }
+            // 缩放与平移都不碰磁盘：从**原图**重新采一次（在已经缩过的图上再缩
+            // 一次会算出空的一块，真机上就是「一拖滑杆壁纸没了」，2026-11-28）。
+            let (z, px, py) = (self.state.wallpaper_zoom, self.state.wallpaper_pan_x, self.state.wallpaper_pan_y);
+            if let Some(paper) = &self.state.wallpaper_original {
+                self.state.wallpaper_paper = Some(paper.placed(z, px, py));
+            }
+            // 壁纸那几根也一样：改的是铺在最底下那一层，缓存帧必须丢掉。
+            self.refresh();
+            return;
+        }
+        // 电池温度上限是一整度，落在整度上而不是两度之间（控制中心里没有它，
+        // 这一根在充电页）。
+        if which == Slider::ThermalLimit {
+            let span = f32::from(THERMAL_LIMIT_MOST - THERMAL_LIMIT_LEAST);
+            let step = (level * span).round() as u8;
+            self.state.thermal_limit = (THERMAL_LIMIT_LEAST + step).min(THERMAL_LIMIT_MOST);
+            // 不再就地把滑杆那一块重画：`fill_rect` 铺的是一块**方**的卡片色，
+            // 两端就留下直角（有壁纸、卡片半透明时最明显）。
+            self.layer = None;
+            self.dirty = true;
+            self.refresh();
+            return;
+        }
+        let value = match which {
+            Slider::Brightness => &mut self.state.brightness,
+            Slider::Vibration => &mut self.state.vibration,
+            #[allow(unreachable_patterns)]
+            _ => unreachable!(),
+            Slider::ThermalLimit => unreachable!("the battery's limit is set above"),
+            Slider::AccentRed | Slider::AccentGreen | Slider::AccentBlue => {
+                unreachable!("a colour component is a whole number, set above")
+            }
+            Slider::TileRed | Slider::TileGreen | Slider::TileBlue => {
+                unreachable!("a colour component is a whole number, set above")
+            }
+            Slider::BackRed | Slider::BackGreen | Slider::BackBlue => {
+                unreachable!("a background component is a whole number, set above")
+            }
+            Slider::Foreground
+            | Slider::WallpaperDim
+            | Slider::WallpaperZoom
+            | Slider::WallpaperPanX
+            | Slider::WallpaperPanY => unreachable!("set above"),
+        };
+        *value = match which {
+            Slider::Brightness => brightness_at(level),
+            _ => level.clamp(0.0, 1.0),
+        };
+        // 亮度与马达强度就地补画那一块：整页重画会把滚动位置一起复位，
+        // 拖动时手指与轨道就对不上了（上游一直是就地画）。
         if let Some(fr) = self.frame.as_mut() {
             fr.canvas.fill_rect(track.x, track.y, track.w, track.h, t.pal.card);
             widgets::slider(&mut fr.canvas, t, track.x, track.y, track.w, level);

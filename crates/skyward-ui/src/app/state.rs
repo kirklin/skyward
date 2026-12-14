@@ -51,6 +51,39 @@ pub enum ChargeMode {
     Fastest,
 }
 
+impl ChargeMode {
+    /// The steps, in the order the page offers them.
+    pub const ALL: [ChargeMode; 3] = [ChargeMode::Plain, ChargeMode::Fast, ChargeMode::Fastest];
+
+    /// The name it is kept by in the settings file, so a later version that
+    /// lists the steps otherwise reads it the same.
+    pub fn name(self) -> &'static str {
+        match self {
+            ChargeMode::Plain => "plain",
+            ChargeMode::Fast => "fast",
+            ChargeMode::Fastest => "fastest",
+        }
+    }
+
+    /// The step a settings file names, where it names one this version has.
+    pub fn named(name: &str) -> Option<ChargeMode> {
+        ChargeMode::ALL.into_iter().find(|mode| mode.name() == name)
+    }
+
+    /// Whether a charge the step allows can warm the battery enough for the
+    /// limit to matter: on the plain step it cannot, so the guard is neither
+    /// offered nor obeyed.
+    pub fn guarded(self) -> bool {
+        !matches!(self, ChargeMode::Plain)
+    }
+}
+
+/// The least and the most the battery's temperature may be limited to, in
+/// whole degrees Celsius, and where the slider starts.
+pub const THERMAL_LIMIT_LEAST: u8 = 40;
+pub const THERMAL_LIMIT_MOST: u8 = 55;
+pub const THERMAL_LIMIT_DEFAULT: u8 = 45;
+
 /// How a download asked for on the download page stands.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Fetch {

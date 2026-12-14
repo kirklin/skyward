@@ -126,6 +126,8 @@ impl App {
                     let said = match which {
                         Slider::Brightness => texts::toast::BRIGHTNESS_KEYS,
                         Slider::Vibration => texts::toast::VIBRATION_KEYS,
+                        // 其余滑杆不在控制中心的键控范围里：只说一句微调。
+                        _ => texts::toast::VIBRATION_KEYS,
                     };
                     self.say(l.pick(said), now);
                 }

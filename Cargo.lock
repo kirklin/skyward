@@ -2016,6 +2016,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "qrcodegen"
+version = "1.8.0"
+
+[[package]]
 name = "quick-error"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2825,6 +2829,7 @@ dependencies = [
  "libc",
  "png",
  "proc-macro2",
+ "qrcodegen",
  "quote",
  "serde",
  "serde_json",

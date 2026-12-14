@@ -82,7 +82,11 @@ impl App {
                     Switch::ShowPassword => &mut self.state.show_password,
                     Switch::KeepBackups => &mut self.state.keep_backups,
                     Switch::KeepSystems => &mut self.state.keep_systems,
-                    Switch::Wlan | Switch::SystemTimeZone => unreachable!("the switch is turned above"),
+                    Switch::ThermalGuard => &mut self.state.thermal_guard,
+                    Switch::HomeOpen => &mut self.state.home_keep_open,
+                    Switch::Wlan | Switch::SystemTimeZone | Switch::ChargeStep(_) => {
+                        unreachable!("the switch is turned above")
+                    }
                 };
                 *on = !*on;
                 let now_on = *on;

@@ -13,6 +13,7 @@ workspace = true
 pinyin-input = []
 
 [dependencies]
+qrcodegen = { path = "../../vendor/qrcodegen" }
 anyhow = { workspace = true }
 ab_glyph = "0.2.32"
 # The stock status bar's outlines are filled as glyphs are.

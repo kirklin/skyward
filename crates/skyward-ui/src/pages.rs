@@ -4,7 +4,7 @@ use crate::app::{
     Menu, Missing, Part, Pick, Place, Region, Rows,
     Screen, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, Target, UsbDrive, UsbLink, Wipe,
     ADDABLE, BACKUP_PARTS, DATA_PART, DATA_PARTITION, DOWNLOADS, FASTBOOT_CHOICES, LOGS, MEDIA_PART, SCREEN_OFF, TARGETS, TIME_ZONES, UTC, WIPES, installs, listed, slider_place, starting,
-    Entry, Section, Tile, DEFAULT, TILES, from_ids, to_text, default_rest, default_sections, DEFAULT_TOP, rest_is_default, ModuleRow, ImageCopy, ImageAction, SearchScope, ChargeMode, ChargeNow, Fetch, Record, RecordSetting, Serving, VbmetaKept, SortKey, AppsScope, Pinyin, SavedWlan, KernelSuJob, KernelSuStatus, KernelSuStage, KernelSuEnd, KmiRow, MagiskStatus, SDCARD, DataApp,
+    Entry, Section, Tile, DEFAULT, TILES, factory, from_ids, to_text, default_rest, default_sections, DEFAULT_TOP, rest_is_default, ModuleRow, ImageCopy, ImageAction, SearchScope, ChargeMode, ChargeNow, Fetch, Record, RecordSetting, Serving, VbmetaKept, SortKey, AppsScope, Pinyin, SavedWlan, KernelSuJob, KernelSuStatus, KernelSuStage, KernelSuEnd, KmiRow, MagiskStatus, SDCARD, DataApp,
     THERMAL_LIMIT_LEAST,
     THERMAL_LIMIT_MOST,
     THERMAL_LIMIT_DEFAULT,
@@ -136,6 +136,26 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::WallpaperBrowse => wallpaper_browse(cx),
         Screen::Shutdown => shutdown(cx),
         Screen::Tasks => tasks(cx),
+        Screen::HomeOrder => home_order(cx),
+        Screen::HomeSection => home_section(cx),
+        Screen::EntryName => entry_name(cx),
+        Screen::HomeTitle => home_title(cx),
+        Screen::LayoutBrowse => layout_browse(cx),
+        Screen::Accent => accent(cx),
+        Screen::WallpaperFolder => wallpaper_folder(cx),
+        Screen::Modules => modules(cx),
+        Screen::DataApps => data_apps(cx),
+        Screen::SystemApps => system_apps(cx),
+        Screen::StoppedApps => stopped_apps(cx),
+        Screen::DataAppInfo => data_app_info(cx),
+        Screen::ModuleInfo => module_info(cx),
+        Screen::ImageBackup => image_backup(cx),
+        Screen::Fetch => fetch(cx),
+        Screen::Charge => charge(cx),
+        Screen::Avb => avb(cx),
+        Screen::FilesOtg => files_otg(cx),
+        Screen::WlanStatic => wlan_static(cx),
+        Screen::Partitions => partitions(cx),
         // 页面还没接上：给一个空页，别让整个 render 崩。
         _ => Frame::new(cx.t, crate::canvas::Canvas::new(1, 1), Vec::new(), "", 0.0),
     }
@@ -5373,6 +5393,1909 @@ pub fn serve(cx: &Ctx) -> Frame {
     }
     Frame::new(t, fit(c, t, bottom), out, l.pick3(SERVE), m.content_top)
 }
+
+pub fn accent(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let m = &t.m;
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let mut y = m.content_top;
+
+    // 壁纸摆在最上面：先看到「挑一张图」，再往下才是配色
+    // （2026-11-28 主人要求）。滑杆一组也折起来，默认收起。
+    // 折叠用的那一行：右边一枚圆钮，圆钮左边一枚「展开 / 收起」的小字，
+    // 整行都能点（2026-11-28 主人要求加提示）。
+    let fold_row = |c: &mut Canvas, out: &mut Vec<Hit>, at: usize, open: bool, cy: f32| {
+        let d = m.dp(30.0);
+        let bx = m.w as f32 - m.margin - d / 2.0 - m.dp(2.0);
+        widgets::fold_button(c, t, bx, cy, d, !open);
+        let hint = if open {
+            l.pick3(["收起", "收起", "Hide"])
+        } else {
+            l.pick3(["展开", "展開", "Show"])
+        };
+        let px = m.dp(12.0);
+        let w = c.text_width(&f.body, hint, px);
+        c.text(&f.body, hint, bx - d / 2.0 - m.dp(8.0) - w, cy + px * 0.36, px, t.pal.subtitle, None);
+        out.push(Hit {
+            rect: Rect::new(m.margin, cy - d / 2.0, m.w as f32 - m.margin * 2.0, d),
+            action: Action::FoldPalette(at),
+        });
+    };
+
+    let wall_open = s.palette_open.get(3).copied().unwrap_or(false);
+    // 标题和下面三组用同一套画法（`f.heading` + dp(19)、同一条基线），
+    // 折角的圆钮才落得一样高（2026-11-28 主人：壁纸那枚偏低）。
+    {
+        let head_y = y;
+        let label_top = head_y + m.section_label_top;
+        c.text(&f.heading, l.pick3(["壁纸", "壁紙", "Wallpaper"]), m.margin + m.dp(2.0), label_top + m.dp(6.0), m.dp(19.0), t.pal.section, None);
+        fold_row(&mut c, &mut out, 3, wall_open, label_top + m.dp(6.0) - m.dp(7.0));
+        y = head_y + m.section_block;
+    }
+    // 当前这张长什么样：一条居中的预览，左右各留两倍边距，宽高 2:1。
+    if let Some(paper) = s.wallpaper_paper.as_ref() {
+        // 正方形预览：原来按 2:1，主人要求改成方的（2026-11-28）。
+        let pw = m.w as f32 - m.margin * 4.0;
+        let ph = pw;
+        c.fill_round_rect(m.margin * 2.0, y, pw, ph, m.card_radius, t.pal.search);
+        c.paint_picture_in(paper, m.margin * 2.0, y, pw, ph, m.card_radius);
+        y += ph + m.card_gap;
+    }
+    let has = s.wallpaper_file.is_some();
+    let mut rows = vec![
+        Row::new(l.pick3(["挑一张图", "挑一張圖", "Choose a picture"]))
+            .icon(PURPLE, Icon::Camera)
+            .trail(Trail::Arrow),
+    ];
+    if has {
+        rows.push(Row::new(l.pick3(["去掉壁纸", "去掉壁紙", "No wallpaper"])).icon(SLATE, Icon::Wipe));
+    }
+    let pick = widgets::list(&mut c, t, f, y, &rows);
+    let acts: Vec<Action> = if has {
+        vec![Action::WallpaperPick, Action::WallpaperClear]
+    } else {
+        vec![Action::WallpaperPick]
+    };
+    out.extend(hits(&pick.rows, &acts));
+    y = pick.bottom;
+    if has && wall_open {
+        // 五根滑杆合成一张卡：原来一张一根，一屏全被滑杆吃掉
+        // （2026-11-28 主人要求）。
+        let (tracks, card_bottom) = widgets::slider_stack(
+            &mut c,
+            t,
+            f,
+            y + m.card_gap,
+            &[
+                (Caption::Sun, l.pick3(["前景", "前景", "Foreground"]), s.foreground),
+                (Caption::Sun, l.pick3(["压暗", "壓暗", "Dim"]), s.wallpaper_dim),
+                (Caption::Sun, l.pick3(["缩放", "縮放", "Zoom"]), (s.wallpaper_zoom - 1.0) / 3.0),
+                (Caption::Sun, l.pick3(["左右", "左右", "Left / right"]), s.wallpaper_pan_x),
+                (Caption::Sun, l.pick3(["上下", "上下", "Up / down"]), s.wallpaper_pan_y),
+            ],
+        );
+        let sliders = [
+            Slider::Foreground,
+            Slider::WallpaperDim,
+            Slider::WallpaperZoom,
+            Slider::WallpaperPanX,
+            Slider::WallpaperPanY,
+        ];
+        for (track, which) in tracks.into_iter().zip(sliders) {
+            out.push(Hit { rect: track, action: Action::Slider(which) });
+        }
+        y = card_bottom;
+    } else if !has {
+        y = widgets::footnote(
+            &mut c,
+            t,
+            f,
+            y,
+            l.pick3([
+                "没有壁纸时，背景就是下面那个页面背景色。",
+                "沒有壁紙時，背景就是下面那個頁面背景色。",
+                "With no wallpaper the background is the page colour below.",
+            ]),
+        );
+    }
+
+    // 三组颜色，每组一张卡，**默认收起**：点标题那一行或那条色带展开
+    // （2026-11-28 主人要求可折叠）。
+    let (ar, ag, ab) = crate::app::App::accent_of(s.accent);
+    let (br, bg, bb) = crate::app::App::background_of(s.background, s.theme);
+    let (tr, tg, tb) = crate::app::App::tile_of(s.tile_tint);
+    let groups = vec![
+        (
+            l.pick3(["强调色", "強調色", "Accent"]),
+            (ar, ag, ab),
+            [
+                (Slider::AccentRed, l.pick3(["红", "紅", "R"]), ar),
+                (Slider::AccentGreen, l.pick3(["绿", "綠", "G"]), ag),
+                (Slider::AccentBlue, l.pick3(["蓝", "藍", "B"]), ab),
+            ],
+            Action::AccentReset,
+        ),
+        (
+            l.pick3(["页面背景", "頁面背景", "Background"]),
+            (br, bg, bb),
+            [
+                (Slider::BackRed, l.pick3(["红", "紅", "R"]), br),
+                (Slider::BackGreen, l.pick3(["绿", "綠", "G"]), bg),
+                (Slider::BackBlue, l.pick3(["蓝", "藍", "B"]), bb),
+            ],
+            Action::BackgroundReset,
+        ),
+        (
+            l.pick3(["磁贴底色", "磁貼底色", "Tile background"]),
+            (tr, tg, tb),
+            [
+                (Slider::TileRed, l.pick3(["红", "紅", "R"]), tr),
+                (Slider::TileGreen, l.pick3(["绿", "綠", "G"]), tg),
+                (Slider::TileBlue, l.pick3(["蓝", "藍", "B"]), tb),
+            ],
+            Action::TileReset,
+        ),
+    ];
+
+    for (at, (title, (r, g, b), parts, reset)) in groups.into_iter().enumerate() {
+        let open = s.palette_open.get(at).copied().unwrap_or(false);
+        // 组标题比统一的小标题大一号，右侧一枚展开/折叠的圆钮。
+        let head_y = y + m.card_gap * 2.0;
+        let label_top = head_y + m.section_label_top;
+        c.text(&f.heading, title, m.margin + m.dp(2.0), label_top + m.dp(6.0), m.dp(19.0), t.pal.section, None);
+        fold_row(&mut c, &mut out, at, open, label_top + m.dp(6.0) - m.dp(7.0));
+        y = head_y + m.section_block;
+
+        // 高度按真正画了什么算：收起时只剩一条色带。
+        let sample = Rgba::rgb(r, g, b);
+        let card_w = m.w as f32 - m.margin * 2.0;
+        let pad = m.dp(12.0);
+        let band = m.dp(58.0);
+        let name_h = m.dp(26.0);
+        let slider_h = m.slider_h;
+        let gap = m.dp(6.0);
+        let foot_h = m.dp(36.0);
+        let body_h = if open { (name_h + slider_h + gap) * 3.0 + foot_h } else { 0.0 };
+        let card_h = pad + band + gap + body_h + pad;
+        c.fill_round_rect(m.margin, y, card_w, card_h, m.card_radius, t.pal.card);
+
+        // 顶上一条色带，里面写着 R/G/B 三个数。
+        c.fill_round_rect(m.margin + pad, y + pad, card_w - pad * 2.0, band, m.dp(14.0), sample);
+        let shown = format!("R {r}   G {g}   B {b}");
+        let ink = crate::color::ink_on(sample);
+        c.text(&f.heading, &shown, m.margin + pad + m.dp(12.0), y + pad + band * 0.66, m.dp(19.0), ink, None);
+        if !open {
+            // 收起时整张卡就是那一行：点它展开。
+            out.push(Hit { rect: Rect::new(m.margin, y, card_w, card_h), action: Action::FoldPalette(at) });
+        } else {
+            let mut ry = y + pad + band + gap;
+            for (which, name, value) in parts {
+                c.text(&f.body, &name, m.margin + pad + m.dp(4.0), ry + name_h * 0.72, m.dp(16.0), t.pal.subtitle, None);
+                // 数值靠右，和名字同一行。
+                let text = format!("{value}");
+                let vw = c.text_width(&f.body, &text, m.dp(16.0));
+                c.text(&f.body, &text, m.margin + card_w - pad - m.dp(4.0) - vw, ry + name_h * 0.72, m.dp(16.0), t.pal.text, None);
+                ry += name_h;
+                let track = Rect::new(m.margin + pad, ry, card_w - pad * 2.0, slider_h);
+                widgets::slider(&mut c, t, track.x, track.y, track.w, f32::from(value) / 255.0);
+                out.push(Hit { rect: track, action: Action::Slider(which) });
+                ry += slider_h + gap;
+            }
+            // 卡底一行「用主题自带的」，贴在卡内右下。
+            let text = l.pick3(["用主题自带的", "用主題自帶的", "Use the theme's own"]);
+            let tw = c.text_width(&f.body, text, m.dp(15.0));
+            c.text(&f.body, text, m.margin + card_w - pad - tw, ry + m.dp(24.0), m.dp(15.0), t.pal.accent, None);
+            out.push(Hit { rect: Rect::new(m.margin, ry, card_w, foot_h), action: reset });
+        }
+        y += card_h;
+    }
+
+    let note = widgets::footnote(&mut c, t, f, y + m.dp(12.0), l.pick3([
+        "主色管开关、按钮、进度条和磁贴那些要点亮的地方；背景色换掉后，卡片和文字会按亮度自动调，保证看得清。磁贴底色只管关着的那些磁贴。",
+        "主色管開關、按鈕、進度條和磁貼那些要點亮的地方；背景色換掉後，卡片和文字會按亮度自動調，保證看得清。磁貼底色只管關著的那些磁貼。",
+        "The accent colours the switches, buttons, sliders and tiles that light up; change the background and the cards and text follow its lightness so they stay readable. The tile background only affects tiles that are off.",
+    ]));
+    Frame::new(t, fit(c, t, note), out, l.pick3(["主题颜色", "主題顏色", "Colours"]), m.content_top)
+}
+
+pub fn avb(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let top = t.m.content_top;
+    let mut out = Vec::new();
+    let (now_verity, now_verification) = match &s.avb {
+        Some(Ok(now)) => *now,
+        _ => (false, false),
+    };
+    // Before the swipe, the rows show what is about to be written.
+    let (verity, verification) = s.avb_pending.unwrap_or((now_verity, now_verification));
+    let rows = widgets::list(&mut c, t, f, top, &[
+        Row::new(l.pick3(["逐块校验（dm-verity）", "逐塊校驗（dm-verity）", "Block checks (dm-verity)"]))
+            .icon(RED, Icon::Shield)
+            .trail(Trail::Switch(verity)),
+        Row::new(l.pick3(["启动校验（verification）", "啟動驗證（verification）", "Boot checks (verification)"]))
+            .icon(RED, Icon::Shield)
+            .trail(Trail::Switch(verification)),
+    ]);
+    out.extend(hits(&rows.rows, &[Action::Avb(false), Action::Avb(true)]));
+    let note = l.pick3([
+        "关闭后，改过的系统才能启动：启动校验关掉，bootloader 不再检查分区；逐块校验关掉，读到的块不再与签名比对。两者都要解锁 bootloader。",
+        "關閉後，改過的系統才能啟動：關閉啟動驗證後 bootloader 不再檢查分割區；關閉逐塊校驗後讀到的區塊不再與簽章比對。兩者都需要解鎖 bootloader。",
+        "Off, a changed system can start: with boot checks off the bootloader no longer checks the partitions, and with block checks off a block read is no longer compared with its signature. Both need an unlocked bootloader.",
+    ]);
+    let y = widgets::footnote(&mut c, t, f, rows.bottom, note);
+    let y = match &s.avb_notice {
+        Some(text) => widgets::footnote(&mut c, t, f, y, text),
+        None => y,
+    };
+    let y = match &s.avb {
+        Some(Err(why)) => widgets::footnote(&mut c, t, f, y, why),
+        _ => y,
+    };
+    let (label, danger) = confirm_label(Confirm::Avb, s);
+    let track = widgets::confirm(&mut c, t, f, y + t.m.dp(24.0), label, danger, s.confirm);
+    out.push(Hit { rect: track, action: Action::Confirm(Confirm::Avb) });
+    let mut y = track.y + track.h;
+
+    // vbmeta 备份：存一份当前的，或者把存过的写回去。
+    y = widgets::section(&mut c, t, f, y + t.m.dp(10.0), l.pick3(["vbmeta 备份", "vbmeta 備份", "vbmeta copies"]));
+    let keep = widgets::list(&mut c, t, f, y, &[Row::new(l.pick3([
+        "备份当前槽的 vbmeta",
+        "備份目前槽的 vbmeta",
+        "Keep this slot's vbmeta",
+    ]))
+    .icon(BLUE, Icon::Backup)
+    .subtitle(l.pick3([
+        "存到内部存储的 Skyward/vbmeta，写回前整份核对",
+        "存到內部儲存空間的 Skyward/vbmeta，寫回前整份核對",
+        "Into Skyward/vbmeta on internal storage; the whole file is checked before it goes back",
+    ]))]);
+    out.extend(hits(&keep.rows, &[Action::VbmetaDump]));
+    // 两张卡片之间要留一道：`list` 的 bottom 是最后一张的底边，直接接上
+    // 就成了上下贴死的一坨（2026-11-25，真机上看「备份当前槽的 vbmeta」
+    // 与「A · 回滚 0」挤在一起）。
+    let mut y = keep.bottom + t.m.card_gap;
+    let chosen_at = s.vbmeta_choice;
+    match &s.vbmeta_kept {
+        Some(Ok(list)) if !list.is_empty() => {
+            let titles: Vec<String> = list
+                .iter()
+                .map(|one| format!("{} · {} {}", one.slot.to_uppercase(), l.pick3(["回滚", "回滾", "rollback"]), one.rollback_index))
+                .collect();
+            let subs: Vec<String> = list.iter().map(|one| format!("{} · {}", mb(one.bytes), one.name)).collect();
+            let chosen = l.pick3(["已选", "已選", "chosen"]);
+            let listed: Vec<Row> = titles
+                .iter()
+                .zip(subs.iter())
+                .enumerate()
+                .map(|(k, (title, sub))| {
+                    let picked = chosen_at == Some(k);
+                    Row::new(title.as_str())
+                        .icon(if picked { GREEN } else { SLATE }, Icon::Shield)
+                        .trail(Trail::Text(if picked { chosen } else { "" }))
+                        .subtitle(sub.as_str())
+                })
+                .collect();
+            let table = widgets::list(&mut c, t, f, y, &listed);
+            out.extend(hits(&table.rows, &(0..table.rows.len()).map(Action::VbmetaPick).collect::<Vec<_>>()));
+            y = table.bottom;
+        }
+        Some(Ok(_)) => {
+            y = widgets::footnote(&mut c, t, f, y, l.pick3([
+                "还没有备份。上面那条存一份，以后写回就靠它。",
+                "還沒有備份。上面那條存一份，以後寫回就靠它。",
+                "No copy kept yet: the row above makes one to put back later.",
+            ]));
+        }
+        Some(Err(why)) => y = widgets::footnote(&mut c, t, f, y, why),
+        None => {}
+    }
+    // 选中一份之后才出现写回的滑条。
+    if s.vbmeta_choice.is_some() {
+        let (label, danger) = confirm_label(Confirm::Vbmeta, s);
+        let track = widgets::confirm(&mut c, t, f, y + t.m.dp(20.0), label, danger, s.confirm);
+        out.push(Hit { rect: track, action: Action::Confirm(Confirm::Vbmeta) });
+        y = track.y + track.h;
+    }
+    if let Some(text) = &s.vbmeta_note {
+        y = widgets::footnote(&mut c, t, f, y, text);
+    }
+    Frame::new(t, fit(c, t, y), out, l.pick3(AVB), top)
+}
+
+/// A length of bytes in the units the pages speak.
+
+pub fn charge(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let top = t.m.content_top;
+    let ch = &s.charge;
+    let b = cx.info.battery.as_ref();
+
+    // What the charger is giving, and the most it has given this charge: the
+    // two numbers that say how fast this charge is running.
+    let now = match ch.now {
+        Some(tenths) => fmt::watts(tenths),
+        None if b.is_some_and(|b| b.plugged) => l.pick3(["读取中", "讀取中", "Reading"]).to_owned(),
+        None => l.pick3(["未接充电器", "未接充電器", "No charger"]).to_owned(),
+    };
+    let most = match ch.most {
+        Some(tenths) => fmt::watts(tenths),
+        None => "\u{2014}".to_owned(),
+    };
+    let y = widgets::section_first(&mut c, t, f, top, l.pick3(["现在", "現在", "Now"]));
+    let rows = [Row::new(&now).icon(BLUE, Icon::Battery).trail(Trail::Value(&most))];
+    let list = widgets::list(&mut c, t, f, y, &rows);
+    let mut y = list.bottom;
+
+    // How fast the phone is let to charge, chosen before the charger and the
+    // battery are told of: it is the one thing on this page that changes what
+    // the phone does rather than what it says. The programs that settle it are
+    // started as the recovery starts, so a step chosen here reaches the phone
+    // at the next start, and the page says so rather than letting the steps
+    // look as if they had taken at once.
+    {
+        let steps: [(ChargeMode, [&'static str; 3], [&'static str; 3]); 3] = [
+            (
+                ChargeMode::Plain,
+                ["默认", "預設", "Default"],
+                [
+                    "不启动充电服务，内核把电流限在它给未认证电池的上限，5W+。",
+                    "不啟動充電服務，核心把電流限在它給未認證電池的上限，5W+。",
+                    "Neither service runs, so the kernel holds the current at the ceiling it sets an unchecked battery: 5W+.",
+                ],
+            ),
+            (
+                ChargeMode::Fast,
+                ["快充", "快充", "Fast"],
+                [
+                    "启动小米充电服务，内核被告知电池已通过认证，10W+。",
+                    "啟動小米充電服務，核心被告知電池已通過認證，10W+。",
+                    "Xiaomi's charging service runs, so the kernel is told the battery passed its check: 10W+.",
+                ],
+            ),
+            (
+                ChargeMode::Fastest,
+                ["超快充", "超快充", "Fastest"],
+                [
+                    "再启动小米的认证进程，充电器通过校验后可升压到 PPS 档，40W+。",
+                    "再啟動小米的認證行程，充電器通過校驗後可升壓到 PPS 檔，40W+。",
+                    "Xiaomi's secret keeper runs as well, so the charger may be verified and the protocol go on to the adjustable kind: 40W+.",
+                ],
+            ),
+        ];
+        y = widgets::section(&mut c, t, f, y, l.pick3(["充电档位", "充電檔位", "Charge step"]));        let rows: Vec<Row> = steps
+            .iter()
+            .map(|(mode, name, detail)| Row::new(l.pick3(*name)).subtitle(l.pick3(*detail)).trail(Trail::Check(s.charge_mode == *mode)))
+            .collect();
+        let list = widgets::list(&mut c, t, f, y, &rows);
+        y = list.bottom;
+        // The step already chosen is not a hit: tapping it would do nothing,
+        // and offering it as something to tap would say otherwise.
+        for (i, (mode, _, _)) in steps.iter().enumerate() {
+            if s.charge_mode != *mode {
+                out.extend(hits(&list.rows[i..=i], &[Action::Toggle(Switch::ChargeStep(*mode))]));
+            }
+        }
+        y = widgets::footnote(
+            &mut c,
+            t,
+            f,
+            y + t.m.dp(8.0),
+            l.pick3([
+                "档位在下次开机时生效：它决定 recovery 启动哪些小米服务，而这些服务只在启动时决定一次。",
+                "檔位在下次開機時生效：它決定 recovery 啟動哪些小米服務，而這些服務只在啟動時決定一次。",
+                "A step takes effect the next time the recovery starts: it decides which of Xiaomi's services the recovery starts, and those are decided once, as it starts.",
+            ]),
+        );
+    }
+
+    // The thermal guard, above the charger it watches: how warm the battery
+    // may get before the charge is stepped down, and starting the recovery
+    // again to make the step take. It is neither offered nor obeyed on the
+    // plain step, where nothing a charge draws can warm the battery enough to
+    // matter, so the slider is drawn dimmed and takes no touch.
+    {
+        let guarded = s.charge_mode.guarded();
+        y = widgets::section(&mut c, t, f, y + t.m.dp(8.0), l.pick3(["温控", "溫控", "Thermal guard"]));
+        let span = f32::from(THERMAL_LIMIT_MOST - THERMAL_LIMIT_LEAST);
+        let level = (f32::from(s.thermal_limit - THERMAL_LIMIT_LEAST) / span).clamp(0.0, 1.0);
+        // The limit is written into the label, since the card has no value of
+        // its own: the switch below it is the guard itself.
+        let label = format!(
+            "{} · {} °C",
+            l.pick3(["电池温度上限", "電池溫度上限", "Battery temperature limit"]),
+            s.thermal_limit
+        );
+        let below = Row::new(l.pick3(["超出后降低充电档位", "超出後降低充電檔位", "Step the charge down when past"]))
+            .trail(Trail::Switch(s.thermal_guard && guarded));
+        let card = widgets::slider_card(&mut c, t, f, y + t.m.dp(8.0), Caption::Thermometer, &label, level, Some(below));
+        // The limit is the same number whatever the step, so it is drawn as it
+        // stands even where it cannot be changed: a slider drawn at its left
+        // end would say the limit had been moved there.
+        //
+        // A limit is only worth setting while the guard that reads it is on,
+        // so the slider takes no touch where the switch is off, or where the
+        // step starts nothing the guard has any say over. The switch itself is
+        // still the guard's to turn, wherever a step is guarded at all.
+        let lit = guarded && s.thermal_guard;
+        if !lit {
+            // Laid over the whole card, the way a finger's press is laid over a
+            // row it holds: it says the card takes no touch without hiding what
+            // it holds.
+            let top = y + t.m.dp(8.0);
+            c.fill_round_rect(t.m.margin, top, t.m.w as f32 - t.m.margin * 2.0, card.bottom - top, t.m.card_radius, t.pal.row_press);
+        } else {
+            out.push(Hit { rect: card.track, action: Action::Slider(Slider::ThermalLimit) });
+        }
+        if guarded && let Some(r) = card.below {
+            out.push(Hit { rect: r, action: Action::Toggle(Switch::ThermalGuard) });
+        }
+        y = card.bottom;
+        y = widgets::footnote(
+            &mut c,
+            t,
+            f,
+            y + t.m.dp(8.0),
+            if guarded {
+                l.pick3([
+                    "开关和温度都是即时生效的：开启后温度才可调，调完就按新温度盯着，电池一到这个温度就把充电档位降一档，然后重启回 recovery 按新档位充电。默认档不启动任何服务，充电很慢，不会让电池过热，所以默认档下这一项不可调，也不生效。",
+                    "開關和溫度都是即時生效的：開啟後溫度才可調，調完就按新溫度盯著，電池一到這個溫度就把充電檔位降一檔，然後重啟回 recovery 按新檔位充電。預設檔不啟動任何服務，充電很慢，不會讓電池過熱，所以預設檔下這一項不可調，也不生效。",
+                    "The switch and the temperature both take at once: the limit may be set only while the guard is on, and it is watched as it is set, so a battery that reaches it has the charge stepped down there and then, starting the recovery again to charge at the new step. The default step starts no service at all, so its charge is slow enough not to overheat the battery: the guard is neither offered nor obeyed there.",
+                ])
+            } else {
+                l.pick3([
+                    "默认档不启动任何服务，充电很慢，不会让电池过热，所以这一项不可调，也不生效。",
+                    "預設檔不啟動任何服務，充電很慢，不會讓電池過熱，所以這一項不可調，也不生效。",
+                    "The default step starts no service at all, so its charge is slow enough not to overheat the battery: this is neither offered nor obeyed there.",
+                ])
+            },
+        );
+    }
+
+    // What the charger negotiated, and what it says it can give. These are
+    // the kernel's own words, left as it writes them: a protocol name is a
+    // name, and translating it would only make it harder to look up.
+    let mut charger: Vec<(&str, String)> = Vec::new();
+    if let Some(protocol) = &ch.protocol {
+        charger.push((l.pick3(["协议", "協定", "Protocol"]), protocol.clone()));
+    }
+    if let Some(rated) = ch.rated {
+        charger.push((l.pick3(["充电器标称", "充電器標稱", "Charger rated"]), fmt::watts(rated * 10)));
+    }
+    if let Some(uv) = ch.volts {
+        charger.push((l.pick3(["输入电压", "輸入電壓", "Input voltage"]), fmt::volts(uv)));
+    }
+    if let Some(ua) = ch.amps {
+        charger.push((l.pick3(["输入电流", "輸入電流", "Input current"]), fmt::amps(ua)));
+    }
+    if !charger.is_empty() {
+        y = widgets::section(&mut c, t, f, y, l.pick3(["充电器", "充電器", "Charger"]));
+        y = widgets::info_card(&mut c, t, f, y, &charger);
+    }
+
+    // The battery being filled: what it is at, how warm it is, and what the
+    // charge is doing to it. The warmth matters more here than anywhere else
+    // on the pages, since a fast charge is what makes it.
+    if let Some(b) = b {
+        let mut cells = vec![(l.pick3(["电量", "電量", "Level"]), fmt::level(l, b))];
+        if let Some(v) = b.temp {
+            cells.push((l.pick3(["温度", "溫度", "Temperature"]), fmt::celsius(v)));
+        }
+        if let Some(w) = b.watts() {
+            cells.push((l.pick3(["电池功率", "電池功率", "Battery power"]), fmt::watts((w * 10.0).round() as u32)));
+        }
+        if let Some(v) = b.voltage {
+            cells.push((l.pick3(["电池电压", "電池電壓", "Battery voltage"]), fmt::volts(v)));
+        }
+        if let Some(v) = fmt::wear(l, b) {
+            cells.push((l.pick3(["健康", "健康狀態", "Health"]), v));
+        }
+        if let Some(v) = b.cycles {
+            cells.push((l.pick3(["充电循环", "充電循環", "Charge cycles"]), tr!(l, "{v} 次", "{v} 次", "{v}")));
+        }
+        y = widgets::section(&mut c, t, f, y, l.pick3(["电池", "電池", "Battery"]));
+        y = widgets::info_card(&mut c, t, f, y, &cells);
+    }
+
+    // What the page cannot do, said plainly, since a page about charging that
+    // stayed silent would look as if it could make the phone charge faster.
+    // The step above settles which of the phone's own programs run; the
+    // protocol itself is still the charger's and the kernel's to settle.
+    let note = l.pick3([
+        "档位只决定 recovery 启动哪些小米服务；能到多少功率仍由充电器与内核协商，并不保证达到某个数值。",
+        "檔位只決定 recovery 啟動哪些小米服務；能到多少功率仍由充電器與核心協商，並不保證達到某個數值。",
+        "A step settles which of Xiaomi's services the recovery runs: how much power comes of it is still the charger's and the kernel's to settle, and no particular figure is promised.",
+    ]);
+    y = widgets::footnote(&mut c, t, f, y + t.m.dp(10.0), note);
+
+    Frame::new(t, fit(c, t, y), out, l.pick3(CHARGE), top)
+}
+
+pub fn data_app_info(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = page(cx);
+    let top = t.m.content_top;
+    // 详情页两种来源：系统应用页点进来的是 sys_at，用户应用页点进来的是
+    // app_at。系统应用只读，动作是导出安装包（2026-11-19）。
+    let from_system = s.sys_at.is_some();
+    let at = s.sys_at.or(s.app_at).unwrap_or(0);
+    let picked = match &s.sys_at {
+        Some(k) => s.sys_apps.as_ref().and_then(|list| list.get(*k)),
+        None => match &s.apps {
+            Some(Ok(list)) => list.get(at),
+            _ => None,
+        },
+    };
+    let Some(a) = picked else {
+        return Frame::new(t, c, Vec::new(), l.pick3(if from_system { SYSTEM_APPS } else { DATA_APPS }), top);
+    };
+    let facts: Vec<(&str, String)> = if from_system {
+        vec![
+            (l.pick3(["包名", "套件名稱", "Package"]), a.package.clone()),
+            (l.pick3(["位置", "位置", "Where"]), a.dir.clone()),
+            (l.pick3(["占用", "佔用", "Takes"]), crate::fmt::file_size(a.size)),
+            (l.pick3(["类型", "類型", "Kind"]), l.pick3(["系统分区（只读）", "系統分割區（唯讀）", "System partition (read-only)"]).to_string()),
+        ]
+    } else {
+        vec![
+            ("包名", a.package.clone()),
+            ("名称", a.label.clone()),
+            ("位置", a.dir.clone()),
+            ("占用", crate::fmt::file_size(a.size)),
+            ("安装", crate::fmt::datetime(l, a.installed, s.zone())),
+            ("更新", crate::fmt::datetime(l, a.updated, s.zone())),
+        ]
+    };
+    let y = widgets::info_card(&mut c, t, f, top, &facts);
+    // 系统分区的应用不从这里删：分区只读，删了系统也起不来。能给的是把
+    // 安装包导到内部存储，装到别的机器上或者留个底。
+    let (rows, acts): (Vec<Row>, Vec<Action>) = if from_system {
+        let export = Row::new(l.pick3(["导出安装包", "匯出安裝包", "Export the package"]))
+            .icon(PURPLE, Icon::Layers)
+            .tint(t.pal.accent);
+        let why = Row::new(l.pick3(["系统应用，不能在这里卸载", "系統應用程式，不能在這裡卸載", "A system app: not removed here"]))
+            .icon(SLATE, Icon::Shield);
+        let said = l.pick3([
+            "系统应用在只读的系统分区里，删了系统起不来，只能导出安装包",
+            "系統應用程式在唯讀的系統分割區裡，刪了系統起不來，只能匯出安裝包",
+            "System apps sit on a read-only partition: it can be exported, not removed here",
+        ]);
+        // 停用/启用：系统应用删不掉，但可以停用。包管理器的状态在系统的
+        // data 里，recovery 改不了，于是把请求排队，系统启动后由它自己执行
+        // （2026-11-23 用户要的）。
+        let known = s.app_disabled.as_ref().and_then(|m| m.get(&a.package).copied()).unwrap_or(false);
+        let off = s.app_state_queued.get(&a.package).copied().unwrap_or(known);
+        let (label, action) = if off {
+            (l.pick3(["启用应用", "啟用應用程式", "Enable the app"]), Action::SysAppEnable(at))
+        } else {
+            (l.pick3(["停用应用", "停用應用程式", "Disable the app"]), Action::SysAppDisable(at))
+        };
+        let toggle = Row::new(label)
+            .icon(ORANGE, Icon::Shield)
+            .tint(if off { t.pal.accent } else { t.pal.danger })
+            .subtitle(if s.app_state_queued.contains_key(&a.package) {
+                l.pick3(["已排队，下次启动系统时执行", "已排隊，下次啟動系統時執行", "Queued for the system's next start"])
+            } else {
+                l.pick3(["在系统下次启动时执行", "在系統下次啟動時執行", "Done when the system next starts"])
+            });
+        (vec![export, why, toggle], vec![Action::SysAppExport(at), Action::Unavailable(said), action])
+    } else if a.system {
+        (
+            vec![Row::new(l.pick3(["系统应用，不能这样卸载", "系統應用程式，不能這樣卸載", "A system app: not removed here"])).icon(SLATE, Icon::Shield)],
+            vec![Action::Unavailable(l.pick3(["系统应用不能这样卸载", "系統應用程式不能這樣卸載", "A system app is not removed here"]))],
+        )
+    } else {
+        (
+            vec![Row::new(l.pick3(["卸载应用", "卸載應用程式", "Uninstall"])).icon(RED, Icon::Wipe).tint(t.pal.danger)],
+            vec![Action::DataAppRemove(at)],
+        )
+    };
+    let listed = widgets::list(&mut c, t, f, y + t.m.card_gap, &rows);
+    let out = hits(&listed.rows, &acts);
+    if from_system {
+        let note = l.pick3([
+            "停用与启用由系统在下次启动时执行，完成后状态写在系统里；停用的应用不在桌面上显示，需要回来时可以在这里启用。",
+            "停用與啟用由系統在下次啟動時執行，完成後狀態寫在系統裡；停用的應用程式不在桌面上顯示，需要回來時可以在這裡啟用。",
+            "Disabling and enabling run when the system next starts, and the state stays in it. A disabled app drops off the home screen; enable it here to bring it back.",
+        ]);
+        widgets::footnote(&mut c, t, f, listed.bottom, note);
+    }
+    Frame::new(t, c, out, l.pick3(if from_system { SYSTEM_APPS } else { DATA_APPS }), top)
+}
+
+pub fn data_apps(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let top = t.m.content_top;
+    let mut c = page(cx);
+    let mut out = Vec::new();
+    // 一屏能放几行：按“名称 + 包名”那一行的实际高度算，再多留半行余量，
+    // 免得最后一行被裁掉半截。
+    let probe = Canvas::band(t.m.w, 1, 0..1, 0..t.m.w, t.pal.bg);
+    let sample_h = {
+        let mut sample = Row::new("Ag").icon(PURPLE, Icon::Layers);
+        sample.sub = Some("com.example.app");
+        widgets::one_height(&probe, t, f, &sample)
+    };
+    let room = t.m.h as f32 - top - t.m.margin * 2.0 - sample_h / 2.0;
+    let per = ((room / sample_h).floor() as usize).max(1);
+    let mut rows: Vec<Row> = Vec::new();
+    let mut acts: Vec<Action> = Vec::new();
+    let mut pages = 1usize;
+    // 开关：用户应用 / 系统应用。看一眼数，选中的那颗高亮。
+    match &s.apps {
+        None => rows.push(Row::new(l.pick3(["正在读取…", "正在讀取…", "Reading…"]))),
+        Some(Err(why)) => {
+            let mut row = Row::new(l.pick3(["读取失败", "讀取失敗", "Not read"]));
+            row.sub = Some(why.as_str());
+            rows.push(row);
+        }
+        Some(Ok(list)) if list.is_empty() => rows.push(Row::new(l.pick3([
+            "数据分区里没有应用",
+            "資料分區裡沒有應用程式",
+            "No apps in the data partition",
+        ]))),
+        Some(Ok(list)) => {
+            pages = list.len().div_ceil(per).max(1);
+            let page = s.app_page.min(pages - 1);
+            let from = page * per;
+            let to = (from + per).min(list.len());
+            for (k, a) in list.iter().enumerate().take(to).skip(from) {
+                let mut row = Row::new(&a.label).icon(PURPLE, Icon::Layers);
+                row.sub = Some(&a.package);
+                rows.push(row);
+                acts.push(Action::DataAppOpen(k));
+            }
+        }
+    }
+    // 返回箭头那一行只放「搜索应用」，靠右；翻页键与页数另起一行放在它下面。
+    let ph = t.m.dp(widgets::PILL_DP);
+    // 搜索在返回箭头那一行；翻页与标题同一水平线（墨迹中心在 0.46×字号处）。
+    let py = t.m.back_cy - ph / 2.0;
+    let pager_y = t.m.title_top + t.m.title_px * 0.46 - ph / 2.0;
+    let list_top = top;
+    let page = s.app_page.min(pages.saturating_sub(1));
+    let mut x = t.m.w as f32 - t.m.margin;
+    let search_label = l.pick3(["搜索应用", "搜尋應用程式", "Search apps"]);
+    let w = widgets::pill_width(&c, t, f, search_label);
+    x -= w;
+    let wd = widgets::pill(&mut c, t, f, x, py, search_label, t.pal.search, t.pal.text);
+    out.push(pill_hit(t, x, py, wd, ph, Action::SearchApps));
+    // 「系统应用」：只看的清单，单独一页。
+    let sys_label = l.pick3(["系统应用", "系統應用程式", "System apps"]);
+    let w = widgets::pill_width(&c, t, f, sys_label);
+    x -= t.m.dp(widgets::PILL_GAP_DP) + w;
+    let wd = widgets::pill(&mut c, t, f, x, py, sys_label, t.pal.search, t.pal.subtitle);
+    out.push(pill_hit(t, x, py, wd, ph, Action::Open(Screen::SystemApps)));
+    // 「已停用」：停用过的那几个收在一处，一键启用回来（2026-11-24 用户要的）。
+    let stop_label = l.pick3(["已停用", "已停用", "Disabled"]);
+    let w = widgets::pill_width(&c, t, f, stop_label);
+    x -= t.m.dp(widgets::PILL_GAP_DP) + w;
+    let wd = widgets::pill(&mut c, t, f, x, py, stop_label, t.pal.search, t.pal.subtitle);
+    out.push(pill_hit(t, x, py, wd, ph, Action::Open(Screen::StoppedApps)));
+    // 只有一页时也说一句，别留一块空。
+    if pages <= 1 {
+        let only = l.pick3(["只有一页", "只有一頁", "One page"]);
+        let w = widgets::pill_width(&c, t, f, only);
+        let x = t.m.w as f32 - t.m.margin - w;
+        widgets::pill(&mut c, t, f, x, pager_y, only, t.pal.search, t.pal.text);
+    }
+    if pages > 1 {
+        // 三格位置固定：上一页、页码、下一页。不可用的那格只画淡，不参与点击，
+        // 也不移动——否则翻页后按钮挪位，下一次点会点到另一个键上（2026-11-18）。
+        let gaps = t.m.dp(widgets::PILL_GAP_DP);
+        let counter = format!("{}/{}", page + 1, pages);
+        let w_prev = widgets::pill_width(&c, t, f, l.pick3(["上一页", "上一頁", "Newer"]));
+        let w_next = widgets::pill_width(&c, t, f, l.pick3(["下一页", "下一頁", "Older"]));
+        let w_counter = c.text_width(&f.value, &counter, t.m.sub_px) + t.m.dp(8.0);
+        let x_next = t.m.w as f32 - t.m.margin - w_next;
+        let x_counter = x_next - gaps - w_counter;
+        let x_prev = x_counter - gaps - w_prev;
+        let faint = t.pal.subtitle;
+        let back = l.pick3(["上一页", "上一頁", "Newer"]);
+        let fwd = l.pick3(["下一页", "下一頁", "Older"]);
+        // 屏幕右侧三分之一都是「下一页」：手指偏一点也照样翻。
+        if page + 1 < pages {
+            out.push(Hit {
+                rect: Rect::new(t.m.w as f32 * 0.66, pager_y - t.m.dp(12.0), t.m.w as f32 * 0.34 - t.m.margin, ph + t.m.dp(24.0)),
+                action: Action::AppPage(1),
+            });
+        }
+        if page > 0 {
+            let wd = widgets::pill(&mut c, t, f, x_prev, pager_y, back, t.pal.search, t.pal.text);
+            // 上一页只到屏幕 62% 处，右边那一大片留给「下一页」。
+            let left = x_prev - t.m.dp(16.0);
+            let right = (x_prev + wd + t.m.dp(8.0)).min(t.m.w as f32 * 0.62);
+            out.push(Hit {
+                rect: Rect::new(left, pager_y - t.m.dp(10.0), (right - left).max(wd), ph + t.m.dp(20.0)),
+                action: Action::AppPage(-1),
+            });
+        } else {
+            widgets::pill(&mut c, t, f, x_prev, pager_y, back, t.pal.search, faint);
+        }
+        c.text_center(&f.value, &counter, x_counter + w_counter / 2.0, pager_y + ph / 2.0, t.m.sub_px, faint);
+        if page + 1 < pages {
+            widgets::pill(&mut c, t, f, x_next, pager_y, fwd, t.pal.search, t.pal.text);
+        } else {
+            widgets::pill(&mut c, t, f, x_next, pager_y, fwd, t.pal.search, faint);
+        }
+    }
+    let listed = widgets::list(&mut c, t, f, list_top, &rows);
+    out.extend(hits(&listed.rows, &acts));
+    // 记下这次画出来的总页数：点空时能核对翻页键是否已在画面上。
+    // （pages 只在函数内，借用 &Ctx 只读，所以这里写到别处由调用方转记。）
+    Frame::new(t, c, out, l.pick3(DATA_APPS), top)
+}
+
+/// 系统分区里的预装应用：与用户应用同一套排布，点得开详情；那里能看它
+/// 装在哪、占多大、把安装包导出来。系统分区是只读的，卸载不在这一页
+/// （2026-11-19）。
+
+pub fn entry_name(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let m = &t.m;
+    let mut c = page(cx);
+    let mut out = Vec::new();
+    let top = m.content_top;
+    let title = l.pick3(["给这一条改名", "給這一條改名", "Rename the entry"]);
+    // 改的是哪一条：把它的名字写成小标题，免得改错。
+    let which = match s.entry_edit {
+        Some(entry) => entry.shown(l, &s.entry_names),
+        None => l.pick3(["首页条目", "首頁條目", "A home entry"]),
+    };
+    let y = widgets::section_first(&mut c, t, f, top, which);
+    let (below, caret) = { let fld = widgets::text_field(&mut c, t, f, y, &s.entry_name, false); (fld.bottom, fld.caret) };
+    out.push(Hit {
+        rect: Rect::new(m.margin, y, m.w as f32 - m.margin * 2.0, m.dp(56.0)),
+        action: Action::TypeInto(Field::Name),
+    });
+    let mut bottom = below;
+    if s.entry_edit.is_some_and(|entry| s.entry_names.contains_key(entry.id())) {
+        let reset = widgets::list(
+            &mut c,
+            t,
+            f,
+            bottom + m.card_gap,
+            &[Row::new(l.pick3(["改回默认名字", "改回預設名字", "Back to its own name"])).trail(Trail::Arrow)],
+        );
+        out.extend(hits(&reset.rows, &[Action::EntryNameReset]));
+        bottom = reset.bottom;
+    }
+    widgets::footnote(
+        &mut c,
+        t,
+        f,
+        bottom + m.dp(8.0),
+        l.pick3([
+            "名字只换首页上显示的字，功能不变；留着空的按原来的名字显示。",
+            "名字只換首頁上顯示的字，功能不變；留著空的按原來的名字顯示。",
+            "Only the words on the home page change, not what the entry does; left empty it wears its own name again.",
+        ]),
+    );
+    keyboard_hits(&mut c, t, f, s, l.pick3(["完成", "完成", "Done"]), &mut out);
+    Frame { caret: Some(caret), ..Frame::new(t, c, out, title, top) }
+}
+
+/// 改首页顶上那个大字：留空就回到出厂那个字。
+
+pub fn fetch(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let m = &t.m;
+    let mut c = page(cx);
+    let mut out = Vec::new();
+    let wide = m.w as f32 - m.margin * 2.0;
+    let top = m.content_top - m.dp(66.0);
+    let hint = l.pick3(["粘贴或输入完整网址", "貼上或輸入完整網址", "Type or paste a full address"]);
+    let field = widgets::search_field(&mut c, t, f, m.margin, wide, top + m.dp(24.0), &crate::line::Line::from(s.fetch_url.as_str()), hint);
+    let running = matches!(s.fetch, Fetch::Running { .. });
+    let label = match running {
+        true => l.pick3(["停止下载", "停止下載", "Stop"]),
+        false => l.pick3(["开始下载", "開始下載", "Download"]),
+    };
+    let (bh, bw) = (m.dp(48.0), m.dp(220.0).min(wide));
+    let mut y = field.field.y + field.field.h + m.dp(26.0);
+    let (bx, by) = ((m.w as f32 - bw) / 2.0, y);
+    c.fill_round_rect(bx, by, bw, bh, bh / 2.0, t.pal.accent);
+    c.text_center(&f.heading, label, bx + bw / 2.0, by + bh / 2.0, m.row_title_px, Rgba::rgb(255, 255, 255));
+    out.push(Hit {
+        rect: Rect::new(bx, by, bw, bh),
+        action: match running { true => Action::FetchStop, false => Action::FetchStart },
+    });
+    y = by + bh + m.dp(16.0);
+    let from_file = l.pick3([
+        "从 /sdcard/Download/link.txt 读链接",
+        "從 /sdcard/Download/link.txt 讀連結",
+        "Take the link from /sdcard/Download/link.txt",
+    ]);
+    c.text_center(&f.body, from_file, m.w as f32 / 2.0, y + m.dp(18.0), m.sub_px, t.pal.accent);
+    out.push(Hit { rect: Rect::new(m.margin, y, wide, m.dp(36.0)), action: Action::FetchFromFile });
+    y += m.dp(36.0) + m.dp(10.0);
+    // A link too long for this keyboard can be typed on another device, which
+    // opens a page this recovery serves; the code is where that page is.
+    // 二维码那块位置是固定的：门户的端口晚一步才有，它一出现就把下面的字
+    // 推下去，看着就是「文字上下跳」（2026-11-23 用户报的）。所以不论画不画，
+    // 先占住同样的高度，说明和状态卡都在它下面固定的位置。
+    // 先量出两条说明要几行，再决定码画多大。门的端口晚一步才有，说明的行数
+    // 却只随语言变 —— 所以按说明占的高度把码缩到放得下为止，门户一出现
+    // 下面的字也不会跳（2026-11-23 报的那个）。
+    let how = l.pick3([
+        "用另一台手机扫这个码，在网页里输入网址，发回来就填进上面的框",
+        "用另一台手機掃這個碼，在網頁裡輸入網址，傳回來就填進上面的框",
+        "Scan this on another device, type the address there, and it fills the field above",
+    ]);
+    let saved = l.pick3([
+        "文件保存到 /sdcard/Download，名字取网址里最后一段。",
+        "檔案儲存到 /sdcard/Download，名字取網址裡最後一段。",
+        "Files are saved in /sdcard/Download, named after the last part of the address.",
+    ]);
+    let wrap_x = m.title_x + m.dp(0.9);
+    let wrap_w = m.w as f32 - wrap_x - m.title_x;
+    let lines = |text: &str| widgets::wrap(&c, &f.value, text, m.sub_px, wrap_w).len() as f32;
+    // `footnote` 是「起点 + 10dp」才起画，两条各算一次这 10dp，最后一行下面
+    // 再留一个字身，别让它压在拼音条上（上游 v0.5.19 真机量的）。
+    let below = (lines(how) + lines(saved)) * m.sub_pitch + m.dp(20.0) + m.dp(10.0);
+    let floor = m.h as f32 - widgets::keyboard_height(t) - m.dp(10.0);
+    let side = m.dp(168.0).min(wide).min((floor - y - below).max(m.dp(120.0)));
+    // 静区（码四周的空白）要由白底板盖住，不能靠页面底色：深色主题下页面是
+    // 黑的，码框贴着背景就扫不出来（上游 v0.5.19：白边至少盖住静区，实测
+    // 四边各 85–86px 纯白才稳）。
+    let quiet = 3.0f32;
+    let qr_top = y;
+    // 白底板比码大一圈，最多也就 18dp 一圈；不论门户起没起来、码多长，都按
+    // 这一圈占住位置，下面的字一律不动。
+    let slot = side + m.dp(36.0);
+    if let Some(at) = s.fetch_portal.clone() {
+        if let Ok(code) = qrcodegen::QrCode::encode_text(&at, qrcodegen::QrCodeEcc::Medium) {
+            let n = code.size();
+            let cell = side / (n as f32 + quiet * 2.0);
+            let pad = m.dp(12.0).max(quiet * cell);
+            let board = side + pad * 2.0;
+            let x0 = (m.w as f32 - board) / 2.0;
+            let board_y = qr_top + (slot - board) / 2.0;
+            c.fill_round_rect(x0, board_y, board, board, m.dp(14.0), Rgba::rgb(255, 255, 255));
+            for row in 0..n {
+                for col in 0..n {
+                    if code.get_module(col, row) {
+                        let px = x0 + pad + (col as f32 + quiet) * cell;
+                        let py = board_y + pad + (row as f32 + quiet) * cell;
+                        c.fill_rect(px, py, cell + 0.5, cell + 0.5, Rgba::rgb(12, 12, 16));
+                    }
+                }
+            }
+        }
+    }
+    // 不论门户起来没有，这块高度都算进去：以前只在有门户时才推进 y，于是它
+    // 一起来，下面的字整段往下挪一次（2026-11-23，用户录屏里还在跳）。
+    y = qr_top + slot + m.dp(8.0);
+    // 用 `footnote` 自己报的底边推进，不再按固定的 40 dp 猜 —— 折成两行时
+    // 状态卡会压在字上。
+    y = widgets::footnote(&mut c, t, f, y, how);
+    match &s.fetch {
+        Fetch::Idle => {
+            widgets::footnote(&mut c, t, f, y, saved);
+        }
+        Fetch::Running { done, total } => {
+            let share = total.map(|t| (*done as f32 / (t.max(1) as f32)).clamp(0.0, 1.0));
+            let detail = match (total, share) {
+                (Some(total), Some(share)) => {
+                    let (done_s, total_s, pct) = (mb(*done), mb(*total), percent(share));
+                    tr!(l, "{done_s} / {total_s}（{pct}%）", "{done_s} / {total_s}（{pct}%）", "{done_s} of {total_s} ({pct}%)")
+                }
+                _ => mb(*done),
+            };
+            widgets::progress_card(&mut c, t, f, y, l.pick3(["正在下载", "正在下載", "Downloading"]), &detail, share);
+        }
+        Fetch::Done { path, bytes } => {
+            let (where_to, size_s) = (path.clone(), mb(*bytes));
+            let detail = tr!(l, "已保存 {where_to}（{size_s}）", "已儲存 {where_to}（{size_s}）", "Saved {where_to} ({size_s})");
+            widgets::info_card(&mut c, t, f, y, &[(l.pick3(["完成", "完成", "Done"]), detail)]);
+        }
+        Fetch::Failed(why) => {
+            widgets::info_card(&mut c, t, f, y, &[(l.pick3(["失败", "失敗", "Failed"]), why.clone())]);
+        }
+        Fetch::Stopped => {
+            widgets::info_card(&mut c, t, f, y, &[(l.pick3(["已停止", "已停止", "Stopped"]), String::new())]);
+        }
+    }
+    let title = l.pick3(FETCH);
+    let enter = match running {
+        true => l.pick3(["停止下载", "停止下載", "Stop"]),
+        false => l.pick3(["开始下载", "開始下載", "Download"]),
+    };
+    // 键盘收着时先给整页：点网址框才叫出来，手指上下划一把收回去；键盘上的
+    // 「开始下载」只管下载（2026-11-30 用户要求）。
+    if s.keys_up {
+        keyboard_hits(&mut c, t, f, s, enter, &mut out);
+    } else {
+        out.push(Hit { rect: field.field, action: Action::Keys(true) });
+    }
+    if let Some(rect) = field.clear {
+        out.push(Hit { rect, action: Action::ClearSearch });
+    }
+    Frame { header: false, caret: Some(field.caret), ..Frame::new(t, c, out, title, 0.0) }
+}
+
+/// Root 自己的页：KernelSU 与 Magisk 各一行看现状，下面两张卡直接在线写入。
+
+pub fn files_otg(cx: &Ctx) -> Frame {
+    let l = cx.state.lang;
+    let top = l.pick3(["OTG", "OTG", "OTG"]);
+    let dock = cx.state.clip.as_ref().map(|clip| {
+        let go = l.pick3(match clip.op {
+            FileOp::Copy => ["复制到此处", "複製到這裡", "Copy here"],
+            FileOp::Move => ["移动到此处", "移動到這裡", "Move here"],
+        });
+        let buttons = [(l.pick3(CANCEL), DockButton::Plain), (go, DockButton::Accent)];
+        let (canvas, rects) = widgets::dock_bar(cx.t, cx.f, files::page(cx.t), None, &buttons);
+        Dock { canvas, hits: hits(&rects, &[Action::Unpick, Action::Paste]) }
+    });
+    let frame = listing(
+        cx,
+        &cx.state.otg,
+        top,
+        None,
+        l.pick3(["U 盘为空", "USB 隨身碟是空的", "The drive is empty"]),
+        Action::OpenOtgEntry,
+        Cow::Borrowed(top),
+    );
+    Frame { dock, ..frame }
+}
+
+pub fn home_order(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let m = &t.m;
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let mut y = m.content_top;
+    let hint = l.pick3([
+        "点一条拎起来，再点一条放到它前面；点栏标题放到那栏末尾。",
+        "點一條拎起來，再點一條放到它前面；點欄標題放到那欄末尾。",
+        "Tap an entry to pick it up, then tap where it goes; tap a heading to put it at that group's end.",
+    ]);
+    let pick = s.home_pick;
+    // 正被拎着的那一条：从它所在的列表里拿掉，最后单独画在手指底下，
+    // 这样它整行（图标、文字、热区）都跟着走，不是一格一格跳（2026-11-28）。
+    let dragged = s.home_drag.map(|(entry, _)| entry);
+    // 第一次用的时候，内置的「刷机与备份」也要在排序页里看得见、动得了。
+    let fresh = s.home_sections.is_empty() && s.home_top.is_empty() && rest_is_default(&s.home_rest);
+    let (sections, top_list, rest_list) = if fresh {
+        let (top, sections, rest) = factory(l);
+        (sections, top, rest)
+    } else {
+        (s.home_sections.clone(), s.home_top.clone(), s.home_rest.clone())
+    };
+
+    // 单独放在首页的条目（最上面那一块）。点小标题把拎着的那条放上来。
+    {
+        let before = y;
+        y = widgets::section_bar(&mut c, t, f, y, l.pick3(["单独放在首页", "單獨放在首頁", "Loose on Home"]));
+        out.push(Hit {
+            rect: Rect::new(m.margin, before, m.w as f32 - m.margin * 2.0, m.section_block),
+            action: Action::HomeToTop,
+        });
+        if top_list.is_empty() {
+            y = widgets::footnote(&mut c, t, f, y, l.pick3(["拎一条起来，点这里放到最上面", "拎一條起來，點這裡放到最上面", "Pick an entry, then tap here to put it on top"]));
+        } else {
+            let shown: Vec<Entry> = top_list.to_vec();
+            let rows: Vec<Row> = shown
+                .iter()
+                .map(|entry| {
+                    let mut row = Row::new(entry.shown(l, &s.entry_names)).icon(home_color(*entry), entry.icon()).trail(Trail::Button);
+                    if pick == Some(*entry) {
+                        row = row.subtitle(hint);
+                    }
+                    row
+                })
+                .collect();
+            let list = widgets::list(&mut c, t, f, y, &rows);
+            let actions: Vec<Action> = shown
+                .iter()
+                .map(|entry| match pick {
+                    Some(picked) if picked == *entry => Action::HomePick(*entry),
+                    Some(_) => Action::HomePlace(*entry),
+                    None => Action::HomePick(*entry),
+                })
+                .collect();
+            out.extend(hits(&list.rows, &actions));
+            pencil_buttons(&mut c, t, &mut out, &list.rows, &shown);
+            y = list.bottom;
+        }
+    }
+
+    // 每一栏：小标题（点它就是「放进这一栏」或进它的二级页）+ 一张条目卡。
+    // 分组画成标题而不是一张卡：卡挨着卡会粘在一起，标题天然分开。
+    let rest_at = s.home_rest_at.unwrap_or(sections.len()).min(sections.len());
+    // 刚挪过的那一栏从原位滑过来：画在偏移上，排版仍按它该在的位置算，别的
+    // 栏不跟着抖（2026-11-28，照系统设置那个观感）。
+    let slide = s.home_slide;
+    let dy_of = |slot: usize| -> f32 {
+        match slide {
+            Some((at, off)) if at == slot => off * m.row_h,
+            _ => 0.0,
+        }
+    };
+    for (i, section) in sections.iter().enumerate() {
+        let dy = dy_of(i);
+        if i == rest_at {
+            let drawn = order_rest_block(&mut c, t, f, l, y + dy, &mut out, s, &rest_list, pick, hint);
+            y = if drawn > y + dy { drawn - dy + m.card_gap } else { y };
+        }
+        let before = y + dy;
+        // 标题带上条目数；右边留四个圆钮。
+        let count = section.entries.len();
+        let label = if count == 0 {
+            format!("{} · {}", section.name, l.pick3(["空", "空", "empty"]))
+        } else {
+            format!("{} · {count}", section.name)
+        };
+        y = widgets::section_bar(&mut c, t, f, before, &label) - dy;
+        // 拎着的那一栏：标题条点亮，看得见手上有东西（2026-12-02：原来长按之后
+        // 一点动静都没有，直到跨过邻居才换位，用户以为没抓起来）。
+        if s.home_grab == Some(i) {
+            let (top, h) = (before + m.dp(5.0), m.section_block - m.dp(10.0));
+            c.fill_round_rect(m.margin, top, m.w as f32 - m.margin * 2.0, h, m.card_radius * 0.7, t.pal.accent.with_alpha(96));
+            c.text_top(&f.label, &label, m.margin + m.inner, top + (h - m.label_px) * 0.5, m.label_px, crate::color::ink_on(t.pal.accent), None);
+        }
+        out.push(Hit {
+            rect: Rect::new(m.margin, before, m.w as f32 - m.margin * 2.0 - m.dp(56.0), m.section_block),
+            action: match pick {
+                Some(_) => Action::HomeToSection(Some(i)),
+                None => Action::HomeOpenSection(i),
+            },
+        });
+        // 一栏四个动作排成一排，同一尺寸的圆钮：改名、上移、下移、删除。
+        let d = m.dp(30.0);
+        let step = m.dp(38.0);
+        let cy = before + m.section_block / 2.0;
+        let right = m.w as f32 - m.margin - d / 2.0;
+        let acts = [
+            (Action::HomeEditSection(i), Icon::Pencil),
+            (Action::HomeShiftSection { at: i, up: true }, Icon::SortUp),
+            (Action::HomeShiftSection { at: i, up: false }, Icon::SortDown),
+            (Action::HomeDeleteSection(i), Icon::Wipe),
+        ];
+        for (k, (action, icon)) in acts.into_iter().enumerate() {
+            let bx = right - (3 - k) as f32 * step;
+            let danger = matches!(action, Action::HomeDeleteSection(_));
+            widgets::icon_button(&mut c, t, bx, cy, d, if danger { t.pal.danger } else { t.pal.subtitle }, icon);
+            out.push(Hit { rect: Rect::new(bx - d / 2.0 - m.dp(6.0), cy - d / 2.0 - m.dp(6.0), d + m.dp(12.0), d + m.dp(12.0)), action });
+        }
+        if section.entries.is_empty() {
+            y = widgets::footnote(&mut c, t, f, y + dy, l.pick3(["这一栏还是空的", "這一欄還是空的", "Empty for now"])) - dy;
+            continue;
+        }
+        let shown: Vec<Entry> = section.entries.clone();
+        let rows: Vec<Row> = shown
+            .iter()
+            .map(|entry| {
+                let mut row = Row::new(entry.shown(l, &s.entry_names)).icon(home_color(*entry), entry.icon()).trail(Trail::Button);
+                if pick == Some(*entry) {
+                    row = row.subtitle(hint);
+                }
+                row
+            })
+            .collect();
+        let list = widgets::list(&mut c, t, f, y + dy, &rows);
+        let actions: Vec<Action> = shown
+            .iter()
+            .map(|entry| match pick {
+                Some(picked) if picked == *entry => Action::HomePick(*entry),
+                Some(_) => Action::HomePlace(*entry),
+                None => Action::HomePick(*entry),
+            })
+            .collect();
+        out.extend(hits(&list.rows, &actions));
+        pencil_buttons(&mut c, t, &mut out, &list.rows, &shown);
+        y = list.bottom - dy;
+    }
+
+    // 「其他」摆在 `rest_at` 说的位置；它不能删，只能上下挪。
+    if rest_at >= sections.len() {
+        let dy = dy_of(sections.len());
+        let drawn = order_rest_block(&mut c, t, f, l, y + dy, &mut out, s, &rest_list, pick, hint);
+        y = if drawn > y + dy { drawn - dy } else { y };
+    }
+
+    // 拎着的那一条画在所有卡片之上，跟着手指走：一整行连带图标与热区。
+    if let Some((entry, top)) = s.home_drag {
+        let row = Row::new(entry.shown(l, &s.entry_names)).icon(home_color(entry), entry.icon());
+        let low = (fitted(t, y) as f32 - m.row_h - m.margin).max(m.content_top);
+        let at = top.clamp(m.content_top, low);
+        // 只画，不占热区：它压在别的行上，再加一个 Hit 就会把那一行的点击吃掉。
+        // 底色用「按下去」那个色，拎在手里的一行一眼看得出来（2026-11-28）。
+        let mut tone = widgets::Tone::page(t);
+        tone.card = crate::color::over(t.pal.row_press, t.pal.card);
+        let _ = widgets::list_toned(&mut c, t, f, at, &[row], &tone);
+    }
+
+    // 首页标题、布局备份、新建一栏、恢复默认。
+    let more = widgets::list(
+        &mut c,
+        t,
+        f,
+        y + m.card_gap,
+        &[
+            Row::new(l.pick3(["首页标题", "首頁標題", "Home title"])).icon(SLATE, Icon::Pencil).trail(Trail::Arrow),
+            Row::new(l.pick3(["布局备份", "佈局備份", "Layout backup"])).icon(PURPLE, Icon::Backup).trail(Trail::Arrow),
+            Row::new(l.pick3(["新建分组", "新增分組", "New group"])).icon(BLUE, Icon::Layers).trail(Trail::Arrow),
+            // 分组展开的记录就在「新建分组」下面：开着 = 记住每栏上次的展开，
+            // 关掉 = 每次起来全折起（2026-11-28 用户要的位置）。
+            Row::new(l.pick3(["首页分组展开", "首頁分組展開", "Groups open"]))
+                .icon(SLATE, Icon::Layers)
+                .trail(Trail::Switch(s.home_keep_open)),
+            Row::new(l.pick3(["恢复默认顺序", "恢復預設順序", "Restore the default order"])).tint(t.pal.danger),
+        ],
+    );
+    out.extend(hits(&more.rows, &[
+        Action::EditHomeTitle,
+        Action::Open(Screen::Layout),
+        Action::HomeNewSection,
+        Action::Toggle(Switch::HomeOpen),
+        Action::HomeReset,
+    ]));
+    let note = widgets::footnote(
+        &mut c,
+        t,
+        f,
+        more.bottom,
+        l.pick3([
+            "点栏标题可以改名或删除；删掉的栏里的条目回到「其他」。不支持的入口在首页不显示，但顺序里仍占着位置。",
+            "點欄標題可以改名或刪除；刪掉的欄裡的條目回到「其他」。不支援的入口在首頁不顯示，但順序裡仍佔著位置。",
+            "Tap a heading to rename or remove it; its entries go back to Others. Entries the phone has none of are left out, their places kept.",
+        ]),
+    );
+    Frame::new(t, fit(c, t, note), out, l.pick3(["首页分组", "首頁分組", "Home groups"]), m.content_top)
+}
+
+/// 排序页每一条右边一枚铅笔：点它进改名页；整行仍然是拎起来 / 放下。
+
+pub fn home_section(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let m = &t.m;
+    let mut c = page(cx);
+    let mut out = Vec::new();
+    let top = m.content_top;
+    let title = match s.section_edit {
+        Some(_) => l.pick3(["给这一栏改名", "給這一欄改名", "Rename this group"]),
+        None => l.pick3(["新建分组", "新增分組", "New group"]),
+    };
+    let y = widgets::section_first(&mut c, t, f, top, l.pick3(["名字", "名字", "Name"]));
+    let (below, caret) = { let fld = widgets::text_field(&mut c, t, f, y, &s.section_name, false); (fld.bottom, fld.caret) };
+    out.push(Hit {
+        rect: Rect::new(m.margin, y, m.w as f32 - m.margin * 2.0, m.dp(56.0)),
+        action: Action::TypeInto(Field::Name),
+    });
+    // 图标：点开是全部图标，选一个回来。
+    let icon_row = widgets::list(
+        &mut c,
+        t,
+        f,
+        below + m.card_gap,
+        &[Row::new(l.pick3(["图标", "圖示", "Icon"])).icon(BLUE, s.section_icon).trail(Trail::Arrow)],
+    );
+    out.extend(hits(&icon_row.rows, &[Action::Open(Screen::HomeIcon)]));
+    let mut bottom = icon_row.bottom;
+    if let Some(i) = s.section_edit {
+        let gone = widgets::list(
+            &mut c,
+            t,
+            f,
+            bottom + m.card_gap,
+            &[Row::new(l.pick3(["删除这一栏", "刪除這一欄", "Remove this group"])).tint(t.pal.danger)],
+        );
+        out.extend(hits(&gone.rows, &[Action::HomeDeleteSection(i)]));
+        bottom = gone.bottom;
+    }
+    keyboard_hits(&mut c, t, f, s, l.pick3(["完成", "完成", "Done"]), &mut out);
+    let _ = bottom;
+    Frame { caret: Some(caret), ..Frame::new(t, c, out, title, top) }
+}
+
+/// 给首页的某一条改名：名字只换首页上显示的字，留空就是回它自己的名字。
+
+pub fn home_title(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let m = &t.m;
+    let mut c = page(cx);
+    let mut out = Vec::new();
+    let top = m.content_top;
+    let title = l.pick3(["首页标题", "首頁標題", "Home title"]);
+    let y = widgets::section_first(&mut c, t, f, top, l.pick3(["名字", "名字", "Name"]));
+    let (below, caret) = { let fld = widgets::text_field(&mut c, t, f, y, &s.home_title_edit, false); (fld.bottom, fld.caret) };
+    out.push(Hit {
+        rect: Rect::new(m.margin, y, m.w as f32 - m.margin * 2.0, m.dp(56.0)),
+        action: Action::TypeInto(Field::Name),
+    });
+    widgets::footnote(
+        &mut c,
+        t,
+        f,
+        below + m.dp(8.0),
+        l.pick3([
+            "这是首页最上面那个大字；留着空的就还是出厂那个。字太长会被自动缩小到一行里。",
+            "這是首頁最上面那個大字；留著空的就還是出廠那個。字太長會被自動縮小到一行裡。",
+            "This is the large word at the top of the home page; left empty it stays as it ships. A long one is set smaller to fit one line.",
+        ]),
+    );
+    keyboard_hits(&mut c, t, f, s, l.pick3(["完成", "完成", "Done"]), &mut out);
+    Frame { caret: Some(caret), ..Frame::new(t, c, out, title, top) }
+}
+
+/// 布局备份：首页的分组、顺序、名字、标题，以及控制中心的磁贴，写成一个
+/// 文件，也能从文件读回来。
+
+pub fn image_backup(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let top = t.m.content_top;
+    // 导出：选一个分区，滑一下。
+    let y = widgets::section_first(&mut c, t, f, top, l.pick3(["导出成镜像", "匯出成映像檔", "Export as an image"]));
+    let y = match &s.partitions {
+        None => widgets::footnote(&mut c, t, f, y, l.pick3(["正在读取分区", "正在讀取分割區", "Reading partitions"])),
+        Some(Err(error)) => widgets::footnote(&mut c, t, f, y, error),
+        Some(Ok(parts)) => {
+            let sizes: Vec<String> = parts.iter().map(|(name, size)| image_size_note(l, name, *size)).collect();
+            let rows: Vec<Row> = parts
+                .iter()
+                .zip(&sizes)
+                .enumerate()
+                .map(|(k, ((name, _), size))| Row::new(name).subtitle(size).trail(Trail::Check(s.dump_pick == Some(k))))
+                .collect();
+            let list = widgets::list(&mut c, t, f, y, &rows);
+            out.extend(hits(&list.rows, &(0..parts.len()).map(Action::PickDump).collect::<Vec<_>>()));
+            let picked = s.dump_pick.and_then(|k| parts.get(k)).map(|(name, _)| name.clone());
+            match picked {
+                Some(name) => {
+                    let note = tr!(l, "导出「{name}」", "匯出「{name}」", "Export “{name}”");
+                    let one = widgets::list(&mut c, t, f, list.bottom, &[Row::new(&note).icon(GREEN, Icon::Backup)]);
+                    out.extend(hits(&one.rows, &[Action::DumpNow]));
+                    one.bottom
+                }
+                None => widgets::footnote(&mut c, t, f, list.bottom, l.pick3(["点一个分区选中它。", "點一個分割區選中它。", "Tap a partition to choose it."])),
+            }
+        }
+    };
+    // 放哪儿：跟备份用的是同一组地方。
+    let y = widgets::section(&mut c, t, f, y, l.pick3(["存放位置", "存放位置", "Save to"]));
+    let places = widgets::list(
+        &mut c,
+        t,
+        f,
+        y,
+        &[
+            Row::new(place_name(l, Place::Storage)).trail(Trail::Check(s.backup_to == Place::Storage)),
+            Row::new(place_name(l, Place::UsbDrive)).trail(Trail::Check(s.backup_to == Place::UsbDrive)),
+        ],
+    );
+    out.extend(hits(&places.rows, &[Action::BackupTo(Place::Storage), Action::BackupTo(Place::UsbDrive)]));
+    // 已有的镜像：选一份，再决定写回还是删除。
+    let y = widgets::section(&mut c, t, f, places.bottom, l.pick3(["已有的镜像", "已有的映像檔", "Images kept"]));
+    let y = match &s.image_copies {
+        None => widgets::footnote(&mut c, t, f, y, l.pick3(["正在读取", "正在讀取", "Reading"])),
+        Some(Err(error)) => widgets::footnote(&mut c, t, f, y, error),
+        Some(Ok(list)) if list.is_empty() => widgets::footnote(&mut c, t, f, y, l.pick3(["这里还没有镜像", "這裡還沒有映像檔", "No images here yet"])),
+        Some(Ok(list)) => {
+            let details: Vec<String> = list.iter().map(|copy| image_copy_note(l, s, copy)).collect();
+            let rows: Vec<Row> = list
+                .iter()
+                .zip(&details)
+                .enumerate()
+                .map(|(k, (copy, detail))| Row::new(&copy.partition).subtitle(detail).trail(Trail::Check(s.image_pick == Some(k))))
+                .collect();
+            let found = widgets::list(&mut c, t, f, y, &rows);
+            out.extend(hits(&found.rows, &(0..list.len()).map(Action::ImagePick).collect::<Vec<_>>()));
+            found.bottom
+        }
+    };
+    // 一滑动做什么。
+    let y = widgets::section(&mut c, t, f, y, l.pick3(["对选中的镜像", "對選中的映像檔", "With the image chosen"]));
+    let choices = widgets::list(
+        &mut c,
+        t,
+        f,
+        y,
+        &[
+            Row::new(l.pick3(["写回它的分区", "寫回它的分割區", "Write it back"]))
+                .subtitle(l.pick3(["整份核对过再写，核对不过就不写", "整份核對過再寫，核對不過就不寫", "Checked whole before anything is written"]))
+                .trail(Trail::Check(s.image_action == ImageAction::Restore)),
+            Row::new(l.pick3(["删除这份镜像", "刪除這份映像檔", "Delete it"])).trail(Trail::Check(s.image_action == ImageAction::Delete)),
+        ],
+    );
+    out.extend(hits(
+        &choices.rows,
+        &[Action::ImageAction(ImageAction::Restore), Action::ImageAction(ImageAction::Delete)],
+    ));
+    // 再读一遍：从电脑上拷进来的镜像，不用离开这一页就能看见。
+    let again = widgets::list(
+        &mut c,
+        t,
+        f,
+        choices.bottom,
+        &[Row::new(l.pick3(["重新读取镜像", "重新讀取映像檔", "Read the images again"])).icon(BLUE, Icon::Restore)],
+    );
+    out.extend(hits(&again.rows, &[Action::ImageRefresh]));
+    let y = widgets::footnote(
+        &mut c,
+        t,
+        f,
+        again.bottom + t.m.card_gap,
+        l.pick3([
+            "导出会写进 Skyward/backup，并在旁边留一份 sha256；写回之前整份核对一遍。",
+            "匯出會寫進 Skyward/backup，並在旁邊留一份 sha256；寫回之前整份核對一遍。",
+            "Exports go into Skyward/backup with a sha256 beside them, and are checked whole before they are written back.",
+        ]),
+    );
+    let which = match s.image_action {
+        ImageAction::Restore => Confirm::ImageRestore,
+        ImageAction::Delete => Confirm::ImageDelete,
+    };
+    let (label, danger) = confirm_label(which, s);
+    let track = widgets::confirm(&mut c, t, f, y + t.m.dp(24.0), label, danger, s.confirm);
+    out.push(Hit { rect: track, action: Action::Confirm(which) });
+    Frame::new(t, fit(c, t, track.y + track.h), out, l.pick3(IMAGE_BACKUP), top)
+}
+
+/// 分区在导出那一行下面的一句：多重，super 另外说明。
+
+pub fn layout_browse(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let m = &t.m;
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let mut y = m.content_top;
+    let exporting = s.layout_exporting;
+
+    // 现在在哪一层。
+    y = widgets::section_first(&mut c, t, f, y, s.layout_dir.path.as_str());
+    let up = widgets::list(
+        &mut c,
+        t,
+        f,
+        y,
+        &[Row::new(l.pick3(["上一层", "上一層", "Up one level"])).icon(SLATE, Icon::Layers).trail(Trail::Arrow)],
+    );
+    out.extend(hits(&up.rows, &[Action::LayoutUp]));
+    y = up.bottom;
+    if exporting {
+        let here = widgets::list(
+            &mut c,
+            t,
+            f,
+            y + m.card_gap,
+            &[Row::new(l.pick3(["导出到这一层", "匯出到這一層", "Write the layout here"])).icon(GREEN, Icon::Backup).trail(Trail::Arrow)],
+        );
+        out.extend(hits(&here.rows, &[Action::LayoutExportHere]));
+        y = here.bottom;
+    }
+
+    // 目录在前，`.json` 在后。
+    match &s.layout_dir.entries {
+        Err(why) => y = widgets::footnote(&mut c, t, f, y + m.card_gap, why),
+        Ok(entries) => {
+            let folders: Vec<&crate::app::FileRow> = entries.iter().filter(|entry| matches!(entry.kind, FileKind::Folder { .. })).collect();
+            let files: Vec<&crate::app::FileRow> =
+                entries.iter().filter(|entry| matches!(entry.kind, FileKind::File) && entry.name.ends_with(".json")).collect();
+            y = widgets::section(&mut c, t, f, y + m.card_gap, l.pick3(["目录", "目錄", "Folders"]));
+            if folders.is_empty() {
+                y = widgets::footnote(&mut c, t, f, y, l.pick3(["这一层没有子目录", "這一層沒有子目錄", "No folders here"]));
+            } else {
+                let rows: Vec<Row> = folders.iter().map(|entry| Row::new(&entry.name).icon(BLUE, Icon::Folder).trail(Trail::Arrow)).collect();
+                let list = widgets::list(&mut c, t, f, y, &rows);
+                out.extend(hits(&list.rows, &(0..folders.len()).map(Action::LayoutEnter).collect::<Vec<_>>()));
+                y = list.bottom;
+            }
+            if !exporting {
+                y = widgets::section(&mut c, t, f, y + m.card_gap, l.pick3(["布局文件", "佈局檔案", "Layout files"]));
+                if files.is_empty() {
+                    y = widgets::footnote(&mut c, t, f, y, l.pick3(["这一层没有 .json 文件", "這一層沒有 .json 檔案", "No .json files here"]));
+                } else {
+                    let rows: Vec<Row> = files.iter().map(|entry| Row::new(&entry.name).icon(PURPLE, Icon::Backup).trail(Trail::Arrow)).collect();
+                    let list = widgets::list(&mut c, t, f, y, &rows);
+                    out.extend(hits(&list.rows, &(0..files.len()).map(Action::LayoutPick).collect::<Vec<_>>()));
+                    y = list.bottom;
+                }
+            }
+        }
+    }
+
+    let note = l.pick3(match exporting {
+        true => [
+            "挑一个目录，点「导出到这一层」就把布局写在那里；内部存储与 U 盘都能挑。",
+            "挑一個目錄，點「匯出到這一層」就把佈局寫在那裡；內部儲存與 USB 隨身碟都能挑。",
+            "Pick a folder, then write the layout there: internal storage and a USB drive both work.",
+        ],
+        false => [
+            "点一个 .json 文件就按它改布局；目录照常进去看。",
+            "點一個 .json 檔案就按它改佈局；目錄照常進去看。",
+            "Tap a .json file to lay it over the pages as it stands; folders open as usual.",
+        ],
+    });
+    let note = widgets::footnote(&mut c, t, f, y + m.dp(10.0), note);
+    Frame::new(t, fit(c, t, note), out, l.pick3(["挑一个位置", "挑一個位置", "Choose a place"]), m.content_top)
+}
+
+/// 文件传输：内部存储交给电脑的那一个开关，以及它现在到底是不是在跑。
+
+pub fn module_info(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = page(cx);
+    let top = t.m.content_top;
+    let at = s.module_at.unwrap_or(0);
+    let picked = match &s.modules {
+        Some(Ok(list)) => list.get(at),
+        _ => None,
+    };
+    let Some(m) = picked else {
+        return Frame::new(t, c, Vec::new(), l.pick3(MODULES), top);
+    };
+    let state_note = match (m.enabled, m.removing) {
+        (true, true) => l.pick3(["已开启 · 下次启动时移除", "已開啟 · 下次啟動時移除", "On · removed next start"]),
+        (true, false) => l.pick3(["已开启", "已開啟", "On"]),
+        (false, _) => l.pick3(["已关闭", "已關閉", "Off"]),
+    };
+    let mut facts: Vec<(&str, String)> = vec![(l.pick3(["版本", "版本", "Version"]), m.note.clone())];
+    if !m.about.is_empty() {
+        facts.push((l.pick3(["说明", "說明", "About"]), m.about.clone()));
+    }
+    facts.push((l.pick3(["状态", "狀態", "State"]), state_note.to_string()));
+    facts.push((l.pick3(["位置", "位置", "Where"]), format!("/data/adb/modules/{}", m.id)));
+    let y = widgets::info_card(&mut c, t, f, top, &facts);
+    let switch_label = if m.enabled {
+        l.pick3(["关闭模块", "關閉模組", "Turn it off"])
+    } else {
+        l.pick3(["开启模块", "開啟模組", "Turn it on"])
+    };
+    let remove_label = if m.removing {
+        l.pick3(["取消卸载", "取消卸載", "Keep it"])
+    } else {
+        l.pick3(["卸载模块", "卸載模組", "Uninstall"])
+    };
+    let acts = widgets::list(&mut c, t, f, y + t.m.card_gap, &[
+        Row::new(switch_label).icon(BLUE, Icon::Layers),
+        Row::new(remove_label).icon(RED, Icon::Wipe).tint(t.pal.danger),
+    ]);
+    let out = hits(&acts.rows, &[Action::ModuleToggle(at), Action::ModuleRemove(at)]);
+    Frame::new(t, c, out, l.pick3(MODULES), top)
+}
+
+pub fn modules(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let top = t.m.content_top;
+    let mut c = page(cx);
+    let mut out = Vec::new();
+    // 与应用管理同一套：一屏一页，行高按「名称 + 版本」那一行量。
+    let probe = Canvas::band(t.m.w, 1, 0..1, 0..t.m.w, t.pal.bg);
+    let sample_h = {
+        let mut sample = Row::new("Ag").icon(BLUE, Icon::Layers);
+        sample.sub = Some("v1.0 · someone");
+        widgets::one_height(&probe, t, f, &sample)
+    };
+    let room = t.m.h as f32 - top - t.m.margin * 2.0 - sample_h / 2.0;
+    let per = ((room / sample_h).floor() as usize).max(1);
+    let mut rows: Vec<Row> = Vec::new();
+    let mut acts: Vec<Action> = Vec::new();
+    let mut pages = 1usize;
+    match &s.modules {
+        None => rows.push(Row::new(l.pick3(["正在读取…", "正在讀取…", "Reading…"]))),
+        Some(Err(why)) => {
+            let mut row = Row::new(l.pick3(["读取失败", "讀取失敗", "Not read"]));
+            row.sub = Some(why.as_str());
+            rows.push(row);
+        }
+        Some(Ok(list)) if list.is_empty() => rows.push(Row::new(l.pick3([
+            "没有安装模块",
+            "沒有安裝模組",
+            "No modules installed",
+        ]))),
+        Some(Ok(list)) => {
+            pages = list.len().div_ceil(per).max(1);
+            let page = s.module_page.min(pages - 1);
+            let from = page * per;
+            let to = (from + per).min(list.len());
+            for (k, m) in list.iter().enumerate().take(to).skip(from) {
+                let mut row = Row::new(&m.name).icon(if m.enabled { BLUE } else { SLATE }, Icon::Layers).trail(Trail::Switch(m.enabled));
+                let off = l.pick3(["已关闭", "已關閉", "Off"]);
+                let removing = l.pick3(["下次启动时移除", "下次啟動時移除", "removed next start"]);
+                row.sub = Some(match (m.enabled, m.removing, m.note.is_empty()) {
+                    (false, true, _) => removing,
+                    (false, false, _) => off,
+                    (true, true, _) => removing,
+                    (true, false, true) => m.about.as_str(),
+                    (true, false, false) => m.note.as_str(),
+                });
+                rows.push(row);
+                acts.push(Action::ModuleOpen(k));
+            }
+        }
+    }
+    // 返回箭头那一行：右上角「安装」「搜索模块」；下一行只放翻页与页数。
+    let ph = t.m.dp(widgets::PILL_DP);
+    // 搜索在返回箭头那一行，翻页与标题「应用管理」同一行。
+    let py = t.m.back_cy - ph / 2.0;
+    // 与标题同一水平线。实测：标题的墨迹从 title_top 起、占到 0.92×字号，
+    // 中心就在 0.46×字号处（f.title.ink 给的是相对基线的值，用它会偏上）。
+    let pager_y = t.m.title_top + t.m.title_px * 0.46 - ph / 2.0;
+    let list_top = top;
+    let page = match &s.modules {
+        Some(Ok(list)) if !list.is_empty() => s.module_page.min(list.len().div_ceil(per).max(1) - 1),
+        _ => 0,
+    };
+    let gaps = t.m.dp(widgets::PILL_GAP_DP);
+    let mut x_right = t.m.w as f32 - t.m.margin;
+    let search = l.pick3(["搜索模块", "搜尋模組", "Search modules"]);
+    let w = widgets::pill_width(&c, t, f, search);
+    x_right -= w;
+    let wd = widgets::pill(&mut c, t, f, x_right, py, search, t.pal.search, t.pal.text);
+    out.push(pill_hit(t, x_right, py, wd, ph, Action::SearchModules));
+    x_right -= gaps;
+    let install = l.pick3(["安装", "安裝", "Install"]);
+    let w = widgets::pill_width(&c, t, f, install);
+    x_right -= w;
+    let wd = widgets::pill(&mut c, t, f, x_right, py, install, t.pal.search, t.pal.text);
+    out.push(pill_hit(t, x_right, py, wd, ph, Action::Open(Screen::Files)));
+    if pages <= 1 {
+        let only = l.pick3(["只有一页", "只有一頁", "One page"]);
+        let w = widgets::pill_width(&c, t, f, only);
+        let x = t.m.w as f32 - t.m.margin - w;
+        widgets::pill(&mut c, t, f, x, pager_y, only, t.pal.search, t.pal.text);
+    }
+    if pages > 1 {
+        // 与应用页一样：三格位置固定，不可用的只画淡。
+        let gaps = t.m.dp(widgets::PILL_GAP_DP);
+        let counter = format!("{}/{}", page + 1, pages);
+        let back = l.pick3(["上一页", "上一頁", "Newer"]);
+        let fwd = l.pick3(["下一页", "下一頁", "Older"]);
+        let w_prev = widgets::pill_width(&c, t, f, back);
+        let w_next = widgets::pill_width(&c, t, f, fwd);
+        let w_counter = c.text_width(&f.value, &counter, t.m.sub_px) + t.m.dp(8.0);
+        let x_next = t.m.w as f32 - t.m.margin - w_next;
+        let x_counter = x_next - gaps - w_counter;
+        let x_prev = x_counter - gaps - w_prev;
+        let faint = t.pal.subtitle;
+        if page + 1 < pages {
+            out.push(Hit {
+                rect: Rect::new(t.m.w as f32 * 0.66, pager_y - t.m.dp(12.0), t.m.w as f32 * 0.34 - t.m.margin, ph + t.m.dp(24.0)),
+                action: Action::ModulePage(1),
+            });
+        }
+        if page > 0 {
+            let wd = widgets::pill(&mut c, t, f, x_prev, pager_y, back, t.pal.search, t.pal.text);
+            let left = x_prev - t.m.dp(16.0);
+            let right = (x_prev + wd + t.m.dp(8.0)).min(t.m.w as f32 * 0.62);
+            out.push(Hit {
+                rect: Rect::new(left, pager_y - t.m.dp(10.0), (right - left).max(wd), ph + t.m.dp(20.0)),
+                action: Action::ModulePage(-1),
+            });
+        } else {
+            widgets::pill(&mut c, t, f, x_prev, pager_y, back, t.pal.search, faint);
+        }
+        c.text_center(&f.value, &counter, x_counter + w_counter / 2.0, pager_y + ph / 2.0, t.m.sub_px, faint);
+        if page + 1 < pages {
+            widgets::pill(&mut c, t, f, x_next, pager_y, fwd, t.pal.search, t.pal.text);
+        } else {
+            widgets::pill(&mut c, t, f, x_next, pager_y, fwd, t.pal.search, faint);
+        }
+    }
+    let listed = widgets::list(&mut c, t, f, list_top, &rows);
+    out.extend(hits(&listed.rows, &acts));
+    Frame::new(t, c, out, l.pick3(MODULES), top)
+}
+
+/// One module: what it says of itself, and the two things that can be done
+/// with it — switched off or on, and taken away at the next start.
+
+pub fn partitions(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    // 分区表动辄四十几条，三屏装不下：按条数要画布，末尾那张卡的圆角与后
+    // 半截分区才滚得到（2026-11-28，跟 0.6.0 无线网络那次同一个毛病）。
+    let mut c = long_page_rows(cx, 30 + 10);
+    let mut out = Vec::new();
+    let top = t.m.content_top;
+    let rows = [
+        Row::new(l.pick3(["刷入分区镜像", "刷入分割區映像檔", "Flash a partition image"])).icon(BLUE, Icon::Install),
+        Row::new(l.pick3(FILESYSTEMS)).icon(PURPLE, Icon::Mount),
+        Row::new(l.pick3(["挂载管理", "掛載管理", "Mounts"])).icon(BLUE, Icon::Layers),
+        Row::new(l.pick3(IMAGE_BACKUP)).icon(GREEN, Icon::Backup),
+    ];
+    let list = widgets::list(&mut c, t, f, top, &rows);
+    out.extend(hits(
+        &list.rows,
+        &[
+            Action::Open(Screen::Choose(Place::Storage)),
+            Action::Open(Screen::Filesystems),
+            Action::Open(Screen::Mount),
+            Action::Open(Screen::ImageBackup),
+        ],
+    ));
+    let mut y = list.bottom + t.m.card_gap;
+    y = widgets::section(&mut c, t, f, y, l.pick3(["分区", "分割區", "Partitions"]));
+    // 分区表一百六十多条：整页画进画布要十几屏，画布装不下就被截在屏幕口上
+    // （文字断、卡片底是直角）。改成虚拟长列表（和文件管理、终端输出同一条
+    // 通道）：画布只画到列表开头，下面的行滚进屏幕时才画，一路滑到最底，
+    // 没有上一页、下一页（2026-11-28 用户要的，跟无线网络页一样）。
+    let mut band: Option<Rows> = None;
+    match &s.partitions {
+        Some(Ok(list_rows)) if !list_rows.is_empty() => {
+            // 选中的那条底下紧跟一行「导出」：勾哪儿就在哪儿，不用滑回页顶
+            // （2026-11-28 用户提的）。这一行也走虚拟列表，序号整体后移一位。
+            let pick = s.dump_pick.filter(|k| *k < list_rows.len());
+            if pick.is_none() {
+                y = widgets::footnote(&mut c, t, f, y, l.pick3(["点一个分区选中它，再导出成镜像。", "點一個分割區選中它，再匯出成映像檔。", "Tap a partition to choose it, then export it as an image."]));
+                y += t.m.card_gap;
+            }
+            let row_h = widgets::one_height(&c, t, f, &Row::new("x"));
+            let total = list_rows.len() + usize::from(pick.is_some());
+            let mut edges = Vec::with_capacity(total + 1);
+            for k in 0..=total {
+                edges.push(y + k as f32 * row_h);
+            }
+            if let Some(k) = pick {
+                out.push(Hit {
+                    rect: Rect::new(t.m.margin, y + (k as f32 + 1.0) * row_h, t.m.w as f32 - 2.0 * t.m.margin, row_h),
+                    action: Action::DumpNow,
+                });
+            }
+            band = Some(Rows { edges, action: Some(Action::PickDump) });
+        }
+        Some(Err(why)) => y = widgets::footnote(&mut c, t, f, y, why),
+        None => y = widgets::footnote(&mut c, t, f, y, l.pick3(["正在读取", "正在讀取", "Reading"])),
+        _ => {}
+    }
+    Frame { rows: band, ..Frame::new(t, fit(c, t, y), out, l.pick3(["分区管理", "分割區管理", "Partitions"]), top) }
+}
+
+/// 分区镜像：把一个分区原样导出成 `.img`（旁边留一份 sha256），把已有的镜像
+/// 整份核对后写回它自己的分区，或者删掉。
+
+pub fn stopped_apps(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let top = t.m.content_top;
+    let mut c = page(cx);
+    let mut out = Vec::new();
+    let mut rows: Vec<Row> = Vec::new();
+    let mut acts: Vec<Action> = Vec::new();
+    // 只列「停用」的那些（`pm-state` 里 true）；还没跑完的排队的也算。
+    let mut stopped: Vec<String> = Vec::new();
+    if let Some(map) = &s.app_disabled {
+        for (package, off) in map {
+            if *off {
+                stopped.push(package.clone());
+            }
+        }
+    }
+    if stopped.is_empty() {
+        let mut row = Row::new(l.pick3(["没有停用的应用", "沒有停用的應用程式", "Nothing is disabled"]));
+        row.sub = Some(l.pick3([
+            "在系统应用里点「停用应用」，重启系统后会出现在这里",
+            "在系統應用程式裡點「停用應用程式」，重啟系統後會出現在這裡",
+            "Disable one from the system apps; it shows up here after the system starts",
+        ]));
+        rows.push(row);
+    } else {
+        for (k, package) in stopped.iter().enumerate() {
+            let queued = s.app_state_queued.get(package).copied();
+            let mut row = Row::new(package.as_str()).icon(ORANGE, Icon::Shield).tint(t.pal.subtitle);
+            row.sub = Some(match queued {
+                Some(false) => l.pick3(["已排队启用，下次启动系统时执行", "已排隊啟用，下次啟動系統時執行", "Queued to be enabled"]),
+                _ => l.pick3(["点这里启用回来", "點這裡啟用回來", "Tap to enable it again"]),
+            });
+            rows.push(row);
+            acts.push(Action::StoppedEnable(k));
+        }
+    }
+    let listed = widgets::list(&mut c, t, f, top, &rows);
+    out.extend(hits(&listed.rows, &acts));
+    if !stopped.is_empty() {
+        let note = l.pick3([
+            "启用由系统在下次启动时执行，完成后这一页就空了。",
+            "啟用由系統在下次啟動時執行，完成後這一頁就空了。",
+            "Enabling runs when the system next starts; this page empties out then.",
+        ]);
+        widgets::footnote(&mut c, t, f, listed.bottom, note);
+    }
+    Frame::new(t, c, out, l.pick3(STOPPED_APPS), top)
+}
+
+pub fn system_apps(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let top = t.m.content_top;
+    let mut c = page(cx);
+    let probe = Canvas::band(t.m.w, 1, 0..1, 0..t.m.w, t.pal.bg);
+    let sample_h = {
+        let mut sample = Row::new("Ag").icon(SLATE, Icon::Layers);
+        sample.sub = Some("/system/app");
+        widgets::one_height(&probe, t, f, &sample)
+    };
+    let room = t.m.h as f32 - top - t.m.margin * 2.0 - sample_h / 2.0;
+    let per = ((room / sample_h).floor() as usize).max(1);
+    let mut rows: Vec<Row> = Vec::new();
+    let mut acts: Vec<Action> = Vec::new();
+    let mut pages = 1usize;
+    match &s.sys_apps {
+        None => rows.push(Row::new(l.pick3(["正在读取…", "正在讀取…", "Reading…"]))),
+        Some(list) if list.is_empty() => rows.push(Row::new(l.pick3([
+            "没有读到系统应用",
+            "沒有讀到系統應用程式",
+            "No system apps read",
+        ]))),
+        Some(list) => {
+            pages = list.len().div_ceil(per).max(1);
+            let page = s.sys_page.min(pages - 1);
+            let from = page * per;
+            let to = (from + per).min(list.len());
+            for (k, a) in list.iter().enumerate().take(to).skip(from) {
+                let mut row = Row::new(&a.label).icon(SLATE, Icon::Layers);
+                // 名字还没读出来时标题就是包名，副标题再写一遍没意义：改写成
+                // 它装在哪个分区，比重复一行有用。
+                row.sub = Some(if a.label == a.package { a.dir.as_str() } else { a.package.as_str() });
+                rows.push(row);
+                acts.push(Action::SysAppOpen(k));
+            }
+        }
+    }
+    let page = s.sys_page.min(pages.saturating_sub(1));
+    let ph = t.m.dp(widgets::PILL_DP);
+    let pager_y = t.m.title_top + t.m.title_px * 0.46 - ph / 2.0;
+    let mut out = Vec::new();
+    if pages <= 1 {
+        let only = l.pick3(["只有一页", "只有一頁", "One page"]);
+        let w = widgets::pill_width(&c, t, f, only);
+        let x = t.m.w as f32 - t.m.margin - w;
+        widgets::pill(&mut c, t, f, x, pager_y, only, t.pal.search, t.pal.text);
+    } else {
+        let gaps = t.m.dp(widgets::PILL_GAP_DP);
+        let counter = format!("{}/{}", page + 1, pages);
+        let back = l.pick3(["上一页", "上一頁", "Newer"]);
+        let fwd = l.pick3(["下一页", "下一頁", "Older"]);
+        let w_prev = widgets::pill_width(&c, t, f, back);
+        let w_next = widgets::pill_width(&c, t, f, fwd);
+        let w_counter = c.text_width(&f.value, &counter, t.m.sub_px) + t.m.dp(8.0);
+        let x_next = t.m.w as f32 - t.m.margin - w_next;
+        let x_counter = x_next - gaps - w_counter;
+        let x_prev = x_counter - gaps - w_prev;
+        let faint = t.pal.subtitle;
+        if page + 1 < pages {
+            out.push(Hit {
+                rect: Rect::new(t.m.w as f32 * 0.66, pager_y - t.m.dp(12.0), t.m.w as f32 * 0.34 - t.m.margin, ph + t.m.dp(24.0)),
+                action: Action::SysPage(1),
+            });
+        }
+        if page > 0 {
+            let wd = widgets::pill(&mut c, t, f, x_prev, pager_y, back, t.pal.search, t.pal.text);
+            let left = x_prev - t.m.dp(16.0);
+            let right = (x_prev + wd + t.m.dp(8.0)).min(t.m.w as f32 * 0.62);
+            out.push(Hit {
+                rect: Rect::new(left, pager_y - t.m.dp(10.0), (right - left).max(wd), ph + t.m.dp(20.0)),
+                action: Action::SysPage(-1),
+            });
+        } else {
+            widgets::pill(&mut c, t, f, x_prev, pager_y, back, t.pal.search, faint);
+        }
+        c.text_center(&f.value, &counter, x_counter + w_counter / 2.0, pager_y + ph / 2.0, t.m.sub_px, faint);
+        if page + 1 < pages {
+            widgets::pill(&mut c, t, f, x_next, pager_y, fwd, t.pal.search, t.pal.text);
+        } else {
+            widgets::pill(&mut c, t, f, x_next, pager_y, fwd, t.pal.search, faint);
+        }
+    }
+    let listed = widgets::list(&mut c, t, f, top, &rows);
+    out.extend(hits(&listed.rows, &acts));
+    Frame::new(t, c, out, l.pick3(SYSTEM_APPS), top)
+}
+
+pub fn wallpaper_folder(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let m = &t.m;
+    let mut c = page(cx);
+    let mut out = Vec::new();
+    let top = m.content_top;
+    let title = l.pick3(["壁纸文件夹", "壁紙資料夾", "Wallpaper folder"]);
+    let y = widgets::section_first(&mut c, t, f, top, l.pick3(["路径", "路徑", "Path"]));
+    let (below, caret) = { let fld = widgets::text_field(&mut c, t, f, y, &s.wallpaper_dir_edit, false); (fld.bottom, fld.caret) };
+    out.push(Hit {
+        rect: Rect::new(m.margin, y, m.w as f32 - m.margin * 2.0, m.dp(56.0)),
+        action: Action::TypeInto(Field::Name),
+    });
+    // 填好路径按下面的键列一遍（键盘上的「完成」也一样）。路径预填不动、
+    // 直接从这一页退回去，也会重列（见 nav.rs），不必每次回来重设（2026-11-29）。
+    let after = widgets::footnote(
+        &mut c,
+        t,
+        f,
+        below + m.dp(8.0),
+        l.pick3([
+            "填好路径按下面的「确认并读取」（键盘上的「完成」也一样）：会列出文件夹里的图。",
+            "填好路徑按下面的「確認並讀取」（鍵盤上的「完成」也一樣）：會列出資料夾裡的圖。",
+            "Tap Confirm and read below (Done on the keyboard does the same) to list the pictures.",
+        ]),
+    );
+    // 键盘占了下半屏，键盘上面还有一条拼音/中英切换条（`pinyin_bar`，42dp），
+    // 它画在页面之后、会盖住先画的东西：确认键要退到那一条上面去，否则
+    // 只露出半截（2026-11-29 真机截图）。
+    let floor = m.h as f32 - widgets::keyboard_height(t) - m.dp(widgets::PINYIN_BAR_DP);
+    let top_of_button = (floor - m.dp(48.0) - m.dp(12.0)).max(after + m.dp(16.0));
+    let confirm = widgets::button(&mut c, t, f, top_of_button, l.pick3(["确认并读取", "確認並讀取", "Confirm and read"]));
+    out.push(Hit { rect: confirm, action: Action::WallpaperDirDone });
+    // 主人问「是不是每次都要确认文件夹路径才显示」：不是，选中的图记住的是
+    // 完整文件路径，开机直接读它。这里把怎么选、选完会记住说清楚（2026-11-29）。
+    widgets::footnote(
+        &mut c,
+        t,
+        f,
+        top_of_button + m.dp(48.0) + m.dp(10.0),
+        l.pick3([
+            "回「主题颜色」→「挑一张图」点一张就换上；选中的会记住，下次开机直接显示。",
+            "回「主題顏色」→「挑一張圖」點一張就換上；選中的會記住，下次開機直接顯示。",
+            "Then open Accent colour → Choose a picture and tap one; the file is remembered and shown at every start.",
+        ]),
+    );
+    keyboard_hits(&mut c, t, f, s, l.pick3(["完成", "完成", "Done"]), &mut out);
+    Frame { caret: Some(caret), ..Frame::new(t, c, out, title, top) }
+}
+
+pub fn wlan_static(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let m = &t.m;
+    let mut c = page(cx);
+    let mut out = Vec::new();
+    let top = m.content_top;
+    let gap = m.dp(10.0);
+    let cw = (m.w as f32 - m.margin * 2.0 - gap) / 2.0;
+    let label_h = m.dp(20.0);
+    let field_h = m.dp(56.0);
+    let mut caret = None;
+    let cells: [(Field, &'static str, String); 4] = [
+        (Field::Address, l.pick3(["IP 地址", "IP 位址", "IP address"]), s.static_ip.address.clone()),
+        (Field::Mask, l.pick3(["子网掩码", "子網路遮罩", "Subnet mask"]), s.static_ip.mask.clone()),
+        (Field::Gateway, l.pick3(["网关", "閘道", "Gateway"]), s.static_ip.gateway.clone()),
+        (Field::Dns, l.pick3(["DNS", "DNS", "DNS"]), s.static_ip.dns.clone()),
+    ];
+    let mut rows_bottom = top;
+    for pair in cells.chunks(2) {
+        let y = rows_bottom + label_h;
+        for (k, (kind, label, value)) in pair.iter().enumerate() {
+            let x = m.margin + k as f32 * (cw + gap);
+            c.text_top(&f.body, label, x + m.inner, rows_bottom, m.sub_px, t.pal.section, None);
+            let (_, typed) = widgets::text_field_in(&mut c, t, f, x, y, cw, value);
+            if s.static_field == *kind {
+                caret = Some(typed);
+            }
+            out.push(Hit { rect: Rect::new(x, y, cw, field_h), action: Action::TypeInto(*kind) });
+        }
+        rows_bottom = y + field_h + gap;
+    }
+    let rows = [
+        Row::new(l.pick3(["使用这组地址", "使用這組位址", "Use these addresses"])).trail(Trail::Check(s.static_on)),
+        Row::new(l.pick3(["自动获取（DHCP）", "自動取得（DHCP）", "Get one automatically (DHCP)"])).trail(Trail::Check(!s.static_on)),
+    ];
+    let list = widgets::list(&mut c, t, f, rows_bottom + m.dp(2.0), &rows);
+    out.extend(hits(&list.rows, &[Action::ApplyStatic, Action::UseDhcp]));
+    let note = widgets::footnote(
+        &mut c,
+        t,
+        f,
+        list.bottom,
+        l.pick3([
+            "掩码写 255.255.255.0 这样，也可以写 24。网关与 DNS 留空就用网关那一个。",
+            "遮罩寫 255.255.255.0 這樣，也可以寫 24。閘道與 DNS 留空就用閘道那一個。",
+            "Give the mask as 255.255.255.0, or as 24. Leave the gateway or DNS empty to use the gateway.",
+        ]),
+    );
+    // 键盘收着时先给整页：点哪一格才叫出来，手指上下划或点空白收回去；
+    // 键盘上的「应用」只管应用（2026-11-30 用户要求）。
+    if s.keys_up {
+        keyboard_hits(&mut c, t, f, s, l.pick3(["应用", "套用", "Apply"]), &mut out);
+    }
+    Frame { caret, ..Frame::new(t, fit(c, t, note), out, l.pick3(["手动 IP", "手動 IP", "Manual IP"]), top) }
+}
+
+/// A network added by hand: its name, how it is protected, its password
+/// where it takes one with the switch that shows it, and the keyboard,
+/// which types into the field touched. The protections open over the page
+/// from their row, which alone then answers a touch.
 
 #[cfg(test)]
 mod tests {

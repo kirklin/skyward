@@ -1507,7 +1507,7 @@ impl<'a> Pages<'a> {
             }
         };
         app.take_settings(kept.held(), named);
-        app.state.access_method = granted.method;
+        app.set_access_method(granted.method);
         for what in missing {
             app.started_without(what);
         }
@@ -2297,6 +2297,7 @@ impl Pages<'_> {
     /// in step with.
     fn metadata_remade(&mut self) -> Result<()> {
         self.keeper.remade();
+        self.refresh_access()?;
         let kept = settings::read_networks()?;
         if kept == Kept::Nothing {
             skyward_sys::kmsg("the file of networks is gone, and the networks kept with it")?;
@@ -2527,20 +2528,23 @@ impl Pages<'_> {
         Ok(())
     }
 
+    fn metadata_busy(&self) -> bool {
+        self.fastboot
+            || self.installer.is_some()
+            || self.merger.is_some()
+            || self.eraser.is_some()
+            || self.backuper.is_some()
+            || self.part_worker.is_some()
+            || self.systems_worker.as_ref().is_some_and(systems::Worker::busy)
+    }
+
     /// Settings changed go into their file a moment after the last change,
     /// while nothing else has /metadata: not in fastboot, whose fastbootd
     /// may, nor while an install, a merge, erasing, a backup or work on
     /// whole partitions is under way. So do the WLAN networks joined, into
     /// theirs.
     fn keep_settings(&mut self, now: u64) -> Result<()> {
-        let metadata_busy = self.fastboot
-            || self.installer.is_some()
-            || self.merger.is_some()
-            || self.eraser.is_some()
-            || self.backuper.is_some()
-            || self.part_worker.is_some()
-            || self.systems_worker.as_ref().is_some_and(systems::Worker::busy);
-        if metadata_busy {
+        if self.metadata_busy() {
             return Ok(());
         }
         if let Some(due) = self.keeper.due(self.app.settings(), now) {

@@ -10,7 +10,7 @@ impl App {
             return Vec::new();
         }
         match action {
-            Action::ChangeAccess(AccessMethod::Off) if self.state.access_method == AccessMethod::Off => {}
+            Action::ChangeAccess(AccessMethod::Off) if self.state.access_method == Some(AccessMethod::Off) => {}
             Action::ChangeAccess(change) => return vec![Effect::ChangeAccess(change)],
             Action::LeaveAccess => return vec![Effect::LeaveAccess],
             Action::Open(s) => {
@@ -853,6 +853,9 @@ impl App {
     /// What a swipe-to-confirm control slid to its end does.
     pub(super) fn confirmed(&mut self, which: Confirm, now: u64) -> Vec<Effect> {
         let (l, mut fx) = (self.state.lang, Vec::new());
+        if self.state.access.is_some() {
+            return fx;
+        }
         match which {
             // Each of the reboot page's two controls restarts only to what
             // the page showed with it: a knob slid while the choice moved

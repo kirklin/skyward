@@ -16,6 +16,7 @@ use std::path::Path;
 
 const METADATA: &str = "/metadata";
 const FOLDER: &str = "/metadata/skyward";
+const ACCESS: &str = "/metadata/skyward/access.json";
 const FILE: &str = "/metadata/skyward/settings.json";
 /// The networks joined. Their passwords are in it, so it is root's alone
 /// to read and to write.
@@ -132,8 +133,6 @@ fn with_metadata<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
     mount::umount(at)?;
     done
 }
-
-const ACCESS: &str = "/metadata/skyward/access.json";
 
 pub fn read_access() -> Result<skyward_crypto::access::Lock> {
     with_metadata(|| crate::access::read(Path::new(ACCESS)))

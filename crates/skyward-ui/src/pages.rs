@@ -389,7 +389,7 @@ pub fn settings(cx: &Ctx) -> Frame {
     let general = widgets::list(&mut c, t, f, y, &[
         Row::new(l.pick(texts::page::LANGUAGE)).icon(BLUE, Icon::Globe).trail(Trail::Value(l.name())),
         Row::new(l.pick(texts::page::TIME_ZONE)).icon(ORANGE, Icon::Clock).trail(Trail::Value(s.zone_name())),
-        Row::new(l.pick(texts::access::TITLE)).icon(GREEN, Icon::Lock).trail(Trail::Value(l.pick(s.access_method.label()))),
+        Row::new(l.pick(texts::access::TITLE)).icon(GREEN, Icon::Lock).trail(Trail::Value(l.pick(s.access_method.map_or(texts::common::UNREADABLE, AccessMethod::label)))),
     ]);
     out.extend(hits(&general.rows, &[Action::Open(Screen::Language), Action::Open(Screen::TimeZone), Action::Open(Screen::RecoveryLock)]));
     y = widgets::section(&mut c, t, f, general.bottom, "USB");
@@ -437,7 +437,7 @@ fn recovery_lock(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let mut c = page(cx);
     let top = t.m.content_top;
-    let rows = AccessMethod::ALL.map(|method| Row::new(l.pick(method.label())).trail(Trail::Check(s.access_method == method)));
+    let rows = AccessMethod::ALL.map(|method| Row::new(l.pick(method.label())).trail(Trail::Check(s.access_method == Some(method))));
     let choices = widgets::list(&mut c, t, f, top, &rows);
     let actions = AccessMethod::ALL.map(Action::ChangeAccess);
     widgets::footnote(&mut c, t, f, choices.bottom, l.pick(texts::access::NOTE));
@@ -697,9 +697,6 @@ pub fn specs(cx: &Ctx) -> Frame {
 pub fn decrypt(cx: &Ctx) -> Frame {
     let (c, l) = (page(cx), cx.state.lang);
     if let Some(access) = cx.state.access {
-        if access.prompt == crate::app::Prompt::Unreadable {
-            return data_status(cx, c, Icon::Lock, l.pick(texts::access::TITLE), Some(l.pick(access.note())), None);
-        }
         return code(cx, c, 0, access.keys, access.checking);
     }
     match &cx.state.data {
@@ -808,6 +805,7 @@ fn code(cx: &Ctx, mut c: Canvas, user: u32, keys: Keys, checking: bool) -> Frame
         Some(TurnedDown::Wait { left, .. }) => (texts::decrypt::retry_in(l, left), t.pal.danger),
     };
     let room = m.w as f32 - m.title_x * 2.0;
+    let startup = s.access.is_some_and(|a| a.at_start());
     let title_y = if s.access.is_some() { m.dp(130.0).min((m.h as f32 - widgets::keypad_height(t) - m.dp(200.0)).max(m.dp(54.0))) } else { m.dp(130.0) };
     let more = widgets::centred(&mut c, &f.heading, &title, x, title_y, m.dp(24.0), m.dp(TITLE_PITCH), t.pal.text, room);
     widgets::centred(&mut c, &f.body, &note, x, title_y + m.dp(36.0) + more, m.sub_px, m.sub_pitch, ink, room);
@@ -865,7 +863,7 @@ fn code(cx: &Ctx, mut c: Canvas, user: u32, keys: Keys, checking: bool) -> Frame
         widgets::code_dots(&mut c, t, x, bottom - m.dp(92.0), s.code.chars().count());
     }
     lock_exits(cx, &mut c, &mut out, bottom - m.dp(34.0), texts::decrypt::NOT_NOW);
-    Frame { header: false, pattern, ..Frame::new(t, c, out, l.pick(texts::page::DECRYPT), 0.0) }
+    Frame { back: !startup, header: false, pattern, ..Frame::new(t, c, out, l.pick(texts::page::DECRYPT), 0.0) }
 }
 
 /// Reboot target picker with a swipe-to-confirm control. With emergency

@@ -3,13 +3,14 @@
 //! In particular, no answer is logged, dumped, or sent to Android.
 
 use super::*;
-use skyward_ui::app::{AccessMethod, Answer, Prompt};
+use crate::access::{Outcome, Reply};
+use skyward_ui::app::{AccessMethod, Prompt};
 use skyward_ui::settings::Settings;
 
 /// Passed by value into the regular pages. There is no saved session.
 pub struct Granted {
     pub(super) settings: Kept,
-    pub(super) method: AccessMethod,
+    pub(super) method: Option<AccessMethod>,
 }
 
 /// A restarted recovery can inherit a live port. Close it before reading
@@ -25,8 +26,10 @@ pub fn guard(cfg: &DeviceConfig, font: &Path, mono: &Path) -> Result<Option<Gran
     }
     let lock = settings::read_access();
     let kept = settings::read()?;
-    let method = lock.as_ref().ok().map(crate::access::method);
-    if method != Some(AccessMethod::Off) {
+    if let Err(e) = &lock {
+        skyward_sys::kmsg(&format!("recovery lock unreadable, continuing startup: {e:#}"))?;
+    }
+    let outcome = crate::access::startup(lock, |lock| {
         let fonts = Fonts::load(font, 0, mono)?;
         let mut surface = open_surface()?;
         let (w, h) = surface.size();
@@ -43,23 +46,33 @@ pub fn guard(cfg: &DeviceConfig, font: &Path, mono: &Path) -> Result<Option<Gran
             density: cfg.display.density as f32 / 160.0,
             settings: kept.held(),
         };
-        match lock.and_then(|lock| panel.run(lock, None)) {
-            Ok(true) => {}
-            Ok(false) => return Ok(None),
-            Err(e) => {
-                skyward_sys::kmsg(&format!("recovery lock unavailable: {e:#}"))?;
-                panel.ask(Prompt::Unreadable, Keys::Digits, false, 0)?;
-                return Ok(None);
-            }
-        }
-    }
-    let method = method.context("recovery lock unavailable")?;
+        panel.run(lock, None)
+    })?;
+    let Outcome::Granted(method) = outcome else { return Ok(None) };
     skyward_sys::usb::set_adb(kept.adb());
     Ok(Some(Granted { settings: kept, method }))
 }
 
 impl Pages<'_> {
+    pub(super) fn refresh_access(&mut self) -> Result<()> {
+        let method = match settings::read_access() {
+            Ok(lock) => Some(crate::access::method(&lock)),
+            Err(e) => {
+                skyward_sys::kmsg(&format!("recovery lock unreadable: {e:#}"))?;
+                None
+            }
+        };
+        self.app.set_access_method(method);
+        Ok(())
+    }
+
     pub(super) fn change_access(&mut self, change: AccessMethod) -> Result<()> {
+        // Checking the current credential already writes the attempt
+        // counter. Do not even begin while another job owns /metadata.
+        if self.metadata_busy() {
+            self.app.access_busy(monotonic_ms());
+            return Ok(());
+        }
         let settings = self.app.settings();
         let mut panel = Panel {
             surface: &mut self.surface,
@@ -74,10 +87,12 @@ impl Pages<'_> {
         let now = monotonic_ms();
         self.app.refresh();
         match result {
-            Ok(true) => self.app.access_saved(change, now),
-            Ok(false) => {}
+            Ok(Outcome::Saved) => self.app.access_saved(change, now),
+            Ok(_) => {}
             Err(e) => {
                 skyward_sys::kmsg(&format!("changing the recovery lock failed: {e:#}"))?;
+                // A failed sync or remount can follow a successful rename.
+                self.refresh_access()?;
                 self.app.access_failed(now);
             }
         }
@@ -96,11 +111,11 @@ struct Panel<'a> {
 }
 
 impl Panel<'_> {
-    fn run(&mut self, lock: skyward_crypto::access::Lock, change: Option<AccessMethod>) -> Result<bool> {
+    fn run(&mut self, lock: skyward_crypto::access::Lock, change: Option<AccessMethod>) -> Result<Outcome> {
         crate::access::run(lock, change, |prompt, keys, wrong, delay| self.ask(prompt, keys, wrong, delay), settings::write_access)
     }
 
-    fn ask(&mut self, prompt: Prompt, keys: Keys, wrong: bool, delay: u64) -> Result<Option<Answer>> {
+    fn ask(&mut self, prompt: Prompt, keys: Keys, wrong: bool, delay: u64) -> Result<Reply> {
         ensure!(self.density > 0.0, "missing display density");
         let (w, h) = self.surface.size();
         let mut app = App::access(w, h, self.density, prompt, keys);
@@ -112,7 +127,7 @@ impl Panel<'_> {
         // Discard input queued while deriving a verifier or saving a file.
         self.inputs.read()?;
         let start = monotonic_ms();
-        let startup = matches!(prompt, Prompt::Start | Prompt::Unreadable);
+        let startup = prompt == Prompt::Start;
         let mut read_at = start;
         if delay > 0 {
             app.held_off(delay, start);
@@ -168,16 +183,16 @@ impl Panel<'_> {
             }
             for effect in effects {
                 match effect {
-                    Effect::Answer(answer) if prompt != Prompt::Unreadable && now - start >= delay => return Ok(Some(answer)),
+                    Effect::Answer(answer) if now - start >= delay => return Ok(Reply::Answer(answer)),
                     Effect::LeaveAccess if !startup => {
                         app.clear_answer();
-                        return Ok(None);
+                        return Ok(Reply::Cancelled);
                     }
                     Effect::Reboot(target) if startup => {
                         app.clear_answer();
                         let restart = crate::access::prepare_restart(target, &bcb::misc());
                         match restart.and_then(|power| power.map(skyward_sys::power).transpose()) {
-                            Ok(Some(())) => return Ok(None),
+                            Ok(Some(())) => return Ok(Reply::RestartRequested),
                             Ok(None) => app.access_reboot_blocked(now),
                             Err(e) => {
                                 skyward_sys::kmsg(&format!("restart from the recovery lock failed: {e:#}"))?;

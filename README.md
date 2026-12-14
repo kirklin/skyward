@@ -34,27 +34,32 @@ Open **Settings → General → Recovery lock** to choose a method.
   the recovery keyboard are allowed.
 - **Pattern** connects at least four dots on the grid.
 
-Enter a new credential twice to save it. Select the current method again to
-change the credential. Changing methods or turning protection off also
-requires the current credential. The recovery lock is independent of Android's
-screen lock. Turning the screen off leaves an unlocked session open.
+Enter the new credential twice. Select the same method again to change it.
+Changing or disabling the lock in Settings requires the current credential.
+Wait for any job using `/metadata` to finish first. Waking the screen keeps
+an unlocked session open.
 
-The lock screen shows the battery level and current slot when available.
-You can reboot to the system or recovery from here. A pending request such
-as an update or wipe requires unlocking before restarting into the system.
-Rebooting into recovery preserves the request and asks for the lock again.
+**Keep your recovery credential safe. You cannot reset it at the startup
+prompt.** Android still requires its own screen lock to open encrypted files.
 
-When protection is on, Skyward asks at startup before enabling USB services
-or handling system requests, including unattended updates and wipes. Five failed attempts
-start a 30-second delay. Further failures double it up to eight minutes.
-Restarting repeats the delay. There is no master password.
+With a readable, enabled lock, Skyward waits for verification before
+enabling USB services according to Settings and handling system requests.
+Five failures start a 30-second delay. Further failures double it up to
+eight minutes. Restarting repeats the delay.
 
-Skyward keeps a salted scrypt verifier in `/metadata/skyward/access.json`.
-If it cannot read the record or mount the partition, access stays blocked,
-even if the lock was never set. A missing file on a readable partition means
-the lock is off. Reformatting that partition removes it. Anyone able to
-replace the recovery or change the file can bypass the lock. Short PINs and
-patterns are vulnerable to offline guessing.
+The prompt shows the battery and current slot when available. Restarting
+into recovery preserves pending requests. Pending work such as an update
+or wipe prevents restarting into Android directly from the prompt.
+
+Skyward stores a salted scrypt verifier and a failure counter in
+`/metadata/skyward/access.json`. A missing file means the lock is off.
+To keep repair tools available, Skyward skips the prompt and continues
+normal startup if the record cannot be read or
+`/metadata` cannot be mounted. Settings shows the read error. The error
+itself leaves the file untouched. Pending updates or wipes may run
+immediately. If the regular settings are unreadable too, Skyward enables
+root adb by default. Anyone able to modify the record or replace recovery
+can bypass this lock.
 
 ### Decryption
 
@@ -196,7 +201,7 @@ Install page. With **Flash Skyward again** on, a system update or zip that write
 over the recovery partitions gets Skyward back in them.
 
 adb in Skyward is a root shell that needs no authorization on the phone: anyone
-with the phone and a cable can reach its storage once recovery is unlocked. **adb
+with the phone and a cable can reach its storage once recovery opens. **adb
 debugging** in Settings turns it off, and it stays off across restarts until it is
 turned on again; `adb sideload`, file transfer and fastboot work either way.
 

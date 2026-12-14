@@ -32,7 +32,6 @@ pub enum Prompt {
     New,
     Invalid,
     Repeat,
-    Unreadable,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,10 +49,10 @@ impl Access {
     }
 
     pub fn at_start(self) -> bool {
-        matches!(self.prompt, Prompt::Start | Prompt::Unreadable)
+        self.prompt == Prompt::Start
     }
 
-    /// Only these two destinations can be requested without unlocking.
+    /// Only credential input and the two restarts are available at startup.
     pub(super) fn allows(self, action: Action) -> bool {
         if self.checking {
             return false;
@@ -61,7 +60,7 @@ impl Access {
         match action {
             Action::RebootTo(Target::System | Target::Recovery) => self.at_start(),
             Action::Back | Action::LeaveAccess => !self.at_start(),
-            Action::Type(_) | Action::Pattern => self.prompt != Prompt::Unreadable,
+            Action::Type(_) | Action::Pattern => true,
             _ => false,
         }
     }
@@ -77,7 +76,6 @@ impl Access {
                 Keys::Pattern => NEW_PATTERN,
             },
             Prompt::Repeat => REPEAT,
-            Prompt::Unreadable => FAILED,
         }
     }
 }
@@ -112,10 +110,14 @@ impl App {
         self.refresh();
     }
 
-    pub fn access_saved(&mut self, method: AccessMethod, now: u64) {
-        self.stir(now);
+    pub fn set_access_method(&mut self, method: Option<AccessMethod>) {
         self.state.access_method = method;
         self.refresh();
+    }
+
+    pub fn access_saved(&mut self, method: AccessMethod, now: u64) {
+        self.stir(now);
+        self.set_access_method(Some(method));
         self.say(self.state.lang.pick(texts::common::DONE), now);
     }
 
@@ -125,6 +127,10 @@ impl App {
 
     pub fn access_reboot_failed(&mut self, now: u64) {
         self.say(self.state.lang.pick(texts::common::UNEXPECTED), now);
+    }
+
+    pub fn access_busy(&mut self, now: u64) {
+        self.say(self.state.lang.pick(texts::access::BUSY), now);
     }
 
     pub fn access_failed(&mut self, now: u64) {
@@ -147,23 +153,35 @@ mod tests {
         assert!(!hits.iter().any(|hit| matches!(hit.action, Action::ChangeAccess(_))));
         assert!(app.act(entry, 0).is_empty());
         assert_eq!(app.screen(), Screen::RecoveryLock);
-        assert_eq!(app.state.access_method, AccessMethod::Off);
+        assert_eq!(app.state.access_method, Some(AccessMethod::Off));
         let choices: Vec<_> = app.frame(&f, &i).hits.iter().map(|hit| hit.action).collect();
         assert_eq!(choices, AccessMethod::ALL.map(Action::ChangeAccess));
         assert!(tap(&mut app, &f, &i, choices[0]).is_empty());
         assert_eq!(tap(&mut app, &f, &i, choices[2]), [Effect::ChangeAccess(AccessMethod::Password)]);
-        assert_eq!(app.state.access_method, AccessMethod::Off, "nothing has been saved yet");
+        assert_eq!(app.state.access_method, Some(AccessMethod::Off), "nothing has been saved yet");
         app.access_saved(AccessMethod::Password, 0);
         app.sleep(1);
         app.wake(2);
         assert_eq!(app.screen(), Screen::RecoveryLock);
         assert!(app.state.access.is_none());
         assert_eq!(app.act(choices[0], 1000), [Effect::ChangeAccess(AccessMethod::Off)]);
-        assert_eq!(app.state.access_method, AccessMethod::Password);
+        assert_eq!(app.state.access_method, Some(AccessMethod::Password));
         app.access_saved(AccessMethod::Off, 1001);
         app.key(Key::Back, 1002);
         assert_eq!(app.screen(), Screen::Settings);
-        assert_eq!(app.state.access_method, AccessMethod::Off);
+        assert_eq!(app.state.access_method, Some(AccessMethod::Off));
+    }
+
+    #[test]
+    fn a_remade_partition_can_clear_or_replace_the_method_without_reporting_a_save() {
+        let mut app = App::new(Screen::RecoveryLock, W, H, PPD);
+        app.access_saved(AccessMethod::Pin, 0);
+        for method in [None, Some(AccessMethod::Password), Some(AccessMethod::Off)] {
+            app.set_access_method(method);
+            assert_eq!(app.state.access_method, method);
+            let effects = app.act(Action::ChangeAccess(AccessMethod::Off), 1);
+            assert_eq!(effects.is_empty(), method == Some(AccessMethod::Off));
+        }
     }
 
     #[test]
@@ -268,12 +286,32 @@ mod tests {
     }
 
     #[test]
-    fn an_unreadable_lock_offers_only_the_two_restarts() {
+    fn startup_never_offers_a_lock_change_even_during_a_wait() {
         let (f, i) = (fonts(), info());
-        let mut app = App::access(W, H, PPD, Prompt::Unreadable, Keys::Digits);
-        let actions: Vec<_> = app.frame(&f, &i).hits.iter().map(|hit| hit.action).collect();
-        assert_eq!(actions, [Action::RebootTo(Target::System), Action::RebootTo(Target::Recovery)]);
-        assert!(app.act(Action::Back, 0).is_empty());
+        for keys in [Keys::Digits, Keys::Letters, Keys::Pattern] {
+            let mut app = App::access(720, 1280, PPD, Prompt::Start, keys);
+            for waiting in [false, true] {
+                if waiting {
+                    app.held_off(30000, 0);
+                }
+                let frame = app.frame(&f, &i);
+                assert!(!frame.back);
+                for hit in &frame.hits {
+                    match hit.action {
+                        Action::RebootTo(Target::System | Target::Recovery) => {}
+                        Action::Type(_) | Action::Pattern if !waiting => {}
+                        other => panic!("unexpected startup control: {other:?}"),
+                    }
+                }
+                for method in AccessMethod::ALL {
+                    assert!(app.act(Action::ChangeAccess(method), 0).is_empty());
+                }
+                assert!(app.confirmed(Confirm::FactoryReset, 0).is_empty());
+                assert_eq!(app.state.access.unwrap().prompt, Prompt::Start);
+            }
+            let mut settings = App::access(W, H, PPD, Prompt::Current, keys);
+            assert!(settings.frame(&f, &i).back);
+        }
     }
 
     #[test]

@@ -196,7 +196,6 @@ fn main() -> Result<()> {
                 ("password", Prompt::New, Keys::Letters, false, w, h),
                 ("password-start", Prompt::Start, Keys::Letters, true, w, h),
                 ("pattern", Prompt::New, Keys::Pattern, true, w, h),
-                ("unreadable", Prompt::Unreadable, Keys::Digits, true, w, h),
                 ("wait", Prompt::Start, Keys::Digits, true, 720, 1280),
                 ("tablet", Prompt::Start, Keys::Pattern, false, 2560, 1600),
             ] {
@@ -216,7 +215,7 @@ fn main() -> Result<()> {
             }
             for (name, method) in [("methods", AccessMethod::Password), ("off", AccessMethod::Off)] {
                 let mut app = opened(Screen::Settings, w, h, ppd);
-                app.state.access_method = method;
+                app.set_access_method(Some(method));
                 if method == AccessMethod::Password {
                     write_png(&out.join("settings.png"), &whole_page(&mut app, &fonts, &info))?;
                 }

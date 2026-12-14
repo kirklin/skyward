@@ -66,19 +66,46 @@ fn keys(kind: Kind) -> Keys {
     }
 }
 
-/// With no change requested, true alone admits the caller to recovery.
-/// Otherwise true means the change has been saved.
+/// Keep the normal recovery path available for repairing a damaged
+/// metadata partition. Only a read failure gets this treatment.
+pub fn startup(record: Result<Lock>, prompt: impl FnOnce(Lock) -> Result<Outcome>) -> Result<Outcome> {
+    match record {
+        Err(_) => Ok(Outcome::Granted(None)),
+        Ok(lock) if lock.kind().is_none() => Ok(Outcome::Granted(Some(AccessMethod::Off))),
+        Ok(lock) => prompt(lock),
+    }
+}
+
+pub enum Reply {
+    Answer(Answer),
+    Cancelled,
+    RestartRequested,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// None means the lock could not be read. Keep it distinct from Off.
+    Granted(Option<AccessMethod>),
+    RestartRequested,
+    Cancelled,
+    Saved,
+}
+
 pub fn run(
     mut lock: Lock,
     change: Option<AccessMethod>,
-    mut ask: impl FnMut(Prompt, Keys, bool, u64) -> Result<Option<Answer>>,
+    mut ask: impl FnMut(Prompt, Keys, bool, u64) -> Result<Reply>,
     save: impl Fn(&Lock) -> Result<()>,
-) -> Result<bool> {
+) -> Result<Outcome> {
     if let Some(kind) = lock.kind() {
         let prompt = if change.is_none() { Prompt::Start } else { Prompt::Current };
         let mut wrong = false;
         loop {
-            let Some(answer) = ask(prompt, keys(kind), wrong, lock.delay_ms())? else { return Ok(false) };
+            let answer = match ask(prompt, keys(kind), wrong, lock.delay_ms())? {
+                Reply::Answer(answer) => answer,
+                Reply::RestartRequested if change.is_none() => return Ok(Outcome::RestartRequested),
+                _ => return Ok(Outcome::Cancelled),
+            };
             if lock.verify(&answer.0, &save)? {
                 break;
             }
@@ -86,10 +113,10 @@ pub fn run(
         }
     }
     let kind = match change {
-        None => return Ok(true),
+        None => return Ok(Outcome::Granted(Some(method(&lock)))),
         Some(AccessMethod::Off) => {
             save(&Lock::off())?;
-            return Ok(true);
+            return Ok(Outcome::Saved);
         }
         Some(AccessMethod::Pin) => Kind::Pin,
         Some(AccessMethod::Password) => Kind::Password,
@@ -98,16 +125,16 @@ pub fn run(
     let mut prompt = Prompt::New;
     let mut wrong = false;
     loop {
-        let Some(first) = ask(prompt, keys(kind), wrong, 0)? else { return Ok(false) };
+        let Reply::Answer(first) = ask(prompt, keys(kind), wrong, 0)? else { return Ok(Outcome::Cancelled) };
         wrong = true;
         if !kind.accepts(&first.0) {
             prompt = Prompt::Invalid;
             continue;
         }
-        let Some(second) = ask(Prompt::Repeat, keys(kind), false, 0)? else { return Ok(false) };
+        let Reply::Answer(second) = ask(Prompt::Repeat, keys(kind), false, 0)? else { return Ok(Outcome::Cancelled) };
         if first == second {
             save(&Lock::new(kind, &first.0)?)?;
-            return Ok(true);
+            return Ok(Outcome::Saved);
         }
         prompt = Prompt::New;
     }
@@ -118,8 +145,8 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
 
-    fn answer(code: &str) -> Option<Answer> {
-        Some(Answer(code.to_owned().into()))
+    fn answer(code: &str) -> Reply {
+        Reply::Answer(Answer(code.to_owned().into()))
     }
 
     #[test]
@@ -184,9 +211,20 @@ mod tests {
     }
 
     #[test]
+    fn the_keyboard_keeps_one_extra_character_to_reject_an_overlong_credential() {
+        use skyward_ui::app::Access;
+        for (kind, prefix) in [(Kind::Pin, "0"), (Kind::Password, "a1")] {
+            let input = Access { prompt: Prompt::New, keys: keys(kind), checking: false };
+            let longest = prefix.to_owned() + &"0".repeat(input.capacity() - 1 - prefix.len());
+            assert!(kind.accepts(&longest));
+            assert!(!kind.accepts(&(longest + "0")));
+        }
+    }
+
+    #[test]
     fn first_start_needs_no_input_or_write() -> Result<()> {
         assert_eq!(method(&Lock::off()), AccessMethod::Off);
-        assert!(run(Lock::off(), None, |_, _, _, _| panic!(), |_| panic!())?);
+        assert_eq!(startup(Ok(Lock::off()), |_| panic!())?, Outcome::Granted(Some(AccessMethod::Off)));
         Ok(())
     }
 
@@ -194,11 +232,11 @@ mod tests {
     fn mismatched_or_cancelled_setup_writes_nothing() -> Result<()> {
         for change in [AccessMethod::Pin, AccessMethod::Pattern] {
             let mut steps = [Prompt::New, Prompt::Repeat, Prompt::New].into_iter();
-            let mut replies = [answer("1236"), answer("1235"), None].into_iter();
-            assert!(!run(Lock::off(), Some(change), |prompt, _, _, _| {
+            let mut replies = [answer("1236"), answer("1235"), Reply::Cancelled].into_iter();
+            assert_eq!(run(Lock::off(), Some(change), |prompt, _, _, _| {
                 assert_eq!(Some(prompt), steps.next());
                 Ok(replies.next().unwrap())
-            }, |_| panic!())?);
+            }, |_| panic!())?, Outcome::Cancelled);
         }
         Ok(())
     }
@@ -212,38 +250,83 @@ mod tests {
             (Prompt::Invalid, "Ab 12!"),
             (Prompt::Repeat, "Ab 12!"),
         ].into_iter();
-        assert!(run(Lock::off(), Some(AccessMethod::Password), |prompt, keys, wrong, _| {
+        assert_eq!(run(Lock::off(), Some(AccessMethod::Password), |prompt, keys, wrong, _| {
             let (expected, code) = replies.next().unwrap();
             assert_eq!((prompt, keys, wrong), (expected, Keys::Letters, expected == Prompt::Invalid));
             Ok(answer(code))
-        }, save)?);
+        }, save)?, Outcome::Saved);
         let lock = Lock::read(&text.borrow())?;
         assert_eq!(method(&lock), AccessMethod::Password);
         let mut attempts = ["ab 12!", "Ab 12!"].into_iter();
-        assert!(run(lock, None, |prompt, keys, _, _| {
+        assert_eq!(run(lock, None, |prompt, keys, _, _| {
             assert_eq!((prompt, keys), (Prompt::Start, Keys::Letters));
             Ok(answer(attempts.next().unwrap()))
-        }, save)?);
+        }, save)?, Outcome::Granted(Some(AccessMethod::Password)));
         assert!(attempts.next().is_none());
         Ok(())
     }
 
     #[test]
-    fn changing_or_removing_the_lock_requires_the_current_answer() -> Result<()> {
+    fn settings_require_the_current_answer_before_changing_or_removing_the_lock() -> Result<()> {
         let text = RefCell::new(String::new());
         let save = |lock: &Lock| { text.replace(lock.text()?); Ok(()) };
-        assert!(run(Lock::off(), Some(AccessMethod::Pattern), |_, _, _, _| Ok(answer("1236")), save)?);
+        assert_eq!(run(Lock::off(), Some(AccessMethod::Pattern), |_, _, _, _| Ok(answer("1236")), save)?, Outcome::Saved);
         for change in [None, Some(AccessMethod::Pin), Some(AccessMethod::Password), Some(AccessMethod::Off)] {
             let lock = Lock::read(&text.borrow())?;
-            assert!(!run(lock, change, |prompt, control, _, _| {
+            assert_eq!(run(lock, change, |prompt, control, _, _| {
                 assert_eq!(prompt, if change.is_some() { Prompt::Current } else { Prompt::Start });
                 assert_eq!(control, Keys::Pattern);
-                Ok(None)
-            }, save)?);
+                Ok(Reply::Cancelled)
+            }, save)?, Outcome::Cancelled);
         }
         let lock = Lock::read(&text.borrow())?;
-        assert!(run(lock, Some(AccessMethod::Off), |_, _, _, _| Ok(answer("1236")), save)?);
+        assert_eq!(run(lock, Some(AccessMethod::Off), |_, _, _, _| Ok(answer("1236")), save)?, Outcome::Saved);
         assert!(Lock::read(&text.borrow())?.kind().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn a_read_error_allows_repair_but_a_verification_error_does_not() -> Result<()> {
+        assert_eq!(startup(Err(anyhow::anyhow!("mount")), |_| panic!())?, Outcome::Granted(None));
+        let lock = Lock::new(Kind::Pin, "0012")?;
+        let text = lock.text()?;
+        assert!(startup(Ok(lock), |lock| {
+            run(lock, None, |_, _, _, _| Ok(answer("0012")), |_| anyhow::bail!("read only"))
+        }).is_err());
+        for (reply, outcome) in [
+            (Reply::Cancelled, Outcome::Cancelled),
+            (Reply::RestartRequested, Outcome::RestartRequested),
+        ] {
+            let mut reply = Some(reply);
+            assert_eq!(run(Lock::read(&text)?, None, |_, _, _, _| Ok(reply.take().unwrap()), |_| panic!())?, outcome);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_wrong_answer_cannot_disable_the_lock_or_grant_access() -> Result<()> {
+        let lock = Lock::new(Kind::Pin, "0123")?;
+        let text = RefCell::new(lock.text()?);
+        for change in [None, Some(AccessMethod::Off)] {
+            let saved = Lock::read(&text.borrow())?;
+            let mut replies = [answer("1243"), Reply::Cancelled].into_iter();
+            let result = run(saved, change, |_, _, _, _| Ok(replies.next().unwrap()), |record| {
+                text.replace(record.text()?);
+                Ok(())
+            })?;
+            assert_eq!(result, Outcome::Cancelled);
+            assert_eq!(method(&Lock::read(&text.borrow())?), AccessMethod::Pin);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn repair_access_leaves_an_unreadable_record_intact() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let file = folder.path().join("access.json");
+        fs::write(&file, "broken")?;
+        assert_eq!(startup(read(&file), |_| panic!())?, Outcome::Granted(None));
+        assert_eq!(fs::read_to_string(&file)?, "broken");
         Ok(())
     }
 }

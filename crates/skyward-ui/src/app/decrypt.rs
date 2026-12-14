@@ -174,7 +174,7 @@ impl App {
     /// ones for a time the page counts down.
     pub(super) fn lock_takes(&self) -> bool {
         let ready = match self.state.access {
-            Some(access) => !access.checking && access.prompt != Prompt::Unreadable,
+            Some(access) => !access.checking,
             None => matches!(self.state.data, Data::Locked { checking: false, .. }),
         };
         ready && !matches!(self.state.turned_down, Some(TurnedDown::Wait { .. }))

@@ -3,6 +3,7 @@
 use super::home::{Entry, Section};
 use super::tiles::Tile;
 use crate::settings::StaticV4;
+use crate::line::Line;
 use super::*;
 
 /// Something the recovery started without, as it could not be opened or
@@ -543,7 +544,7 @@ pub struct State {
     /// 选的是哪个文件（有它就压过内置那四张）。
     pub wallpaper_file: Option<String>,
     /// 输路径那一页的草稿。
-    pub wallpaper_dir_edit: String,
+    pub wallpaper_dir_edit: Line,
     /// 解码好的壁纸，跟 `wallpaper` 对上才算数。
     pub wallpaper_paper: Option<crate::wallpaper::Wallpaper>,
     /// 原图（按屏幕大小铺满、还没缩放/平移过的）：缩放与平移滑杆每动一下
@@ -564,7 +565,7 @@ pub struct State {
     /// 首页顶上那个大字；空着就是 Skyward。
     pub home_title: String,
     /// 改它的时候输入框里的字（2026-11-27）。
-    pub home_title_edit: String,
+    pub home_title_edit: Line,
     /// 存储里的布局文件；还没读过是 `None`。
     pub layouts: Option<Result<Vec<crate::layout::File>, String>>,
     /// 挑布局位置时正在看的目录，以及这是在挑导出位置（真）还是挑要导入
@@ -576,7 +577,7 @@ pub struct State {
     pub home_rest_at: Option<usize>,
     /// 正在改名的那一条，以及名字页输入框里的字（2026-11-27）。
     pub entry_edit: Option<Entry>,
-    pub entry_name: String,
+    pub entry_name: Line,
     /// 文件传输的服务此刻是否真的在跑：首页开关只说要什么，这一项说实际。
     /// 由 ui.rs 每轮写回（2026-11-27）。
     pub transfer_running: bool,
@@ -809,7 +810,7 @@ pub struct State {
     /// 二级页正在看的那一栏。
     pub section_view: Option<usize>,
     /// 改名页上打的字，与挑的图标。
-    pub section_name: String,
+    pub section_name: Line,
     pub section_icon: crate::icons::Icon,
     /// 正在给栏目图标挑的颜色（2026-11-28）。
     pub section_icon_color: Option<(u8, u8, u8)>,
@@ -954,7 +955,7 @@ impl Default for State {
             wallpaper_dir_files: Vec::new(),
             wallpaper_dir_note: None,
             wallpaper_file: None,
-            wallpaper_dir_edit: String::new(),
+            wallpaper_dir_edit: Line::default(),
             wallpaper_paper: None,
             wallpaper_original: None,
             wallpaper_thumbs: Default::default(),
@@ -962,13 +963,13 @@ impl Default for State {
             lock_hint: None,
             entry_names: Default::default(),
             home_title: String::new(),
-            home_title_edit: String::new(),
+            home_title_edit: Line::default(),
             layouts: None,
             layout_dir: Default::default(),
             layout_exporting: false,
             home_rest_at: None,
             entry_edit: None,
-            entry_name: String::new(),
+            entry_name: Line::default(),
             transfer_running: false,
             module_zip: None,
             install_share: 0.0,
@@ -1064,7 +1065,7 @@ impl Default for State {
             home_grab: None,
             section_edit: None,
             section_view: None,
-            section_name: String::new(),
+            section_name: Line::default(),
             section_icon: Default::default(),
             section_icon_color: None,
             section_rest: false,

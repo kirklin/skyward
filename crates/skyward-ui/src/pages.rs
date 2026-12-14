@@ -1387,6 +1387,7 @@ fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f3
             widgets::footnote(&mut c, t, f, y, l.pick(texts::installing::MORE_COMMANDS))
         }
         Install::Finished { outcome, damage } => finished(&mut c, cx, top, outcome, damage.as_ref(), &mut out, &mut rows),
+        Install::Merging { .. } | Install::Rooting { .. } => 0.0,
     };
     // What the system asked for says why, where it said.
     let bottom = match (s.source, &s.asked.reason) {

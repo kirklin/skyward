@@ -3444,6 +3444,14 @@ pub const PILL_PAD_DP: f32 = 15.0;
 pub const PILL_TEXT_DP: f32 = 14.0;
 
 /// 同一个文本框，宽由调用方给：改名页里它与一枚圆钮并排，占不满一行。
+/// 迁移期用：旧页面把 `String` 当输入值传进来，这里包一层 [`Line`]。
+/// 新代码直接用 [`text_field`]，它要的是带光标位置的行。
+pub fn text_field_str(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, text: &str) -> (f32, Caret) {
+    let line = Line::from(text);
+    let field = text_field(c, t, f, top, &line, false);
+    (field.bottom, field.caret)
+}
+
 pub fn text_field_in(c: &mut Canvas, t: &Theme, f: &Fonts, x: f32, top: f32, w: f32, text: &str) -> (f32, Caret) {
     let at = draw_text_field_in(c, t, f, x, top, w, text, false);
     let caret = caret_over(at, |art, dx, dy| {

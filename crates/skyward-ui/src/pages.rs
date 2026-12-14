@@ -126,6 +126,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::FileTransfer => file_transfer(cx),
         Screen::HomeIcon => home_icon(cx),
         Screen::KernelSuKmi => kernel_su_kmi(cx),
+        Screen::Layout => layout(cx),
         // 页面还没接上：给一个空页，别让整个 render 崩。
         _ => Frame::new(cx.t, crate::canvas::Canvas::new(1, 1), Vec::new(), "", 0.0),
     }
@@ -4519,6 +4520,105 @@ pub fn kernel_su_kmi(cx: &Ctx) -> Frame {
     let list = widgets::list(&mut c, t, f, y, &rows);
     out.extend(hits(&list.rows, &picks));
     Frame::new(t, c.crop_height(fitted(t, list.bottom)), out, l.pick3(["KMI", "KMI", "KMI"]), t.m.content_top)
+}
+
+/// 布局备份：首页的分组、顺序、名字、标题，以及控制中心的磁贴，写成一个
+/// 文件，也能从文件读回来。
+pub fn layout(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let m = &t.m;
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let mut y = m.content_top;
+
+    // 这一份现在是什么样：几栏、几条、几枚磁贴。
+    let held: usize = s.home_top.len() + s.home_rest.len() + s.home_sections.iter().map(|section| section.entries.len()).sum::<usize>();
+    let about = format!(
+        "{} {} · {} {} · {} {}",
+        l.pick3(["分组", "分組", "Groups"]),
+        s.home_sections.len(),
+        l.pick3(["条目", "條目", "Entries"]),
+        held,
+        l.pick3(["磁贴", "磁貼", "Tiles"]),
+        s.tiles.len(),
+    );
+    y = widgets::section_first(&mut c, t, f, y, l.pick3(["这一份", "這一份", "This one"]));
+    let card = widgets::list(
+        &mut c,
+        t,
+        f,
+        y,
+        &[
+            Row::new(&about).icon(BLUE, Icon::Layers),
+            Row::new(l.pick3(["导出到存储", "匯出到儲存", "Write it to storage"])).icon(GREEN, Icon::Backup).trail(Trail::Arrow),
+            Row::new(l.pick3(["导出到别处…", "匯出到別處…", "Write it elsewhere…"])).icon(GREEN, Icon::Folder).trail(Trail::Arrow),
+        ],
+    );
+    // 第一行只说这一份有多少，点了不动。
+    out.extend(hits(&card.rows[1..], &[Action::ExportLayout, Action::LayoutBrowseExport]));
+    y = card.bottom;
+
+    // 存储里的那些：点一条就按它改。
+    y = widgets::section(&mut c, t, f, y + m.card_gap, l.pick3(["存储里的布局", "儲存裡的佈局", "Layouts in storage"]));
+    match &s.layouts {
+        None => y = widgets::footnote(&mut c, t, f, y, l.pick3(["正在读……", "正在讀……", "Reading…"])),
+        Some(Err(why)) => y = widgets::footnote(&mut c, t, f, y, why),
+        Some(Ok(files)) if files.is_empty() => {
+            y = widgets::footnote(
+                &mut c,
+                t,
+                f,
+                y,
+                l.pick3([
+                    "还没有导出过布局。导出一次，文件就落在存储的 Skyward 文件夹里。",
+                    "還沒有匯出過佈局。匯出一次，檔案就落在儲存的 Skyward 資料夾裡。",
+                    "Nothing written out yet: export once and the file lands in the Skyward folder in storage.",
+                ]),
+            )
+        }
+        Some(Ok(files)) => {
+            // 一行两份含义：点名字按这一份改，右边那枚是删掉它。行尾不再画
+            // 箭头，那枚圆钮就是它的去处（2026-11-28）。
+            let rows: Vec<Row> = files.iter().map(|file| Row::new(&file.name).icon(BLUE, Icon::Backup)).collect();
+            let list = widgets::list(&mut c, t, f, y, &rows);
+            let d = m.dp(30.0);
+            for (k, row) in list.rows.iter().enumerate() {
+                let cut = m.inner + d + m.dp(8.0);
+                out.push(Hit { rect: Rect { w: row.w - cut, ..*row }, action: Action::ImportLayout(k) });
+                let cx = row.x + row.w - m.inner - d / 2.0;
+                let cy = row.y + row.h / 2.0;
+                widgets::icon_button(&mut c, t, cx, cy, d, t.pal.danger, Icon::Wipe);
+                out.push(Hit {
+                    rect: Rect::new(cx - d / 2.0 - m.dp(6.0), cy - d / 2.0 - m.dp(6.0), d + m.dp(12.0), d + m.dp(12.0)),
+                    action: Action::DeleteLayout(k),
+                });
+            }
+            y = list.bottom;
+        }
+    }
+    // 不在默认位置的文件：自己挑。
+    let elsewhere = widgets::list(
+        &mut c,
+        t,
+        f,
+        y + m.card_gap,
+        &[Row::new(l.pick3(["从别处导入…", "從別處匯入…", "Take one from elsewhere…"])).icon(PURPLE, Icon::Folder).trail(Trail::Arrow)],
+    );
+    out.extend(hits(&elsewhere.rows, &[Action::LayoutBrowseImport]));
+    y = elsewhere.bottom;
+
+    let note = widgets::footnote(
+        &mut c,
+        t,
+        f,
+        y + m.dp(10.0),
+        l.pick3([
+            "导入会按文件里那一份改掉首页的分组、顺序、名字、标题，以及控制中心的磁贴；文件本身不动。文件名里的时间是导出它的那一刻。",
+            "匯入會按檔案裡那一份改掉首頁的分組、順序、名字、標題，以及控制中心的磁貼；檔案本身不動。檔名裡的時間是匯出它的那一刻。",
+            "Importing changes the home page's groups, order, names and title, and the control centre's tiles, to what the file holds; the file itself is left alone. The time in its name is when it was written out.",
+        ]),
+    );
+    Frame::new(t, fit(c, t, note), out, l.pick3(["布局备份", "佈局備份", "Layout backup"]), m.content_top)
 }
 
 #[cfg(test)]

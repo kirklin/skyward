@@ -1,7 +1,7 @@
-pub mod image;
 //! Backups: what one holds, as the manifest in its folder records it, and
 //! the files each of its parts is kept in.
 
+pub mod image;
 pub mod archive;
 pub mod store;
 

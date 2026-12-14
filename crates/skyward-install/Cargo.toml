@@ -8,6 +8,8 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+bzip2 = "0.6.1"
+liblzma = { version = "0.4", features = ["static"] }
 abootimg-oxide = "0.5.2"
 android-sparse-image = "0.2.0"
 anyhow = { workspace = true }

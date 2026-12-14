@@ -1,11 +1,11 @@
-pub mod applier;
-pub mod payload;
-pub mod root;
 //! Installing a package that a computer sends with `adb sideload`, or that
 //! is a file on the phone: A/B update packages, which the phone's own
 //! update_engine applies, zips that install themselves by running the
 //! script inside them, and partition images, which are written here.
 
+pub mod applier;
+pub mod payload;
+pub mod root;
 pub mod adb;
 pub mod asked;
 pub mod blockmap;

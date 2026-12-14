@@ -2599,10 +2599,12 @@ dependencies = [
  "abootimg-oxide",
  "android-sparse-image",
  "anyhow",
+ "bzip2",
  "cms",
  "cpio",
  "flate2",
  "libc",
+ "liblzma",
  "lz4_flex 0.14.0",
  "p256",
  "polyfuse-kernel",
@@ -2734,6 +2736,10 @@ dependencies = [
  "skyward-sys",
  "tempfile",
 ]
+
+[[package]]
+name = "skyward-root"
+version = "0.6.1"
 
 [[package]]
 name = "skyward-sys"

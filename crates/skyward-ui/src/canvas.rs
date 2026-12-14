@@ -136,6 +136,48 @@ fn kept(n: usize) -> Vec<u8> {
 // Drawing primitives take geometry plus style as plain arguments.
 #[allow(clippy::too_many_arguments)]
 impl Canvas {
+
+    /// 把一张壁纸画进指定的圆角矩形，不压暗不模糊：给挑壁纸那一页顶上的
+    /// 大预览用（2026-11-28）。
+    pub fn paint_picture_in(&mut self, paper: &crate::wallpaper::Wallpaper, x: f32, y: f32, w: f32, h: f32, radius: f32) {
+        if paper.w == 0 || paper.h == 0 || w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        self.covered(x, y, w, h);
+        let (x0, x1) = self.columns(x.floor() as i32, (x + w).ceil() as i32);
+        let (y0, y1) = self.rows(y.floor() as i32, (y + h).ceil() as i32);
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let (cx, cy) = (w / 2.0, h / 2.0);
+        let (hx, hy) = (w / 2.0, h / 2.0);
+        let rad = radius.min(hx).min(hy);
+        for py in y0..y1 {
+            let ly = py as f32 + 0.5 - y;
+            let src_y = ((ly / h) * paper.h as f32) as u32;
+            let src_y = src_y.min(paper.h - 1);
+            for px in x0..x1 {
+                let lx = px as f32 + 0.5 - x;
+                // 圆角外不画。
+                if rad > 0.0 {
+                    let dx = (lx - cx).abs() - (hx - rad);
+                    let dy = (ly - cy).abs() - (hy - rad);
+                    if dx > 0.0 && dy > 0.0 {
+                        let d = (dx * dx + dy * dy).sqrt();
+                        if d > rad {
+                            continue;
+                        }
+                    }
+                }
+                let src_x = ((lx / w) * paper.w as f32) as u32;
+                let src_x = src_x.min(paper.w - 1);
+                let at = ((src_y as usize * paper.w as usize) + src_x as usize) * 4;
+                if let Some(dst) = self.px(px, py) {
+                    dst.copy_from_slice(&paper.rgba[at..at + 4]);
+                }
+            }
+        }
+    }
     pub fn new(w: u32, h: u32) -> Self {
         Self::filled(w, h, Rgba { r: 0, g: 0, b: 0, a: 0 })
     }

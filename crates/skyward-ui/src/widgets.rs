@@ -3443,6 +3443,15 @@ pub const PINYIN_BAR_DP: f32 = 42.0;
 pub const PILL_PAD_DP: f32 = 15.0;
 pub const PILL_TEXT_DP: f32 = 14.0;
 
+/// 同一个文本框，宽由调用方给：改名页里它与一枚圆钮并排，占不满一行。
+pub fn text_field_in(c: &mut Canvas, t: &Theme, f: &Fonts, x: f32, top: f32, w: f32, text: &str) -> (f32, Caret) {
+    let at = draw_text_field_in(c, t, f, x, top, w, text, false);
+    let caret = caret_over(at, |art, dx, dy| {
+        draw_text_field_in(art, t, f, x - dx, top - dy, w, text, true);
+    });
+    (top + t.m.dp(56.0), caret)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

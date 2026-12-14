@@ -106,8 +106,41 @@ pub enum Install {
     Wiped(Result<(), EraseStop>),
     /// The page was left and the installer is stopping, handing USB back
     /// if it had it.
-    Ending,
+    Ending,    /// The update is in the slot that starts next, and the phone is merging
+    /// it: until that has finished the slot cannot start, so the bar goes on
+    /// from the writing to the merging rather than showing a page that says
+    /// the install is done (2026-11-20). `slot` and `wipe` are what the
+    /// update left, for the page once the merge has ended.
+    Merging { share: f32, slot: Slot, wipe: bool },
+    /// The merge has ended and the boot image of the slot that starts next
+    /// is being given the root the phone has: the step it is on, and how
+    /// many of that step's bytes are done of how many there are, both
+    /// nought where the step has none to count (2026-11-21).
+    Rooting { story: skyward_install::root::Story, done: u64, total: u64, slot: Slot, wipe: bool },
+
 }
+
+impl Install {
+    /// Whether a package is being written right now: the page is a bar and
+    /// a line under it, and the cores are worth more to the program doing
+    /// the writing than to a full-rate redraw of it. Every other state --
+    /// a file being looked at, an update waiting to be agreed to -- is drawn
+    /// at the panel's own pace, since a page that slides in at ten frames a
+    /// second is a page that stutters (2026-11-21).
+    pub fn writes(&self) -> bool {
+        matches!(
+            self,
+            Install::Updating { .. }
+                | Install::Merging { .. }
+                | Install::Rooting { .. }
+                | Install::Flashing { .. }
+                | Install::Systeming { .. }
+                | Install::Scripting { running: true, .. }
+                | Install::Wiping
+        )
+    }
+}
+
 
 /// What a failed install may have left broken.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -32,6 +32,11 @@ pub enum Field {
     #[default]
     Name,
     Password,
+    /// 手动 IP 那四格：地址、掩码、网关、DNS。
+    Address,
+    Mask,
+    Gateway,
+    Dns,
 }
 
 /// How a network added by hand can be protected, in the order the stock

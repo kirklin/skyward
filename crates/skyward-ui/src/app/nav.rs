@@ -343,6 +343,7 @@ impl App {
                 }
                 Install::Finished { .. } | Install::Wiped(_) => self.state.install = Install::Idle,
                 Install::Idle | Install::Ending => {}
+            Install::Merging { .. } | Install::Rooting { .. } => {}
             }
         }
         true

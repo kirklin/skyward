@@ -689,6 +689,8 @@ impl App {
                 match a.field {
                     Field::Name => &mut a.name,
                     Field::Password => &mut self.state.password,
+                    // 手动 IP 那四格的输入框还没接上，先落到密码那一行。
+                    Field::Address | Field::Mask | Field::Gateway | Field::Dns => &mut self.state.password,
                 }
             }
             Screen::BackupName => {

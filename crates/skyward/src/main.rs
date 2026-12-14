@@ -559,8 +559,39 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
         let at = skyward_block::fstab::mount(name)?;
         skyward_sys::kmsg(&format!("{name} is mounted on {}", at.display()))?;
     }
-    for path in load_modules(cfg, &cfg.modules.load)? {
+    // 配置点名 beside 的那些模块不等：它们的驱动各有各的硬件要探（这一台是
+    // Goodix 的控制器不在、NXP 的 NFC 芯片要读一遍），恢复模式没有页面用它们，
+    // 页面也就不排在它们后面（2026-11-25，模块这一段 1.02 s → 0.63 s）。
+    let (waited, beside): (Vec<String>, Vec<String>) = cfg
+        .modules
+        .load
+        .iter()
+        .cloned()
+        .partition(|name| !cfg.modules.beside.contains(name));
+    for path in load_modules(cfg, &waited)? {
         skyward_sys::kmsg(&format!("loaded {}", path.display()))?;
+    }
+    if !beside.is_empty() {
+        let folders = module_folders(cfg)?;
+        // 起不了线程就在这条线上加载：慢一点，但模块一个也不会少。
+        let spawned = std::thread::Builder::new()
+            .name("the modules beside".into())
+            .spawn(move || match skyward_modules::load(&folders, &beside) {
+                Ok(paths) => {
+                    for path in &paths {
+                        let _ = skyward_sys::kmsg(&format!("loaded {} beside the pages", path.display()));
+                    }
+                }
+                Err(e) => {
+                    let _ = skyward_sys::kmsg(&format!("a module beside the pages did not load: {e:#}"));
+                }
+            });
+        if let Err(e) = spawned {
+            skyward_sys::kmsg(&format!("the modules beside the pages load on this line instead: {e}"))?;
+            for path in load_modules(cfg, &cfg.modules.beside)? {
+                skyward_sys::kmsg(&format!("loaded {} beside the pages", path.display()))?;
+            }
+        }
     }
     if !cfg.owners.is_empty() {
         let handed = hand_over(&cfg.owners)?;

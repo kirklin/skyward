@@ -2,7 +2,6 @@
 
 use super::home::{Entry, Section};
 use super::tiles::Tile;
-use crate::settings::StaticV4;
 use crate::line::Line;
 use super::*;
 
@@ -77,12 +76,6 @@ impl ChargeMode {
         !matches!(self, ChargeMode::Plain)
     }
 }
-
-/// The least and the most the battery's temperature may be limited to, in
-/// whole degrees Celsius, and where the slider starts.
-pub const THERMAL_LIMIT_LEAST: u8 = 40;
-pub const THERMAL_LIMIT_MOST: u8 = 55;
-pub const THERMAL_LIMIT_DEFAULT: u8 = 45;
 
 /// How a download asked for on the download page stands.
 #[derive(Clone, Debug, Default, PartialEq)]

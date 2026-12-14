@@ -1,13 +1,88 @@
 use crate::app::{
-    Action, BackupAt, BackupEnd, BackupField, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
-    FileOp, FileTask, Fold, Folder, Frame, FsAction, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, Keep, Keys, LeftOut, LeftOutWhy, Log,
-    Menu, Missing, Part, Pick, Place, Region, Rows,
-    Screen, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, Target, UsbDrive, UsbLink, Wipe,
-    ADDABLE, BACKUP_PARTS, DATA_PART, DATA_PARTITION, DOWNLOADS, FASTBOOT_CHOICES, LOGS, MEDIA_PART, SCREEN_OFF, TARGETS, TIME_ZONES, UTC, WIPES, installs, listed, slider_place, starting,
-    Entry, Section, Tile, DEFAULT, TILES, factory, from_ids, to_text, default_rest, default_sections, DEFAULT_TOP, rest_is_default, ModuleRow, ImageCopy, ImageAction, SearchScope, ChargeMode, ChargeNow, Fetch, Record, RecordSetting, Serving, VbmetaKept, SortKey, AppsScope, Pinyin, SavedWlan, KernelSuJob, KernelSuStatus, KernelSuStage, KernelSuEnd, KmiRow, MagiskStatus, SDCARD, DataApp,
+    Action,
+    BackupAt,
+    BackupEnd,
+    BackupField,
+    BackupJob,
+    Check,
+    ClashChoice,
+    Confirm,
+    Damage,
+    Data,
+    Dock,
+    DownloadEnd,
+    EraseStop,
+    Field,
+    FileKind,
+    FileOp,
+    FileTask,
+    Fold,
+    Folder,
+    Frame,
+    FsAction,
+    FsChoice,
+    FsRow,
+    Have,
+    HeroArt,
+    Hit,
+    Install,
+    JobEnd,
+    Keep,
+    Keys,
+    LeftOut,
+    LeftOutWhy,
+    Log,
+    Menu,
+    Missing,
+    Part,
+    Pick,
+    Place,
+    Region,
+    Rows,
+    Screen,
+    SkywardCheck,
+    SkywardEnd,
+    SkywardJob,
+    SkywardStage,
+    Slider,
+    Source,
+    State,
+    Switch,
+    SystemsWork,
+    Target,
+    UsbDrive,
+    UsbLink,
+    Wipe,
+    ADDABLE,
+    BACKUP_PARTS,
+    DATA_PART,
+    DATA_PARTITION,
+    DOWNLOADS,
+    FASTBOOT_CHOICES,
+    LOGS,
+    MEDIA_PART,
+    SCREEN_OFF,
+    TARGETS,
+    TIME_ZONES,
+    UTC,
+    WIPES,
+    installs,
+    listed,
+    slider_place,
+    starting,
+    Entry,
+    factory,
+    rest_is_default,
+    ImageCopy,
+    ImageAction,
+    ChargeMode,
+    Fetch,
+    RecordSetting,
+    Serving,
+    KernelSuJob,
+    KernelSuEnd,
     THERMAL_LIMIT_LEAST,
     THERMAL_LIMIT_MOST,
-    THERMAL_LIMIT_DEFAULT,
     is_newer,
 };
 use crate::canvas::Canvas;
@@ -4394,7 +4469,7 @@ fn order_rest_block(
     if rest.is_empty() {
         return widgets::footnote(c, t, f, y, l.pick3(["没有剩下的条目", "沒有剩下的條目", "Nothing left over"]));
     }
-    let dragged = s.home_drag.map(|(entry, _)| entry);
+    let _dragged = s.home_drag.map(|(entry, _)| entry);
     let shown: Vec<Entry> = rest.to_vec();
     let rows: Vec<Row> = shown
         .iter()
@@ -5705,7 +5780,6 @@ pub fn avb(cx: &Ctx) -> Frame {
 }
 
 /// A length of bytes in the units the pages speak.
-
 pub fn charge(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let mut c = long_page(cx);
@@ -6132,7 +6206,6 @@ pub fn data_apps(cx: &Ctx) -> Frame {
 /// 系统分区里的预装应用：与用户应用同一套排布，点得开详情；那里能看它
 /// 装在哪、占多大、把安装包导出来。系统分区是只读的，卸载不在这一页
 /// （2026-11-19）。
-
 pub fn entry_name(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let m = &t.m;
@@ -6179,7 +6252,6 @@ pub fn entry_name(cx: &Ctx) -> Frame {
 }
 
 /// 改首页顶上那个大字：留空就回到出厂那个字。
-
 pub fn fetch(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let m = &t.m;
@@ -6318,7 +6390,6 @@ pub fn fetch(cx: &Ctx) -> Frame {
 }
 
 /// Root 自己的页：KernelSU 与 Magisk 各一行看现状，下面两张卡直接在线写入。
-
 pub fn files_otg(cx: &Ctx) -> Frame {
     let l = cx.state.lang;
     let top = l.pick3(["OTG", "OTG", "OTG"]);
@@ -6357,7 +6428,7 @@ pub fn home_order(cx: &Ctx) -> Frame {
     let pick = s.home_pick;
     // 正被拎着的那一条：从它所在的列表里拿掉，最后单独画在手指底下，
     // 这样它整行（图标、文字、热区）都跟着走，不是一格一格跳（2026-11-28）。
-    let dragged = s.home_drag.map(|(entry, _)| entry);
+    let _dragged = s.home_drag.map(|(entry, _)| entry);
     // 第一次用的时候，内置的「刷机与备份」也要在排序页里看得见、动得了。
     let fresh = s.home_sections.is_empty() && s.home_top.is_empty() && rest_is_default(&s.home_rest);
     let (sections, top_list, rest_list) = if fresh {
@@ -6550,7 +6621,6 @@ pub fn home_order(cx: &Ctx) -> Frame {
 }
 
 /// 排序页每一条右边一枚铅笔：点它进改名页；整行仍然是拎起来 / 放下。
-
 pub fn home_section(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let m = &t.m;
@@ -6594,7 +6664,6 @@ pub fn home_section(cx: &Ctx) -> Frame {
 }
 
 /// 给首页的某一条改名：名字只换首页上显示的字，留空就是回它自己的名字。
-
 pub fn home_title(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let m = &t.m;
@@ -6625,7 +6694,6 @@ pub fn home_title(cx: &Ctx) -> Frame {
 
 /// 布局备份：首页的分组、顺序、名字、标题，以及控制中心的磁贴，写成一个
 /// 文件，也能从文件读回来。
-
 pub fn image_backup(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let mut c = long_page(cx);
@@ -6739,7 +6807,6 @@ pub fn image_backup(cx: &Ctx) -> Frame {
 }
 
 /// 分区在导出那一行下面的一句：多重，super 另外说明。
-
 pub fn layout_browse(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let m = &t.m;
@@ -6818,7 +6885,6 @@ pub fn layout_browse(cx: &Ctx) -> Frame {
 }
 
 /// 文件传输：内部存储交给电脑的那一个开关，以及它现在到底是不是在跑。
-
 pub fn module_info(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let mut c = page(cx);
@@ -6986,7 +7052,6 @@ pub fn modules(cx: &Ctx) -> Frame {
 
 /// One module: what it says of itself, and the two things that can be done
 /// with it — switched off or on, and taken away at the next start.
-
 pub fn partitions(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     // 分区表动辄四十几条，三屏装不下：按条数要画布，末尾那张卡的圆角与后
@@ -7049,7 +7114,6 @@ pub fn partitions(cx: &Ctx) -> Frame {
 
 /// 分区镜像：把一个分区原样导出成 `.img`（旁边留一份 sha256），把已有的镜像
 /// 整份核对后写回它自己的分区，或者删掉。
-
 pub fn stopped_apps(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let top = t.m.content_top;

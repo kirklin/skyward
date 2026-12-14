@@ -134,6 +134,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::Record => record(cx),
         Screen::Root => root(cx),
         Screen::WallpaperBrowse => wallpaper_browse(cx),
+        Screen::Shutdown => shutdown(cx),
         // 页面还没接上：给一个空页，别让整个 render 崩。
         _ => Frame::new(cx.t, crate::canvas::Canvas::new(1, 1), Vec::new(), "", 0.0),
     }
@@ -5224,6 +5225,37 @@ pub fn wallpaper_browse(cx: &Ctx) -> Frame {
         "Dim, zoom, position and foreground are set on the colours page.",
     ]));
     Frame::new(t, fit(c, t, note), out, l.pick3(["挑一张壁纸", "挑一張壁紙", "Choose a wallpaper"]), m.content_top)
+}
+
+/// 关机页：先说清楚手上没做完的活会被切断，再滑到底关机。
+pub fn shutdown(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = page(cx);
+    let top = t.m.content_top;
+    let mut y = widgets::section_first(&mut c, t, f, top, l.pick3(["关机前", "關機前", "Before it goes off"]));
+    if s.install.writes() {
+        y = widgets::paragraph(&mut c, t, f, y, l.pick3([
+            "安装还在写：现在关机，那个槽位会停在写到一半的位置，可能开不了机。",
+            "安裝還在寫：現在關機，那個槽位會停在寫到一半的位置，可能開不了機。",
+            "An install is still writing: off now, that slot stops half written and may not start.",
+        ]));
+    }
+    if s.backup_job.is_some() {
+        y = widgets::paragraph(&mut c, t, f, y, l.pick3([
+            "备份或恢复还在跑：现在关机，这一次不会留下完整的一份。",
+            "備份或還原還在跑：現在關機，這一次不會留下完整的一份。",
+            "A backup or a restore is running: off now, this one is left without a whole copy.",
+        ]));
+    }
+    y = widgets::paragraph(&mut c, t, f, y, l.pick3([
+        "已经写进分区的数据不会自己回来；下次按住电源键就能重新开机，进的是恢复。",
+        "已經寫進分割區的資料不會自己回來；下次按住電源鍵就能重新開機，進的是復原模式。",
+        "What has gone into the partitions stays as it is; hold the power key to start again, into the recovery.",
+    ]));
+    let (label, danger) = confirm_label(Confirm::Shutdown, s);
+    let track = widgets::confirm(&mut c, t, f, y + t.m.dp(28.0), label, danger, s.confirm);
+    let out = vec![Hit { rect: track, action: Action::Confirm(Confirm::Shutdown) }];
+    Frame::new(t, c, out, l.pick3(["关机", "關機", "Power off"]), top)
 }
 
 #[cfg(test)]

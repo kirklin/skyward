@@ -226,15 +226,33 @@ enum Cmd {
     },
 }
 
+/// Whether the binary was started by init as the recovery service rather
+/// than as a CLI invocation (such as `/system/bin/recovery weaver` or
+/// `/system/bin/recovery --help`). Stock init scripts invoke `recovery`
+/// either with no arguments or with a recovery flag such as
+/// `--wipe_data_skip_preinstall`.
+fn starts_as_recovery(name: &std::ffi::OsStr, args: &[std::ffi::OsString]) -> bool {
+    if name != "recovery" {
+        return false;
+    }
+    match args.first().and_then(|arg| arg.to_str()) {
+        None => true,
+        Some("-h" | "--help" | "-V" | "--version") => false,
+        Some(arg) => arg.starts_with("--"),
+    }
+}
+
 fn main() -> Result<()> {
-    // init starts the recovery service by path with no arguments.
+    // init starts the recovery service by path with no arguments (or a stock
+    // recovery flag); subcommands such as `/system/bin/recovery weaver` run
+    // through the CLI instead of starting a second recovery service.
     let started_as = std::env::args_os().next().unwrap_or_default();
     let name = Path::new(&started_as).file_name().unwrap_or_default();
-    if name == "recovery" {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if starts_as_recovery(name, &args) {
         return recovery();
     }
     // Install scripts run the commands linked to this binary by their names.
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
     if let Some(code) = skyward_install::commands::run(name, &args) {
         std::process::exit(code);
     }
@@ -1057,4 +1075,28 @@ fn modules(source: &str) -> Result<()> {
         println!("  {m}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::starts_as_recovery;
+    use std::ffi::{OsStr, OsString};
+
+    fn os(args: &[&str]) -> Vec<OsString> {
+        args.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn recovery_runs_as_service_only_for_init_invocations() {
+        assert!(starts_as_recovery(OsStr::new("recovery"), &os(&[])));
+        assert!(starts_as_recovery(OsStr::new("recovery"), &os(&["--wipe_data_skip_preinstall"])));
+        assert!(!starts_as_recovery(OsStr::new("recovery"), &os(&["weaver"])));
+        assert!(!starts_as_recovery(OsStr::new("recovery"), &os(&["info", "--config", "/skyward/device.toml"])));
+        assert!(!starts_as_recovery(OsStr::new("recovery"), &os(&["--help"])));
+        assert!(!starts_as_recovery(OsStr::new("recovery"), &os(&["-h"])));
+        assert!(!starts_as_recovery(OsStr::new("recovery"), &os(&["--version"])));
+        assert!(!starts_as_recovery(OsStr::new("recovery"), &os(&["-V"])));
+        assert!(!starts_as_recovery(OsStr::new("skyward"), &os(&[])));
+        assert!(!starts_as_recovery(OsStr::new("7za"), &os(&[])));
+    }
 }

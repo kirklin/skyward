@@ -361,6 +361,17 @@ pub enum Confirm {
     RemoveSystem,
     /// Install the system the installer holds with the room chosen.
     InstallSystem,
+    /// Write the verified boot checks the avb page has turned.
+    Avb,
+    /// 把 KMI 写进当前槽的 boot 镜像。
+    KernelSu,
+    /// 把 Magisk 写进当前槽的 boot 镜像。
+    Magisk,
+    Record,
+    /// 关机页的滑动确认：切断电源，没做完的活就此停下。
+    Shutdown,
+    /// 写回一份 vbmeta 备份的滑动确认。
+    Vbmeta,
 }
 
 /// What a control does when touched.
@@ -569,7 +580,8 @@ pub enum Action {
     /// Stop downloading the build.
     StopSkywardUpdate,
     /// A control whose work is not wired up yet; touching it says so.
-    Unavailable(&'static str),    AccentBlue,
+    Unavailable(&'static str),
+    AccentBlue,
     AccentGreen,
     AccentRed,
     /// 把强调色恢复成主题自带的那个。
@@ -747,6 +759,12 @@ pub enum Action {
     HomeShiftRest { up: bool },
     /// 给首页的某一条改名：进它自己的名字页。2026-11-27。
     EntryRename(Entry),
+
+    /// 把某一栏往上/下挪一格。
+    HomeShiftSection { at: usize, up: bool },
+    /// 开始或停止录屏；正在录就停。
+    Record,
+    Vbmeta,
 
 }
 

@@ -167,6 +167,8 @@ pub fn confirm_label(which: Confirm, s: &State) -> (&'static str, bool) {
         Confirm::SwitchSystem => (confirm::SWITCH_AND_REBOOT, false),
         Confirm::RemoveSystem => (confirm::REMOVE, true),
         Confirm::InstallSystem => (confirm::INSTALL, false),
+        // 旧仓库这 6 个确认各自有文案，还没搬；先用通用的一条。
+        _ => (confirm::WIPE, false),
     };
     (s.lang.pick(label), danger)
 }

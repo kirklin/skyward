@@ -32,6 +32,7 @@ jiff = { version = "0.2.38", default-features = false, features = ["std", "tzdb-
 png = "0.17.16"
 # The picture the phone shows for its owner is kept as a JPEG.
 zune-jpeg = { version = "0.4.19", default-features = false }
+# 相册缩略图、图片预览用 WebP 解码。
 # The settings are kept between starts as a JSON file.
 serde = { workspace = true }
 serde_json = "1.0.154"
@@ -53,6 +54,8 @@ unicode-width = "0.2.2"
 vt100 = "0.18.1"
 
 [build-dependencies]
+# 拼音词典（`build_pinyin`）用 cc。
+cc = "1.8.0"
 # The texts of each language are read from its file in `locales`, held to
 # the others', and written out as code.
 icu_locale_core = { version = "2.4.0", features = ["alloc"] }

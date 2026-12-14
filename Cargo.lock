@@ -2791,6 +2791,7 @@ dependencies = [
  "ab_glyph",
  "ab_glyph_rasterizer",
  "anyhow",
+ "cc",
  "deunicode",
  "drm",
  "drm-ffi",

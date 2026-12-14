@@ -211,6 +211,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::WallpaperBrowse => wallpaper_browse(cx),
         Screen::Shutdown => shutdown(cx),
         Screen::Tasks => tasks(cx),
+        Screen::Serve => serve(cx),
         Screen::HomeOrder => home_order(cx),
         Screen::HomeSection => home_section(cx),
         Screen::EntryName => entry_name(cx),

@@ -1,8 +1,29 @@
 //! What a control does once it is tapped, typed on or swiped.
 
+use super::home::{detach, section_of};
 use super::*;
 
 impl App {
+    /// The home page's own layout, filled in the first time any of its
+    /// ordering pages is used: until then the page draws the layout the
+    /// phone ships.
+    pub(super) fn materialize_home(&mut self) {
+        if self.state.home_sections.is_empty() && self.state.home_top.is_empty() && rest_is_default(&self.state.home_rest) {
+            let l = self.state.lang;
+            let (top, sections, rest) = factory(l);
+            self.state.home_top = top;
+            self.state.home_rest_at = Some(sections.len());
+            self.state.home_sections = sections;
+            self.state.home_rest = rest;
+        }
+    }
+
+    /// Whether a download asked for on the download page is under way, which
+    /// the page stops rather than starts.
+    pub fn fetching(&self) -> bool {
+        matches!(self.state.fetch, Fetch::Running { .. })
+    }
+
     /// Carry out a tapped control.
     pub(super) fn act(&mut self, action: Action, now: u64) -> Vec<Effect> {
         let l = self.state.lang;
@@ -673,8 +694,455 @@ impl App {
             }
             Action::Unavailable(text) => self.say(text, now),
             Action::FilesOtg => return vec![Effect::FindImages { storage: true, usb: true }],
-            // 旧仓库这 101 个动作各有处理（old act.rs 2989 行），还没搬进来。
-            // 先不做事，等 act.rs 那一轮。
+            Action::AccentReset => {
+                self.state.accent = None;
+                self.refresh();
+            }
+            Action::AppPage(by) => {
+                self.state.app_page_taps += 1;
+                let page = self.state.app_page as i32 + by;
+                self.state.app_page = page.max(0) as usize;
+                self.refresh();
+                return Vec::new();
+            }
+            Action::ApplyStatic => {
+                let s = &self.state.static_ip;
+                let (address, mask, gateway, dns) = (s.address.trim().to_string(), s.mask.trim().to_string(), s.gateway.trim().to_string(), s.dns.trim().to_string());
+                if address.is_empty() || mask.is_empty() {
+                    self.report("地址与掩码都要填", now);
+                    return Vec::new();
+                }
+                self.state.static_on = true;
+                return vec![Effect::WlanStatic { address, mask, gateway, dns }];
+            }
+            Action::Avb(which) => {
+                let (mut verity, mut verification) = match (self.state.avb_pending, &self.state.avb) {
+                    (Some(pending), _) => pending,
+                    (None, Some(Ok(now))) => *now,
+                    _ => (true, true),
+                };
+                if which {
+                    verification = !verification;
+                } else {
+                    verity = !verity;
+                }
+                self.state.avb_pending = Some((verity, verification));
+                self.refresh();
+            }
+            Action::BackgroundReset => {
+                self.state.background = None;
+                self.refresh();
+            }
+            Action::DataAppOpen(k) => {
+                self.state.app_at = Some(k);
+                self.state.sys_at = None;
+                return self.act(Action::Open(Screen::DataAppInfo), now);
+            }
+            // 卸载要先滑动确认：这里只把卡片立起来，真删在 Confirm 里。
+            Action::DataAppRemove(k) => {
+                let Some(Ok(list)) = &self.state.apps else { return Vec::new() };
+                if list.get(k).is_none() {
+                    return Vec::new();
+                }
+                self.state.app_confirm = Some(k);
+                self.refresh();
+                return Vec::new();
+            }
+            // 列表点到一行：打开这一行的详情，那儿才有开关和卸载。
+            Action::DumpNow => {
+                if let Some(name) = self.dumped_name() {
+                    if !self.state.place_open(self.state.backup_to) {
+                        let l = self.state.lang;
+                        self.say(
+                            match self.state.backup_to {
+                                Place::Storage => l.pick3(["内部存储还没打开，先解密", "內部儲存空間還沒開啟，先解密", "Internal storage is not open yet. Decrypt first"]),
+                                Place::UsbDrive => l.pick3(["U 盘还没连上", "USB 隨身碟還沒連上", "No USB drive is connected yet"]),
+                            },
+                            now,
+                        );
+                    } else {
+                        let path = self.dumped_path(&name, now);
+                        return vec![Effect::DumpImage { name, path }];
+                    }
+                }
+            }
+            Action::EditHomeTitle => {
+                self.state.home_title_edit = crate::line::Line::from(self.state.home_title.as_str());
+                self.state.layer = Layer::Letters;
+                self.open(Screen::HomeTitle);
+            }
+            Action::EntryNameReset => {
+                if let Some(entry) = self.state.entry_edit.take() {
+                    self.state.entry_names.remove(entry.id());
+                    self.refresh();
+                }
+                return self.back(now);
+            }
+            Action::FetchFromFile => {
+                let at = "/sdcard/Download/link.txt";
+                match std::fs::read_to_string(at) {
+                    Ok(text) => {
+                        let url = text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or("").to_string();
+                        let said = match url.is_empty() {
+                            true => self.state.lang.pick3(["文件里没有链接", "檔案裡沒有連結", "The file holds no link"]).to_string(),
+                            false => {
+                                self.state.fetch_url = url;
+                                tr!(self.state.lang, "已从文件读入链接", "已從檔案讀入連結", "The link was taken from the file").to_string()
+                            }
+                        };
+                        self.say(&said, now);
+                    }
+                    Err(e) => {
+                        let said = format!("{at}: {e}");
+                        self.say(&said, now);
+                    }
+                }
+                self.dirty = true;
+            }
+            // The folder served is the file manager's own: the switch serves
+            // it or stops serving it, and changing it opens the file manager,
+            // which the page returns to.
+            Action::FetchStart => {
+                let url = self.state.fetch_url.trim().to_string();
+                if url.is_empty() {
+                    self.say(self.state.lang.pick3(["请先输入网址", "請先輸入網址", "Type an address first"]), now);
+                } else if self.fetching() {
+                    self.say(self.state.lang.pick3(["已有下载在进行", "已有下載在進行", "A download is under way"]), now);
+                } else {
+                    self.state.fetch = Fetch::Running { done: 0, total: None };
+                    return vec![Effect::Fetch(url)];
+                }
+            }
+            Action::FetchStop => {
+                if self.fetching() {
+                    return vec![Effect::StopFetch];
+                }
+            }
+            // An address too long to type can be put in a file from a computer
+            // and taken from there with one tap.
+            Action::FoldPalette(at) => {
+                if let Some(open) = self.state.palette_open.get_mut(at) {
+                    *open = !*open;
+                }
+                self.refresh();
+            }
+            // 给栏目图标挑一个预设色，或用主题自带的（2026-11-28）。
+            Action::HomeDeleteSection(i) => {
+                self.materialize_home();
+                if i < self.state.home_sections.len() {
+                    // 「其他」排在删掉的那栏后面时，位置往前挪一格。
+                    if let Some(at) = self.state.home_rest_at
+                        && i < at
+                    {
+                        self.state.home_rest_at = Some(at - 1);
+                    }
+                    let gone = self.state.home_sections.remove(i);
+                    self.state.home_rest.extend(gone.entries);
+                    self.state.home_pick = None;
+                    self.state.section_view = None;
+                    // 在二级页删的，退回去；在别处删的只是刷新。
+                    if self.screen() == Screen::HomeSectionView {
+                        return self.back(now);
+                    }
+                    self.refresh();
+                }
+            }
+            Action::HomeEditSection(i) => {
+                self.materialize_home();
+                self.state.section_rest = false;
+                if let Some(section) = self.state.home_sections.get(i) {
+                    self.state.section_name = crate::line::Line::from(section.name.as_str());
+                    self.state.section_icon = section.icon;
+                    self.state.section_edit = Some(i);
+                    self.state.layer = Layer::Letters;
+                    self.open(Screen::HomeSection);
+                }
+            }
+            Action::HomeNewSection => {
+                self.materialize_home();
+                self.state.section_rest = false;
+                self.state.section_edit = None;
+                self.state.section_name.clear();
+                self.state.section_icon = crate::icons::Icon::Layers;
+                self.state.layer = Layer::Letters;
+                self.open(Screen::HomeSection);
+            }
+            Action::HomeOpenSection(i) => {
+                // 第一次用的时候分组只在显示层（首页拿 `factory` 画的），`state`
+                // 里还是空的：不先落地，这里 `i < len` 永远不成立，点栏标题
+                // 什么都不发生 —— 真机上就是「文件模块这一栏点不开，里面的
+                // 文件管理、模块管理也进不去」（2026-11-30 用户报的）。
+                self.materialize_home();
+                if i < self.state.home_sections.len() {
+                    self.state.section_view = Some(i);
+                    self.state.home_pick = None;
+                    self.open(Screen::HomeSectionView);
+                }
+            }
+            Action::HomePick(entry) => {
+                self.materialize_home();
+                self.state.home_pick = if self.state.home_pick == Some(entry) { None } else { Some(entry) };
+                self.refresh();
+            }
+            Action::HomePlace(at) => {
+                self.materialize_home();
+                let Some(picked) = self.state.home_pick.take() else { return Vec::new() };
+                if picked == at {
+                    self.refresh();
+                    return Vec::new();
+                }
+                let in_top = self.state.home_top.contains(&at);
+                let target = if in_top { None } else { section_of(&self.state.home_sections, at) };
+                detach(&mut self.state.home_sections, &mut self.state.home_top, &mut self.state.home_rest, picked);
+                if in_top {
+                    let pos = self.state.home_top.iter().position(|e| *e == at).unwrap_or(0);
+                    self.state.home_top.insert(pos, picked);
+                } else {
+                    match target {
+                        Some(i) if i < self.state.home_sections.len() => {
+                            let pos = self.state.home_sections[i].entries.iter().position(|e| *e == at).unwrap_or(0);
+                            self.state.home_sections[i].entries.insert(pos, picked);
+                        }
+                        _ => {
+                            let pos = self.state.home_rest.iter().position(|e| *e == at).unwrap_or(0);
+                            self.state.home_rest.insert(pos, picked);
+                        }
+                    }
+                }
+                self.refresh();
+            }
+            Action::HomeReset => {
+                // 恢复的是出厂的摆法本身：顶置四条、三栏、其余进「其他」。
+                // 以前这里是「清空 top，其余全塞进其他」，点完变成「四栏 + 其他 6 条」，
+                // 跟出厂（`factory`）不是一回事（2026-11-28 用户按出来才发现）。
+                let (top, sections, rest) = home::factory(l);
+                self.state.entry_names.clear();
+                self.state.home_title.clear();
+                self.state.home_rest_at = None;
+                self.state.home_sections = sections;
+                self.state.home_rest_collapsed = true;
+                self.state.home_rest_name.clear();
+                self.state.home_top = top;
+                self.state.home_rest = rest;
+                self.state.home_pick = None;
+                self.state.home_grab = None;
+                self.refresh();
+            }
+            Action::HomeShiftSection { at, up } => {
+                self.materialize_home();
+                let len = self.state.home_sections.len();
+                let to = if up { at.checked_sub(1) } else { (at + 1 < len).then_some(at + 1) };
+                if let Some(to) = to {
+                    self.state.home_sections.swap(at, to);
+                    if self.state.section_view == Some(at) {
+                        self.state.section_view = Some(to);
+                    }
+                    // 从原来的位置滑到新的位置，不是一下跳过去（2026-11-28）。
+                    self.state.home_slide = Some((to, if up { 3.2 } else { -3.2 }));
+                    self.refresh();
+                }
+            }
+            // 「其他」在各栏之间挪：它不能删，只能挪。
+            Action::HomeToSection(section) => {
+                self.materialize_home();
+                let Some(picked) = self.state.home_pick.take() else { return Vec::new() };
+                detach(&mut self.state.home_sections, &mut self.state.home_top, &mut self.state.home_rest, picked);
+                match section {
+                    Some(i) if i < self.state.home_sections.len() => self.state.home_sections[i].entries.push(picked),
+                    _ => self.state.home_rest.push(picked),
+                }
+                self.refresh();
+            }
+            Action::HomeToTop => {
+                self.materialize_home();
+                let Some(picked) = self.state.home_pick.take() else { return Vec::new() };
+                detach(&mut self.state.home_sections, &mut self.state.home_top, &mut self.state.home_rest, picked);
+                self.state.home_top.push(picked);
+                self.refresh();
+            }
+            Action::ImageAction(which) => {
+                self.state.image_action = which;
+                self.refresh();
+            }
+            Action::ImagePick(k) => {
+                self.state.image_pick = if self.state.image_pick == Some(k) { None } else { Some(k) };
+                self.refresh();
+            }
+            Action::LayoutEnter(at) => {
+                // 页面把目录过滤出来单独列，这里按同一套过滤取第几个。
+                if let Ok(entries) = &self.state.layout_dir.entries
+                    && let Some(folder) = entries.iter().filter(|entry| matches!(entry.kind, FileKind::Folder { .. })).nth(at)
+                {
+                    return vec![Effect::ReadDir(self.state.layout_dir.inside(&folder.name))];
+                }
+            }
+            Action::LayoutExportHere => {
+                return vec![Effect::ExportLayoutTo { path: self.state.layout_dir.path.clone() }];
+            }
+            Action::LayoutPick(at) => {
+                if let Ok(entries) = &self.state.layout_dir.entries
+                    && let Some(file) = entries.iter().filter(|entry| matches!(entry.kind, FileKind::File) && entry.name.ends_with(".json")).nth(at)
+                {
+                    return vec![Effect::ImportLayout { path: self.state.layout_dir.inside(&file.name) }];
+                }
+            }
+            Action::LayoutUp => {
+                if let Some(up) = self.state.layout_dir.up() {
+                    return vec![Effect::ReadDir(up)];
+                }
+            }
+            Action::ModuleOpen(k) => {
+                self.state.module_at = Some(k);
+                return self.act(Action::Open(Screen::ModuleInfo), now);
+            }
+            // 选 KernelSU 列表里这个位置的 KMI：回到上一页，页上就写它。
+            Action::ModulePage(by) => {
+                let page = self.state.module_page as i32 + by;
+                self.state.module_page = page.max(0) as usize;
+                self.refresh();
+                return Vec::new();
+            }
+            Action::ModuleRemove(k) => {
+                let Some(Ok(list)) = &self.state.modules else { return Vec::new() };
+                if list.get(k).is_none() {
+                    return Vec::new();
+                }
+                self.state.module_confirm = Some(k);
+                self.refresh();
+                return Vec::new();
+            }
+            // 文件页上那个 zip 当成模块装：zip 里必须有 module.prop。
+            Action::ModuleToggle(k) => {
+                let Some(Ok(list)) = &self.state.modules else { return Vec::new() };
+                let Some(m) = list.get(k) else { return Vec::new() };
+                return vec![Effect::ModuleSwitch(m.id.clone(), !m.enabled)];
+            }
+            Action::OpenOtgEntry(i) => {
+                let entry = self.state.otg.entry(i).clone();
+                match entry.kind {
+                    FileKind::Folder { .. } | FileKind::Link { folder: true, .. } => {
+                        self.state.otg.leave(self.top().1);
+                        return vec![Effect::ReadOtg(self.state.otg.inside(&entry.name))];
+                    }
+                    _ => {
+                        self.state.file_on_drive = true;
+                        self.state.file = Some(entry);
+                        self.open(Screen::FileInfo);
+                    }
+                }
+            }
+            // Across to the other side, the file kept picked: the page it
+            // goes to is opened so that the folder it lands in can be walked
+            // to, and the bar at the foot puts it down there.
+            // 数据分区的应用：点一行看详情，卸载在详情里。
+            // 搜索页这次找的是应用或模块：清空查询，进搜索页说清楚范围。
+            Action::PickDump(k) => {
+                self.state.dump_pick = if self.state.dump_pick == Some(k) { None } else { Some(k) };
+                // 选中的那条下面多出「导出」一行：把它滚进屏幕，别让人再去找
+                // （2026-11-28 用户提的）。
+                if self.state.dump_pick.is_some() {
+                    let step = self.theme().m.row_h;
+                    let at = (self.top().1 + step).min(self.max_scroll());
+                    self.top_mut().1 = at;
+                }
+                self.refresh();
+            }
+            Action::SearchApps | Action::SearchModules => {
+                self.state.search_scope = if matches!(action, Action::SearchApps) {
+                    crate::app::SearchScope::Apps
+                } else {
+                    crate::app::SearchScope::Modules
+                };
+                self.state.search.clear();
+                self.state.keys_up = false;
+                return self.act(Action::Open(Screen::Search), now);
+            }
+            Action::StoppedEnable(k) => {
+                let Some(map) = &self.state.app_disabled else { return Vec::new() };
+                let stopped: Vec<String> =
+                    map.iter().filter(|(_, off)| **off).map(|(package, _)| package.clone()).collect();
+                let Some(package) = stopped.get(k).cloned() else { return Vec::new() };
+                self.state.app_state_queued.insert(package.clone(), false);
+                return vec![Effect::QueueAppState { package, disable: false }];
+            }
+            Action::SysAppDisable(k) => {
+                let Some(list) = &self.state.sys_apps else { return Vec::new() };
+                let Some(a) = list.get(k) else { return Vec::new() };
+                self.state.app_state_queued.insert(a.package.clone(), true);
+                return vec![Effect::QueueAppState { package: a.package.clone(), disable: true }];
+            }
+            Action::SysAppEnable(k) => {
+                let Some(list) = &self.state.sys_apps else { return Vec::new() };
+                let Some(a) = list.get(k) else { return Vec::new() };
+                self.state.app_state_queued.insert(a.package.clone(), false);
+                return vec![Effect::QueueAppState { package: a.package.clone(), disable: false }];
+            }
+            Action::SysAppExport(k) => {
+                let Some(list) = &self.state.sys_apps else { return Vec::new() };
+                let Some(a) = list.get(k) else { return Vec::new() };
+                return vec![Effect::ExportApk { from: a.dir.clone(), name: a.package.clone() }];
+            }
+            // 停用/启用系统应用：包管理器的状态在系统的 data 里，recovery
+            // 改不了；把请求排进队列，系统启动后由它自己执行（2026-11-23）。
+            // 已停用列表里的第 k 条：排一个启用回来。
+            Action::SysAppOpen(k) => {
+                let Some(list) = &self.state.sys_apps else { return Vec::new() };
+                if list.get(k).is_none() {
+                    return Vec::new();
+                }
+                self.state.app_at = None;
+                self.state.sys_at = Some(k);
+                return self.act(Action::Open(Screen::DataAppInfo), now);
+            }
+            Action::SysPage(by) => {
+                let page = self.state.sys_page as i32 + by;
+                self.state.sys_page = page.max(0) as usize;
+                self.refresh();
+                return Vec::new();
+            }
+            // 系统应用也点得开：详情页跟用户应用是同一页，只是没有卸载，
+            // 换成把安装包导出到内部存储（2026-11-19）。
+            Action::TileReset => {
+                self.state.tile_tint = None;
+                self.refresh();
+            }
+            // 展开/收起一组颜色卡：3 是壁纸那一组（2026-11-28）。
+            Action::UseDhcp => {
+                self.state.static_on = false;
+                return vec![Effect::WlanDhcp];
+            }
+            // 首页分栏：点一条拎起来，再点一条放到它前面；点栏标题放到那栏末尾。
+            Action::VbmetaDump => return vec![Effect::VbmetaDump],
+            Action::VbmetaPick(k) => {
+                self.state.vbmeta_choice = Some(k);
+                self.state.vbmeta_note = None;
+                self.refresh();
+            }
+            Action::WallpaperClear => {
+                self.state.wallpaper_file = None;
+                self.state.wallpaper_paper = None;
+                self.state.wallpaper_original = None;
+                self.state.wallpaper_thumbs.clear();
+                self.refresh();
+                // 解锁页那一份不写在设置里：光清状态，下次开机那张老图还在
+                // （2026-11-29 主人：去掉壁纸失效）。让平台层把副本也删掉。
+                return vec![Effect::ClearWallpaper];
+            }
+            // The switch moves at once; the runtime then tells how the WLAN
+            // came up, or went off.
+            Action::WallpaperDirDone => {
+                let path = self.state.wallpaper_dir_edit.trim().to_string();
+                if !path.is_empty() && path != self.state.wallpaper_dir {
+                    self.state.wallpaper_dir = path;
+                }
+                let mut fx = self.back(now);
+                fx.push(Effect::ListWallpapers);
+                return fx;
+            }
+            Action::WallpaperPick => {
+                self.open(Screen::WallpaperBrowse);
+            }
+            // 剩下这些动作的页面还没接上处理：不做事，等后续轮次。
             _ => return Vec::new(),
         }
         Vec::new()
@@ -946,6 +1414,40 @@ impl App {
                     self.state.update = Standing::Merging(0.0);
                     self.refresh();
                     fx.push(Effect::Merge);
+                }
+            }
+            Confirm::DeleteApp => {
+                if let Some(k) = self.state.app_confirm.take()
+                    && let Some(Ok(list)) = &self.state.apps
+                    && let Some(a) = list.get(k)
+                {
+                    fx.push(Effect::DataAppRemove(a.package.clone(), a.dir.clone()));
+                }
+                self.refresh();
+            }
+            Confirm::DeleteModule => {
+                if let Some(k) = self.state.module_confirm.take()
+                    && let Some(Ok(list)) = &self.state.modules
+                    && let Some(m) = list.get(k)
+                {
+                    fx.push(Effect::ModuleRemove(m.id.clone(), !m.removing));
+                }
+                self.refresh();
+            }
+            // 写回一份镜像：没选中就什么都不做；写之前那一份会被整份核对。
+            Confirm::ImageRestore => {
+                if let Some(copy) = self.image_chosen() {
+                    fx.push(Effect::RestoreImage {
+                        place: self.state.backup_to,
+                        file: copy.file.clone(),
+                        partition: copy.partition.clone(),
+                        sha256: copy.sha256.clone(),
+                    });
+                }
+            }
+            Confirm::ImageDelete => {
+                if let Some(copy) = self.image_chosen() {
+                    fx.push(Effect::DeleteImageBackup { place: self.state.backup_to, file: copy.file.clone() });
                 }
             }
             Confirm::DeleteEntry => fx.push(Effect::Delete(vec![self.entry_path()])),

@@ -6923,8 +6923,19 @@ pub fn module_info(cx: &Ctx) -> Frame {
         Row::new(switch_label).icon(BLUE, Icon::Layers),
         Row::new(remove_label).icon(RED, Icon::Wipe).tint(t.pal.danger),
     ]);
-    let out = hits(&acts.rows, &[Action::ModuleToggle(at), Action::ModuleRemove(at)]);
-    Frame::new(t, c, out, l.pick3(MODULES), top)
+    let mut out = hits(&acts.rows, &[Action::ModuleToggle(at), Action::ModuleRemove(at)]);
+    let mut bottom = acts.bottom;
+    // 卸载要滑动确认：卡片上写清楚卸的是哪个模块，滑过去才真标删除。
+    if s.module_confirm == Some(at) {
+        let name = m.name.as_str();
+        let what = tr!(l, "卸载模块\"{name}\"？下次启动时移除。", "卸載模組「{name}」？下次啟動時移除。", "Uninstall the module “{name}”? It goes at the next start.");
+        let said = widgets::footnote(&mut c, t, f, acts.bottom + t.m.dp(8.0), &what);
+        let (label, danger) = confirm_label(Confirm::DeleteModule, s);
+        let track = widgets::confirm(&mut c, t, f, said + t.m.dp(24.0), label, danger, s.confirm);
+        out.push(Hit { rect: track, action: Action::Confirm(Confirm::DeleteModule) });
+        bottom = track.y + track.h;
+    }
+    Frame::new(t, fit(c, t, bottom), out, l.pick3(MODULES), top)
 }
 
 pub fn modules(cx: &Ctx) -> Frame {

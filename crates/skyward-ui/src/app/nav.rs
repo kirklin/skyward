@@ -373,6 +373,15 @@ impl App {
                 std::iter::once(self.find_backups()).chain(systems).chain(std::iter::once(measure)).collect()
             }
             Screen::Logs => vec![Effect::ReadLogSources],
+            // 分区镜像页：进来就读一遍分区表与两处存着的镜像。
+            Screen::ImageBackup => {
+                self.state.dump_pick = None;
+                self.state.image_pick = None;
+                self.state.image_action = ImageAction::Restore;
+                self.state.confirm = 0.0;
+                let (storage, usb) = self.image_places();
+                vec![Effect::ReadPartitions, Effect::FindImages { storage, usb }]
+            }
             Screen::Files => vec![Effect::ReadDir(self.state.files.path.clone())],
             Screen::Choose(place) if self.state.place_open(place) => vec![Effect::ReadPlace(place, self.state.folder(s).path.clone())],
             Screen::Search => {

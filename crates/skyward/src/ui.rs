@@ -3092,6 +3092,25 @@ impl Pages<'_> {
             Effect::EnterRecovery => self.enter_recovery()?,
             Effect::FileTransfer(on) => self.file_transfer(on, now)?,
             Effect::Adb(on) => self.adb(on, now)?,
+            // 下列动作的运行时实现还在旧仓库里，尚未搬进这一层的
+            // `ui.rs`（旧 7078 行 / 新 3544 行）。枚举已补齐，页面点得动、
+            // 状态也改得对，只是落到 runtime 这一层暂时没有副作用，
+            // 等运行时那一轮逐条接上：WlanStatic、WlanDhcp、Serve、
+            // Fetch、StopFetch、SetAdb、ExportLiveLogs、NewTextFile、
+            // WriteRawImage、ExportApk、InstallModule、ReadPartitions、
+            // ReadDataApps、ReadSystemApps、ReadAppStates、QueueAppState、
+            // ModuleSwitch、ModuleRemove、ReadModules、InstallKernelSu、
+            // RestoreKernelSu、ReadKernelSu、InstallMagisk、ReadMagisk、
+            // RestoreMagisk、ExportLayout、ExportLayoutTo、ImportLayout、
+            // ReadLayouts、DeleteLayout、ListWallpapers、ReadWallpaper、
+            // ClearWallpaper、RecordStart、RecordStop、RecordPause、
+            // RecordPill、DumpImage、RestoreImage、DeleteImageBackup、
+            // ReadOtg、VbmetaList、VbmetaDump、VbmetaPutBack、AvbRead、
+            // AvbSet、ChargeStep、ChargeWatch、PowerHold、Shade、
+            // Remember、ForgetKept、JoinKept、Candidates、Pager、
+            // EntryDrag、SectionDrag、TileDrag、KeepSort、KeepTiles、
+            // PasteMany、DeleteMany、NewTextFile、StopFetch。
+            _ => {}
         }
         Ok(Vec::new())
     }

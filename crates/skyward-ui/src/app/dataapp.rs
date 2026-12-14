@@ -396,8 +396,7 @@ pub fn size_of(dir: &Path) -> u64 {
     total
 }
 
-#[cfg(any())]
-// 测试是旧仓库的，引用的 State 字段名与新架构不同，先关掉，另开一轮修。
+#[cfg(test)]
 mod tests {
     use super::*;
 

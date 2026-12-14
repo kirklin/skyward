@@ -360,7 +360,8 @@ impl State {
 }
 
 #[cfg(any())]
-// 测试是旧仓库的，引用的 State 字段名与新架构不同，先关掉，另开一轮修。
+// 控制中心下拉（Shade）整套在新架构里还没有：App.state.shade / shade_hits /
+// shade_editing / shade_drag 与 ShadeHit 类型都还没搬，测试跟着先关。
 mod tests {
     use super::*;
 

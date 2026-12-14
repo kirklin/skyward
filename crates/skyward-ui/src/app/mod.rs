@@ -345,6 +345,18 @@ pub enum Confirm {
     ImageRestore,
     /// Delete the image chosen on the image page.
     ImageDelete,
+    /// 卸载应用管理里选中的那个应用。
+    DeleteApp,
+    /// 卸载模块管理里选中的那个模块。
+    DeleteModule,
+    /// 把确认页上那个 Magisk / KernelSU 模块装进 /data/adb/modules。
+    InstallModule,
+    /// Keep the screen lock for the starts that follow, with the risk of it
+    /// said first.
+    KeepLock,
+    /// Give up an update that would not merge, so the slot starts from its
+    /// own partitions again.
+    GiveUp,
     /// Install the update that waits to be agreed to.
     Install,
     /// Install an update that erases all user data after it.
@@ -1015,6 +1027,139 @@ pub enum Effect {
     /// Merge the update that waits in the slot the phone runs from,
     /// telling how it goes with [`App::set_update`].
     Merge,
+    /// 手动 IP：按这一组地址配网卡（2026-11-29）。
+    WlanStatic { address: String, mask: String, gateway: String, dns: String },
+    /// 改回 DHCP。
+    WlanDhcp,
+    /// 把布局写进存储，读回存储里的布局，以及从某一条路径导入。
+    ExportLayout,
+    ReadLayouts,
+    ImportLayout { path: String },
+    /// 删掉 `path` 这一份布局，然后重新列一遍。
+    DeleteLayout { path: String },
+    /// 把布局写到指定的那个目录里。
+    ExportLayoutTo { path: String },
+    /// 打开或关掉 adb：关掉后 USB 端口只留文件传输（2026-12-12）。
+    SetAdb(bool),
+    /// 把三份现场打成 zip 交到内部存储（或临时目录）。
+    ExportLiveLogs { storage: bool },
+    /// 在 `into` 里建一个空文本文件 `name`，建好交给编辑器打开。
+    NewTextFile { into: String, name: String },
+    /// 把 `path` 这个镜像原样写进 `partition`。
+    WriteRawImage { path: String, partition: String },
+    /// Start installing the file at this path from the top of a place,
+    /// telling how it goes as [`Effect::Sideload`] does.
+    /// 把 `from` 这个目录（或文件）里的安装包导到内部存储，起名 `name`
+    /// （同步自 Ff428，2026-11-28）。
+    ExportApk { from: String, name: String },
+    /// 把确认过的 Magisk / KernelSU 模块解进 /data/adb/modules，路径是
+    /// 那个 zip。模块不走 installer 那套流程，由运行时自己做，边做边报
+    /// 进度（2026-12-12）。
+    InstallModule(String),
+    /// Read `by-name` for the partitions page and the image page: each
+    /// partition's name and size.
+    ReadPartitions,
+    /// Export the partition `name` into the image at this path.
+    DumpImage { name: String, path: String },
+    /// Write the image `file` from `place` back into `partition`, checked
+    /// whole against `sha256` first where one is kept beside it.
+    RestoreImage { place: Place, file: String, partition: String, sha256: Option<String> },
+    /// Delete the image `file` from `place`.
+    DeleteImageBackup { place: Place, file: String },
+    /// Read the charger again, so the page shows what it is delivering now.
+    ChargeWatch,
+    /// The charge step chosen on the charge page, kept for the next start of
+    /// the recovery: it decides which of Xiaomi's programs run then.
+    ChargeStep(ChargeMode),
+    /// Read the modules installed for the phone's own system.
+    ReadModules,
+    /// Have the module in this folder switched on or off: the folder's name,
+    /// and whether it is to be on.
+    ModuleSwitch(String, bool),
+    /// Have the module in this folder removed at the next start, or keep it:
+    /// the folder's name, and whether it is to go.
+    ModuleRemove(String, bool),
+    /// 读 KernelSU 与手机的现状，用 [`App::set_kernel_su`] 告知。
+    ReadKernelSu,
+    /// 把 KMI 写进当前槽的 boot 镜像，用 [`App::kernel_su_started`]、
+    /// [`App::kernel_su_progress`]、[`App::kernel_su_ended`] 告知过程。
+    InstallKernelSu { kmi: String, module: Option<String> },
+    /// 把 KernelSU 换掉的 boot 镜像写回去，过程同安装。
+    RestoreKernelSu,
+    /// 读 Magisk 与手机的现状，用 [`App::set_magisk`] 告知。
+    ReadMagisk,
+    /// 把 Magisk 写进当前槽的 boot 镜像，用 [`App::magisk_started`]、
+    /// [`App::magisk_progress`]、[`App::magisk_ended`] 告知过程。
+    InstallMagisk,
+    /// 把 Magisk 换掉的 boot 镜像写回去，过程同安装。
+    RestoreMagisk,
+    /// 手指把卡滑回去：正在下的这一份停下，已写出去的不管。
+    CancelRoot { magisk: bool },
+    /// 问一下 GitHub 上 KernelSU 与 Magisk 的最新版本号。
+    ReadRootLatest,
+    /// Read the apps installed in the data partition.
+    ReadDataApps,
+    /// 读系统分区里的预装应用（只读页用）。
+    ReadSystemApps,
+    /// Take the app in this `/data/app` folder off, package and folder.
+    DataAppRemove(String, String),
+    /// 读系统应用的停用/启用状态（系统启动后由它自己写回），写进
+    /// [`App::set_app_disabled`]。
+    ReadAppStates,
+    /// 记下「停用/启用这个包」的请求，等系统启动后执行；带包名与是否停用。
+    QueueAppState { package: String, disable: bool },
+    /// Copy or move these, or delete them.
+    PasteMany { op: FileOp, paths: Vec<String>, into: String, clash: Option<ClashChoice> },
+    DeleteMany(Vec<String>),
+    /// Read the folder at this path on the OTG drive.
+    ReadOtg(String),
+    /// 把选中的内置壁纸按屏幕大小算出来（2026-11-28）。
+    ReadWallpaper,
+    /// 去掉壁纸：连解锁页那份持久化副本一起删掉（2026-11-29）。
+    ClearWallpaper,
+    /// 列一遍主人指定的壁纸文件夹里的图（2026-11-28）。
+    ListWallpapers,
+    /// Turn the WLAN on or off; how it stands comes back with
+    /// [`App::set_wlan`].
+    /// Keep the screen lock that opens the user's files, or stop keeping it.
+    Remember(bool),
+    /// Serve the folder the file manager shows on the network, or stop.
+    Serve(bool),
+    /// Take `url` into Downloads, and stop the one under way.
+    Fetch(String),
+    StopFetch,
+    /// Keep the file manager's order for the starts that follow.
+    KeepSort(SortKey, bool, bool),
+    /// 把控制中心的摆法留着，给下一次启动用（2026-11-22）。
+    KeepTiles(Vec<Tile>),
+    /// Read verified boot's checks in the slot the phone runs from.
+    AvbRead,
+    /// Write both checks as the page has them.
+    AvbSet(bool, bool),
+    /// 把当前槽的 vbmeta 存一份到 `/sdcard/Skyward/vbmeta`。
+    VbmetaDump,
+    /// 列出存下来的每一份。
+    VbmetaList,
+    /// 把这一份写回去。
+    VbmetaPutBack(String),
+    /// Keep the WLAN open as the recovery starts, or stop keeping it so.
+    WlanAuto(bool),
+    /// Keep the password of the network joined last, or forget it.
+    WlanKeep(bool),
+    /// 连名单里记住的那一张：密码不在页面上，从 /metadata 那份名单里取。
+    JoinKept { ssid: Vec<u8>, name: String, security: Security },
+    /// 把记住的那一张从名单里删掉（密码一起）。
+    ForgetKept { ssid: Vec<u8> },
+    /// 开始录屏：文件和目录由拿到它的那一层建好。
+    RecordStart,
+    /// 停止录屏，把文件收好。
+    RecordStop,
+    /// 暂停或继续这一段：胶囊上的红点按一下。
+    RecordPause(bool),
+    /// Give up an update that would not merge, so the slot starts from its
+    /// own partitions again, telling how it goes with
+    /// [`App::update_given_up`].
+    GiveUp,
 }
 
 enum Drag {

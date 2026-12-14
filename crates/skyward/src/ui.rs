@@ -4,6 +4,7 @@ use crate::filework;
 use crate::haptics::Haptics;
 use crate::relabel;
 use crate::input::{monotonic_ms, Event, Inputs};
+use crate::ksu;
 use crate::merge;
 use crate::partwork;
 use crate::pty;
@@ -30,7 +31,7 @@ use skyward_files::Ownership;
 use skyward_block::usb::{self, Drive};
 use skyward_net::download::{self, Failure};
 use skyward_net::http::Servers;
-use skyward_net::release::{Installed, Release, Unanswered};
+use skyward_net::release::{Installed, OplusInstalled, Query, Release, Unanswered};
 use skyward_net::saved::SavedNetworks;
 use skyward_net::wlan::{Power as WlanPower, Stage as Joining, Wlan};
 use skyward_sys::sleep::{Sleeper, Slept};
@@ -38,7 +39,8 @@ use skyward_sys::uevent;
 use skyward_systems::Who;
 use skyward_ui::app::{
     App, Asked, BackupAt, BackupEnd, BackupEntry, BackupRefusal, ClashChoice, Data, DownloadEnd, Effect, EraseStop, FileKind, FileOp,
-    FileRow, FileTask, FolderRefused, FsAction, FsRow, Have, Held, ItemEnd, ItemState, JobEnd, Keep, Keys, LeftOut, LeftOutWhy, Log, LogSources,
+    FileRow, FileTask, FolderRefused, FsAction, FsRow, Have, Held, ItemEnd, ItemState, JobEnd, Keep, Keys, KsuCheck, KsuEnd, KsuEnv, KsuStage,
+    LeftOut, LeftOutWhy, Log, LogSources,
     Missing, MountFailure, NotUnlocked, Part, PartKind, PartStop, Place, RenameRefused, Screen, Shot, SkywardEnd, SkywardStage, Target,
     Touch, UsbDrive, UsbLink, Wipe, DATA_OPENING, DATA_PARTITION, DOWNLOADS, INSTALL_UNFINISHED, USB_DRIVE,
 };
@@ -1190,16 +1192,25 @@ fn wlan_worker(w: &Option<wlan::Worker>) -> Result<&wlan::Worker> {
 }
 
 /// The installed system, as the update server is told of it.
-fn installed(cfg: &DeviceConfig, info: &skyward_info::DeviceInfo) -> Result<Installed> {
+fn installed(cfg: &DeviceConfig, info: &skyward_info::DeviceInfo) -> Result<Query> {
     let slot = info.slot.context("only an A/B phone is updated")?;
     let props = skyward_info::installed_props(slot)?;
     let prop = |name: &str| props.get(name).cloned().with_context(|| format!("the installed system says no {name}"));
-    Ok(Installed {
-        device: prop("ro.product.mod_device")?,
-        version: prop(&cfg.device.os_version_prop)?,
-        android: prop("ro.build.version.release")?,
-        unlocked: skyward_block::boot_param("androidboot.flash.locked")?.as_deref() == Some("0"),
-    })
+    let protocol = cfg.update.as_ref().map_or(skyward_config::UpdateProtocol::Xiaomi, |u| u.protocol);
+    match protocol {
+        skyward_config::UpdateProtocol::Xiaomi => Ok(Query::Xiaomi(Installed {
+            device: prop("ro.product.mod_device")?,
+            version: prop(&cfg.device.os_version_prop)?,
+            android: prop("ro.build.version.release")?,
+            unlocked: skyward_block::boot_param("androidboot.flash.locked")?.as_deref() == Some("0"),
+        })),
+        skyward_config::UpdateProtocol::Oplus => Ok(Query::Oplus(OplusInstalled {
+            model: prop("ro.product.model")?,
+            ota_version: prop("ro.build.version.ota")?,
+            nv_carrier: props.get("ro.build.oplus_nv_id").cloned().unwrap_or_else(|| "10010111".into()),
+            pipeline_key: props.get("ro.oplus.pipeline_key").cloned().unwrap_or_else(|| "ALLNET".into()),
+        })),
+    }
 }
 
 /// Where `release`'s full package is downloaded to.
@@ -1390,6 +1401,9 @@ struct Pages<'a> {
     /// Asking GitHub for Skyward's newest release, and updating to it.
     skyward_checker: Option<updates::Worker>,
     skyward_updater: Option<updates::Worker>,
+    /// Asking GitHub for KernelSU releases and patching/restoring boot/init_boot.
+    ksu_checker: Option<ksu::Worker>,
+    ksu_worker: Option<ksu::Worker>,
     /// The terminal page's shell, from when the page first asks for one.
     shell: Option<pty::Shell>,
     /// The USB drive plugged in, looked for each second.
@@ -1654,6 +1668,8 @@ impl<'a> Pages<'a> {
             downloader: None,
             skyward_checker: None,
             skyward_updater: None,
+            ksu_checker: None,
+            ksu_worker: None,
             shell: None,
             plugged: None,
             seen: None,
@@ -1865,6 +1881,7 @@ impl<'a> Pages<'a> {
         self.keep_settings(now)?;
         self.updates_told(now)?;
         self.skyward_told(now)?;
+        self.ksu_told(now)?;
         self.decrypt_told(now)?;
         self.shell_told()?;
         self.take_in(drive_told, now)?;
@@ -2061,6 +2078,12 @@ impl<'a> Pages<'a> {
         if let Some(u) = &self.skyward_updater {
             fds.push(u.fd());
         }
+        if let Some(c) = &self.ksu_checker {
+            fds.push(c.fd());
+        }
+        if let Some(w) = &self.ksu_worker {
+            fds.push(w.fd());
+        }
         if let Some(s) = &self.systems_worker {
             fds.push(s.fd());
         }
@@ -2087,6 +2110,8 @@ impl<'a> Pages<'a> {
             || self.downloader.is_some()
             || self.skyward_checker.is_some()
             || self.skyward_updater.is_some()
+            || self.ksu_checker.is_some()
+            || self.ksu_worker.is_some()
             || systems_busy;
         let joining = self.app.state.wlan.as_ref().and_then(|w| w.joined.as_ref()).is_some_and(|j| matches!(j.stage, Joining::Joining | Joining::Addressing));
         let running = match &self.shell {
@@ -2645,6 +2670,61 @@ impl Pages<'_> {
         Ok(())
     }
 
+    fn ksu_told(&mut self, now: u64) -> Result<()> {
+        let told = self.ksu_checker.as_ref().map(ksu::Worker::events).unwrap_or_default();
+        let mut checked = false;
+        for ev in told {
+            if let ksu::Event::Checked { channel, result } = ev {
+                self.app.ksu_checked(channel, *result);
+                checked = true;
+            }
+        }
+        if checked {
+            self.ksu_checker = None;
+        }
+
+        let told = self.ksu_worker.as_ref().map(ksu::Worker::events).unwrap_or_default();
+        let mut finished = false;
+        for ev in told {
+            match ev {
+                ksu::Event::Progress {
+                    file_index,
+                    file_count,
+                    progress,
+                    rate,
+                } => self.app.ksu_progress(KsuStage::Download { file_index, file_count, progress }, rate),
+                ksu::Event::Waiting(waiting) => self.app.ksu_waiting(waiting),
+                ksu::Event::Patching => self.app.ksu_progress(KsuStage::Patching, 0),
+                ksu::Event::Writing { done, total } => self.app.ksu_progress(KsuStage::Write { done, total }, 0),
+                ksu::Event::Ended(end) => {
+                    let ui_end = match end {
+                        ksu::End::Patched { channel, tag, partition } => KsuEnd::Patched { channel, tag, partition },
+                        ksu::End::Restored { partition, from_backup } => KsuEnd::Restored { partition, from_backup },
+                        ksu::End::Stopped => KsuEnd::Stopped,
+                        ksu::End::LowCharge(low) => KsuEnd::LowCharge {
+                            level: low.level,
+                            charging: low.charging,
+                        },
+                        ksu::End::Download(why) => KsuEnd::Download(why),
+                        ksu::End::Failed(why) => KsuEnd::Failed(why),
+                    };
+                    let refresh_env = matches!(ui_end, KsuEnd::Patched { .. } | KsuEnd::Restored { .. });
+                    skyward_sys::kmsg(&format!("ksu work ended: {ui_end:?}"))?;
+                    self.app.ksu_ended(ui_end, now);
+                    if refresh_env {
+                        self.app.set_ksu_env(probe_ksu_env());
+                    }
+                    finished = true;
+                }
+                ksu::Event::Checked { .. } => {}
+            }
+        }
+        if finished {
+            self.ksu_worker = None;
+        }
+        Ok(())
+    }
+
     /// How opening the data partition, or a user's own files in it, ended.
     fn decrypt_told(&mut self, now: u64) -> Result<()> {
         let Some(ended) = self.decryptor.as_ref().and_then(Decryptor::ended) else { return Ok(()) };
@@ -2992,6 +3072,76 @@ impl Pages<'_> {
                 self.skyward_updater = Some(updates::Worker::start(task, self.servers.clone())?);
             }
             Effect::StopSkywardUpdate => self.skyward_updater.as_ref().context("Skyward is not being updated")?.stop(),
+            Effect::ReadKsu => {
+                let env = probe_ksu_env();
+                let auto_kmi = env.kmi.as_ref().ok().cloned();
+                self.app.set_ksu_env(env);
+                self.refresh_ksu_modules();
+                if self.app.state.online()
+                    && self.ksu_checker.is_none()
+                    && matches!(self.app.state.ksu_check, KsuCheck::Idle | KsuCheck::Failed(_))
+                    && let Some(kmi) = auto_kmi
+                {
+                    let channel = self.app.state.ksu_channel;
+                    self.app.state.ksu_check = KsuCheck::Asking;
+                    self.app.refresh();
+                    self.start_ksu_check(channel, kmi)?;
+                }
+            }
+            Effect::CheckKsu { channel, kmi } => self.start_ksu_check(channel, kmi)?,
+            Effect::PatchKsu(release) => {
+                ensure!(self.ksu_worker.is_none(), "KernelSU work is under way already");
+                ensure!(self.installer.is_none(), "an installer is running already");
+                let env = self.app.state.ksu_env.as_ref().context("KernelSU environment is not probed")?;
+                let slot = env.slot.context("active slot is unknown")?;
+                let partition = env.partition.clone().context("target partition is unknown")?;
+                let probe = cfg.wlan.as_ref().context("the phone's WLAN is not brought up")?.probe.clone();
+                let task = ksu::Task::Patch {
+                    release: Box::new(release),
+                    slot,
+                    partition,
+                    probe,
+                };
+                self.ksu_worker = Some(ksu::Worker::start(task, self.servers.clone())?);
+            }
+            Effect::RestoreKsu => {
+                ensure!(self.ksu_worker.is_none(), "KernelSU work is under way already");
+                ensure!(self.installer.is_none(), "an installer is running already");
+                let env = self.app.state.ksu_env.as_ref().context("KernelSU environment is not probed")?;
+                let slot = env.slot.context("active slot is unknown")?;
+                let partition = env.partition.clone().context("target partition is unknown")?;
+                let task = ksu::Task::Restore { slot, partition };
+                self.ksu_worker = Some(ksu::Worker::start(task, self.servers.clone())?);
+            }
+            Effect::StopKsuJob => self.ksu_worker.as_ref().context("no KernelSU download is active")?.stop(),
+            Effect::KsuRefreshModules => self.refresh_ksu_modules(),
+            Effect::KsuSetModuleEnabled { id, enabled } => {
+                if let Err(e) = skyward_ksu::set_enabled(Path::new(skyward_ksu::MODULES_DIR), &id, enabled) {
+                    self.app.report(&format!("{e:#}"), now);
+                }
+                self.refresh_ksu_modules();
+            }
+            Effect::KsuDisableAllModules => match skyward_ksu::disable_all(Path::new(skyward_ksu::MODULES_DIR)) {
+                Ok(count) => {
+                    self.refresh_ksu_modules();
+                    self.app.report(&skyward_ui::fmt::ksu_disabled_all(self.app.state.lang, count), now);
+                }
+                Err(e) => self.app.report(&format!("{e:#}"), now),
+            },
+            Effect::KsuDeleteModule(id) => {
+                match skyward_ksu::delete_module(
+                    Path::new(skyward_ksu::MODULES_DIR),
+                    Path::new(skyward_ksu::MODULES_UPDATE_DIR),
+                    Path::new(skyward_ksu::METAMODULE_LINK),
+                    &id,
+                ) {
+                    Ok(()) => {
+                        let mods = list_ksu_modules();
+                        self.app.ksu_module_deleted(mods, now);
+                    }
+                    Err(e) => self.app.report(&format!("{e:#}"), now),
+                }
+            }
             // Logs that cannot be saved are the page's to report;
             // the recovery carries on.
             Effect::ExportLogs { logs, storage } => {
@@ -3403,8 +3553,8 @@ impl Pages<'_> {
         let server = self.cfg.update.as_ref().context("the phone's update server is not known")?.server.clone();
         let probe = self.cfg.wlan.as_ref().context("the phone's WLAN is not brought up")?.probe.clone();
         match installed(self.cfg, &self.info) {
-            Ok(installed) => {
-                self.checker = Some(updates::Worker::start(updates::Task::Check { server, probe, installed }, self.servers.clone())?)
+            Ok(query) => {
+                self.checker = Some(updates::Worker::start(updates::Task::Check { server, probe, query }, self.servers.clone())?)
             }
             Err(e) => self.app.update_checked(Err(Unanswered::Failed(format!("{e:#}"))), Have::Nothing),
         }
@@ -3418,8 +3568,8 @@ impl Pages<'_> {
         let probe = self.cfg.wlan.as_ref().context("the phone's WLAN is not brought up")?.probe.clone();
         let path = downloaded(&release);
         match installed(self.cfg, &self.info) {
-            Ok(installed) => {
-                let task = updates::Task::Download { server, probe, installed, release, path };
+            Ok(query) => {
+                let task = updates::Task::Download { server, probe, query, release, path };
                 self.downloader = Some(updates::Worker::start(task, self.servers.clone())?);
             }
             Err(e) => {
@@ -3494,6 +3644,67 @@ impl Pages<'_> {
             self.app.report(&format!("{e:#}"), now);
         }
         Ok(())
+    }
+
+    fn start_ksu_check(&mut self, channel: skyward_net::ksu::Channel, kmi: String) -> Result<()> {
+        let probe = self.cfg.wlan.as_ref().context("the phone's WLAN is not brought up")?.probe.clone();
+        self.ksu_checker = Some(ksu::Worker::start(ksu::Task::Check { channel, kmi, probe }, self.servers.clone())?);
+        Ok(())
+    }
+
+    fn refresh_ksu_modules(&mut self) {
+        if matches!(self.app.state.data, Data::Open | Data::Locked { .. }) {
+            self.app.set_ksu_modules(list_ksu_modules());
+        } else {
+            self.app.set_ksu_modules(Ok(Vec::new()));
+        }
+    }
+}
+
+fn list_ksu_modules() -> std::result::Result<Vec<skyward_ksu::KsuModule>, String> {
+    skyward_ksu::list_modules(
+        Path::new(skyward_ksu::MODULES_DIR),
+        Path::new(skyward_ksu::MODULES_UPDATE_DIR),
+    )
+    .map_err(|e| format!("{e:#}"))
+}
+
+fn probe_ksu_env() -> KsuEnv {
+    let kmi = skyward_ksu::detect_kmi().map_err(|e| format!("{e:#}"));
+    let slot = skyward_vab::current_slot().ok().flatten();
+    let by_name = Path::new(skyward_block::BY_NAME);
+    let partition = match (&kmi, slot) {
+        (Ok(k), Some(s)) => skyward_ksu::choose_partition(by_name, s.suffix(), k).ok(),
+        _ => None,
+    };
+    let (boot, has_backup) = match (slot, &partition) {
+        (Some(s), Some(part)) => {
+            let dev = skyward_install::image::device(by_name, part, s);
+            match fs::read(&dev)
+                .with_context(|| format!("read {}", dev.display()))
+                .and_then(|bytes| skyward_ksu::inspect_image(&bytes))
+            {
+                Ok(state) => {
+                    let has_backup = matches!(
+                        &state,
+                        skyward_ksu::BootState::KernelSu { backup_sha1: Some(sha) }
+                            if skyward_ksu::find_backup(Path::new(skyward_ksu::BACKUP_DIR), sha).is_some()
+                    );
+                    (Ok(state), has_backup)
+                }
+                Err(e) => (Err(format!("{e:#}")), false),
+            }
+        }
+        _ => (Err("slot or partition unknown".into()), false),
+    };
+    let legacy_modules_img = Path::new(skyward_ksu::MODULES_IMG).exists();
+    KsuEnv {
+        kmi,
+        slot,
+        partition,
+        boot,
+        has_backup,
+        legacy_modules_img,
     }
 }
 

@@ -175,12 +175,24 @@ pub struct Firmware {
     pub optional: bool,
 }
 
+/// Which vendor OTA protocol `[update]` speaks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateProtocol {
+    #[default]
+    Xiaomi,
+    Oplus,
+}
+
 /// The phone maker's update server, which the stock updater asks about the
 /// installed system.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Update {
     /// Where the questions are sent.
     pub server: String,
+    /// Which vendor OTA protocol `server` speaks; Xiaomi when omitted.
+    #[serde(default)]
+    pub protocol: UpdateProtocol,
 }
 
 /// What a backup takes in and leaves out beyond what every Android phone

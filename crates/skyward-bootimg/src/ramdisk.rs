@@ -51,11 +51,23 @@ impl Entry {
     }
 }
 
+/// Compression format of a boot ramdisk CPIO archive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Compression {
+    Lz4Legacy,
+    Gzip,
+    None,
+}
+
 /// An initramfs held in memory, so entries keep their owners, modes and
 /// device numbers exactly as the archive had them.
 pub struct Ramdisk {
     pub entries: Vec<Entry>,
 }
+
+const LZ4_FRAME_MAGIC: &[u8] = &[0x04, 0x22, 0x4d, 0x18];
+const GZIP_MAGIC: &[u8] = &[0x1f, 0x8b];
+const NEWC_MAGIC: &[u8] = b"070701";
 
 impl Ramdisk {
     /// Unpack an LZ4 (legacy framing) compressed newc archive, as Android
@@ -63,8 +75,35 @@ impl Ramdisk {
     pub fn decode(compressed: &[u8]) -> Result<Self> {
         let mut cpio = Vec::new();
         lz4_flex::frame::FrameDecoder::new(compressed).read_to_end(&mut cpio).context("lz4 decode")?;
+        Self::parse_cpio(&cpio)
+    }
+
+    /// Unpack an archive compressed with LZ4 (legacy or frame), gzip, or uncompressed newc,
+    /// returning the parsed ramdisk and detected compression format.
+    pub fn decode_with_format(bytes: &[u8]) -> Result<(Self, Compression)> {
+        let lz4_legacy_prefix = LZ4_LEGACY_MAGIC.to_le_bytes();
+        let (cpio, fmt) = if bytes.starts_with(&lz4_legacy_prefix) || bytes.starts_with(LZ4_FRAME_MAGIC) {
+            let mut out = Vec::new();
+            lz4_flex::frame::FrameDecoder::new(bytes).read_to_end(&mut out).context("lz4 decode")?;
+            (out, Compression::Lz4Legacy)
+        } else if bytes.starts_with(GZIP_MAGIC) {
+            let mut out = Vec::new();
+            flate2::read::MultiGzDecoder::new(bytes).read_to_end(&mut out).context("gzip decode")?;
+            (out, Compression::Gzip)
+        } else if bytes.starts_with(NEWC_MAGIC) {
+            (bytes.to_vec(), Compression::None)
+        } else {
+            bail!(
+                "unknown ramdisk compression format starting {:02x?}",
+                &bytes[..bytes.len().min(4)]
+            );
+        };
+        Ok((Self::parse_cpio(&cpio)?, fmt))
+    }
+
+    fn parse_cpio(cpio: &[u8]) -> Result<Self> {
         let mut entries = Vec::new();
-        let mut rest = Cursor::new(cpio.as_slice());
+        let mut rest = Cursor::new(cpio);
         loop {
             let mut r = NewcReader::new(rest).context("cpio entry")?;
             if r.entry().is_trailer() {
@@ -87,6 +126,20 @@ impl Ramdisk {
             rest = r.finish().context("cpio entry end")?;
         }
         Ok(Ramdisk { entries })
+    }
+
+    /// Encode this ramdisk in-process using `fmt`, without spawning external tools.
+    pub fn encode_in_process(&self, fmt: Compression) -> Result<Vec<u8>> {
+        let cpio = self.archive()?;
+        match fmt {
+            Compression::Lz4Legacy => Ok(lz4_legacy(&cpio)),
+            Compression::Gzip => {
+                let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+                encoder.write_all(&cpio).context("gzip encode")?;
+                encoder.finish().context("gzip finish")
+            }
+            Compression::None => Ok(cpio),
+        }
     }
 
     /// Pack as a newc archive compressed the way AOSP packs boot ramdisks,
@@ -121,7 +174,46 @@ impl Ramdisk {
     }
 
     pub fn find(&self, name: &str) -> Option<&Entry> {
-        self.entries.iter().find(|e| e.name == name)
+        let clean = name.trim_start_matches("./");
+        self.entries.iter().find(|e| e.name.trim_start_matches("./") == clean)
+    }
+
+    /// Remove any entry matching `name`; returns true if at least one entry was removed.
+    pub fn remove(&mut self, name: &str) -> bool {
+        let clean = name.trim_start_matches("./");
+        let before = self.entries.len();
+        self.entries.retain(|e| e.name.trim_start_matches("./") != clean);
+        self.entries.len() != before
+    }
+
+    /// Rename `from` to `to`, replacing any existing entry at `to`.
+    pub fn rename(&mut self, from: &str, to: &str) -> Result<()> {
+        let clean_from = from.trim_start_matches("./");
+        let clean_to = to.trim_start_matches("./");
+        if clean_from == clean_to {
+            anyhow::ensure!(self.find(clean_from).is_some(), "{from} is not in the ramdisk");
+            return Ok(());
+        }
+        anyhow::ensure!(self.find(clean_from).is_some(), "{from} is not in the ramdisk");
+        self.remove(clean_to);
+        if let Some(entry) = self.entries.iter_mut().find(|e| e.name.trim_start_matches("./") == clean_from) {
+            entry.name = clean_to.to_string();
+        }
+        Ok(())
+    }
+
+    /// Insert or overwrite a root-owned regular file with `mode` and `data`.
+    pub fn put(&mut self, name: &str, mode: u32, data: Vec<u8>) -> Result<()> {
+        let clean = name.trim_start_matches("./");
+        if let Some(entry) = self.entries.iter_mut().find(|e| e.name.trim_start_matches("./") == clean) {
+            entry.mode = S_IFREG | (mode & 0o7777);
+            entry.uid = 0;
+            entry.gid = 0;
+            entry.data = data;
+            Ok(())
+        } else {
+            self.add(clean, mode & 0o7777, data)
+        }
     }
 
     /// Unpack the archive over `root`, as the kernel unpacks each archive of
@@ -468,5 +560,26 @@ mod tests {
         assert_eq!((unzip.data.as_slice(), unzip.mode, unzip.gid), (b"recovery".as_slice(), S_IFLNK | 0o755, 2000));
         assert_eq!(back.entries.len(), count, "no second entry of the name");
         assert!(back.find("system/bin/ziptool").is_some(), "what it pointed to stays");
+    }
+
+    #[test]
+    fn decode_with_format_and_mutations_round_trip_across_compressions() {
+        let mut rd = Ramdisk { entries: Vec::new() };
+        rd.add("init", 0o750, b"stock-init".to_vec()).unwrap();
+        for fmt in [Compression::Lz4Legacy, Compression::Gzip, Compression::None] {
+            let encoded = rd.encode_in_process(fmt).unwrap();
+            let (mut decoded, detected) = Ramdisk::decode_with_format(&encoded).unwrap();
+            assert_eq!(detected, fmt);
+            decoded.rename("init", "init.real").unwrap();
+            decoded.put("init", 0o755, b"ksuinit".to_vec()).unwrap();
+            decoded.put("kernelsu.ko", 0o755, b"module".to_vec()).unwrap();
+            assert!(!decoded.remove("missing"));
+            let reencoded = decoded.encode_in_process(detected).unwrap();
+            let (again, detected2) = Ramdisk::decode_with_format(&reencoded).unwrap();
+            assert_eq!(detected2, fmt);
+            assert_eq!(again.find("init").unwrap().data, b"ksuinit");
+            assert_eq!(again.find("init.real").unwrap().data, b"stock-init");
+            assert_eq!(again.find("kernelsu.ko").unwrap().data, b"module");
+        }
     }
 }

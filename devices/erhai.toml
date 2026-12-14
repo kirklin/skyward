@@ -77,6 +77,11 @@ libraries = ["/system/lib64", "/vendor/lib64"]
 service = "android.hardware.wifi.supplicant.ISupplicant/default"
 probe = "http://conn1.coloros.com/generate_204"
 
+# ColorOS / OPLUS official OTA server (v6 API, returns a single full A/B zip).
+[update]
+server = "https://component-ota-cn.allawntech.com/update/v6"
+protocol = "oplus"
+
 # Wi-Fi-only tablet: back up calibration/persist and non-modem NV partitions,
 # and skip secure-world monotonic storage directories during data backups.
 [backup]

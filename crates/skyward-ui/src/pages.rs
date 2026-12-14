@@ -1,7 +1,7 @@
 use crate::app::{
     Action, BackupAt, BackupEnd, BackupField, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
-    FileOp, FileTask, Fold, Folder, Frame, FsAction, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, Keep, Keys, LeftOut, LeftOutWhy, Log,
-    Menu, Missing, Part, Pick, Place, Region, Rows,
+    FileOp, FileTask, Fold, Folder, Frame, FsAction, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, Keep, Keys, KsuCheck, KsuEnd, KsuStage,
+    LeftOut, LeftOutWhy, Log, Menu, Missing, Part, Pick, Place, Region, Rows,
     Screen, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, Target, UsbDrive, UsbLink, Wipe,
     ADDABLE, BACKUP_PARTS, DATA_PART, DATA_PARTITION, DOWNLOADS, FASTBOOT_CHOICES, LOGS, MEDIA_PART, SCREEN_OFF, TARGETS, TIME_ZONES, UTC, WIPES, installs, listed, slider_place, starting,
 };
@@ -21,7 +21,9 @@ use crate::icons::{self, Icon};
 use crate::widgets::{self, Caption, Detail, DockButton, Fact, Outline, Row, Spec, SystemCard, SystemMark, Tone, Trail};
 use skyward_info::{DeviceInfo, VERSION};
 use skyward_install::{Outcome, Place as FlashPlace, Reflash, Refusal, Stage};
+use skyward_ksu::BootState;
 use skyward_net::download::Progress;
+use skyward_net::ksu::Channel;
 use skyward_net::saved::Saved;
 use skyward_net::supplicant::Security;
 use skyward_net::wlan::{Bands, Network, Power, Stage as Joining};
@@ -118,6 +120,8 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::WlanPassword => wlan_password(cx),
         Screen::WlanNetwork => wlan_network(cx),
         Screen::WlanAdd => wlan_add(cx),
+        Screen::KernelSu => ksu(cx),
+        Screen::KernelSuModule => ksu_module(cx),
     }
 }
 
@@ -155,6 +159,9 @@ pub fn confirm_label(which: Confirm, s: &State) -> (&'static str, bool) {
         Confirm::SwitchSystem => (confirm::SWITCH_AND_REBOOT, false),
         Confirm::RemoveSystem => (confirm::REMOVE, true),
         Confirm::InstallSystem => (confirm::INSTALL, false),
+        Confirm::KsuPatch => (confirm::KSU_PATCH, false),
+        Confirm::KsuRestore => (confirm::KSU_RESTORE, true),
+        Confirm::DeleteKsuModule => (confirm::DELETE_MODULE, true),
     };
     (s.lang.pick(label), danger)
 }
@@ -306,13 +313,18 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
         out.extend(hits(&first.rows, &opens));
         y = first.bottom + t.m.card_gap;
     }
-    let tool_screens = [Screen::Install, Screen::Backup, Screen::Restore, Screen::Mount, Screen::Decrypt];
+    let tool_screens = [Screen::Install, Screen::Backup, Screen::Restore, Screen::Mount, Screen::KernelSu, Screen::Decrypt];
     let tools_active = active.and_then(|a| tool_screens.iter().position(|&s| s == a));
+    let mut ksu_row = Row::new(l.pick(texts::page::KERNELSU)).icon(GREEN, Icon::Shield);
+    if let Some(status) = ksu_status_value(cx) {
+        ksu_row = ksu_row.trail(Trail::Value(status));
+    }
     let tools = widgets::list_active(&mut c, t, f, y, &[
         Row::new(l.pick(texts::page::INSTALL)).icon(GREEN, Icon::Install),
         Row::new(l.pick(texts::page::BACKUP)).icon(BLUE, Icon::Backup),
         Row::new(l.pick(texts::page::RESTORE)).icon(PURPLE, Icon::Restore),
         Row::new(l.pick(texts::page::MOUNT)).icon(SLATE, Icon::Mount),
+        ksu_row,
         Row::new(l.pick(texts::page::DECRYPT)).icon(BLUE, Icon::Lock).trail(Trail::Value(fmt::data(l, &cx.state.data))),
     ], tools_active);
     out.extend(hits(&tools.rows, &tool_screens.map(Action::Open)));
@@ -359,6 +371,16 @@ fn update_value(cx: &Ctx) -> &'static str {
         return l.pick(texts::update::NEW_VERSION);
     }
     fmt::update_value(l, &s.update)
+}
+
+fn ksu_status_value(cx: &Ctx) -> Option<&'static str> {
+    let l = cx.state.lang;
+    match cx.state.ksu_env.as_ref()?.boot {
+        Ok(BootState::KernelSu { .. }) => Some(l.pick(texts::ksu::STATUS_PATCHED)),
+        Ok(BootState::Stock) => Some(l.pick(texts::ksu::STATUS_STOCK)),
+        Ok(BootState::Magisk) => Some(l.pick(texts::ksu::STATUS_MAGISK)),
+        Err(_) => None,
+    }
 }
 
 /// Preferences, opening with the stock「显示与亮度」theme previews.
@@ -4112,6 +4134,355 @@ pub fn cant_start(cx: &Ctx) -> Frame {
     let choices = widgets::list(&mut c, t, f, y, &rows);
     out.extend(hits(&choices.rows, &[Action::RebootTo(Target::System), Action::Dismiss, Action::Open(Screen::FactoryReset)]));
     Frame { back: false, ..Frame::new(t, c, out, l.pick(texts::cant_start::TITLE), top) }
+}
+
+/// KernelSU online LKM boot patching, stock restore, and `/data/adb/modules` management.
+pub fn ksu(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let top = t.m.content_top;
+    let gap = t.m.card_gap;
+
+    let y = widgets::section_first(&mut c, t, f, top, l.pick(texts::common::THIS_PHONE));
+    let (kmi_val, part_val, boot_val) = match &s.ksu_env {
+        None => (String::from("..."), String::from("..."), String::from("...")),
+        Some(env) => {
+            let kmi = match &env.kmi {
+                Ok(k) => k.clone(),
+                Err(why) => texts::common::with_reason(l, l.pick(texts::common::UNREADABLE), why),
+            };
+            let part = match (&env.partition, env.slot) {
+                (Some(p), Some(slot)) => format!("{p}{}", slot.suffix()),
+                (Some(p), None) => p.clone(),
+                (None, _) => l.pick(texts::common::UNREADABLE).to_string(),
+            };
+            let boot = match &env.boot {
+                Ok(BootState::KernelSu { .. }) if env.has_backup => {
+                    format!("{} · {}", l.pick(texts::ksu::STATUS_PATCHED), l.pick(texts::ksu::BACKUP_AVAILABLE))
+                }
+                Ok(BootState::KernelSu { .. }) => l.pick(texts::ksu::STATUS_PATCHED).to_string(),
+                Ok(BootState::Stock) => l.pick(texts::ksu::STATUS_STOCK).to_string(),
+                Ok(BootState::Magisk) => l.pick(texts::ksu::STATUS_MAGISK).to_string(),
+                Err(why) => texts::common::with_reason(l, l.pick(texts::common::UNREADABLE), why),
+            };
+            (kmi, part, boot)
+        }
+    };
+    let mut y = widgets::info_card(&mut c, t, f, y, &[
+        (l.pick(texts::ksu::KMI), kmi_val),
+        (l.pick(texts::ksu::TARGET_PARTITION), part_val),
+        (l.pick(texts::ksu::BOOT_STATUS), boot_val),
+    ]);
+
+    y = widgets::section(&mut c, t, f, y, l.pick(texts::ksu::CHANNEL));
+    let channel_rows: Vec<Row> = Channel::ALL
+        .iter()
+        .map(|&ch| {
+            Row::new(ch.name())
+                .subtitle(ch.repo())
+                .trail(Trail::Check(s.ksu_channel == ch))
+        })
+        .collect();
+    let channels = widgets::list(&mut c, t, f, y, &channel_rows);
+    out.extend(hits(&channels.rows, &Channel::ALL.map(Action::PickKsuChannel)));
+    y = channels.bottom;
+
+    y = widgets::section(&mut c, t, f, y, l.pick(texts::ksu::ONLINE_PATCH));
+    y = ksu_online(&mut c, cx, y, &mut out);
+
+    if let Some(env) = &s.ksu_env
+        && matches!(env.boot, Ok(BootState::KernelSu { .. }))
+        && !s.ksu_working()
+    {
+        let restore_list = widgets::list(
+            &mut c,
+            t,
+            f,
+            y + gap,
+            &[Row::new(l.pick(texts::ksu::RESTORE_ACTION)).tint(t.pal.danger).trail(Trail::None)],
+        );
+        out.extend(hits(&restore_list.rows, &[Action::AskKsuRestore]));
+        y = restore_list.bottom;
+        if s.asking_delete {
+            y = widgets::footnote(&mut c, t, f, y, l.pick(texts::ksu::RESTORE_WARNING));
+            let (label, danger) = confirm_label(Confirm::KsuRestore, s);
+            let track = widgets::confirm(&mut c, t, f, y + t.m.dp(16.0), label, danger, s.confirm);
+            out.push(Hit { rect: track, action: Action::Confirm(Confirm::KsuRestore) });
+            y = track.y + track.h;
+        }
+    }
+
+    y = ksu_modules_section(&mut c, cx, y, &mut out);
+    Frame::new(t, fit(c, t, y), out, l.pick(texts::page::KERNELSU), top)
+}
+
+fn ksu_online(c: &mut Canvas, cx: &Ctx, y: f32, out: &mut Vec<Hit>) -> f32 {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let gap = t.m.card_gap;
+
+    if let Some(job) = s.ksu_job.as_ref().filter(|j| j.outcome.is_none()) {
+        let (heading, detail, share_val): (&str, String, Option<f32>) = match job.stage {
+            _ if job.waiting => waiting(l, None),
+            None => (l.pick(texts::installing::GETTING_READY), String::new(), None),
+            Some(KsuStage::Download { file_index, file_count, progress }) => {
+                let (_, d, p) = downloaded(l, progress, job.rate);
+                let label = texts::ksu::downloading_file(l, file_index, file_count);
+                let card_y = widgets::progress_card(c, t, f, y, &label, &d, p);
+                let stop = widgets::list(
+                    c,
+                    t,
+                    f,
+                    card_y + gap,
+                    &[Row::new(l.pick(if job.stopping { texts::common::STOPPING } else { texts::common::STOP })).trail(Trail::None)],
+                );
+                if !job.stopping {
+                    out.extend(hits(&stop.rows, &[Action::StopKsuJob]));
+                }
+                return stop.bottom;
+            }
+            Some(KsuStage::Patching) => (l.pick(texts::ksu::PATCHING), String::new(), None),
+            Some(KsuStage::Write { done, total }) => {
+                let part = share(done, total);
+                let partition = s
+                    .ksu_env
+                    .as_ref()
+                    .and_then(|e| e.partition.as_deref())
+                    .unwrap_or("init_boot");
+                let w_heading = texts::ksu::writing(l, partition);
+                let w_detail = texts::common::share_done(l, percent(part));
+                let card_y = widgets::progress_card(c, t, f, y, &w_heading, &w_detail, Some(part));
+                return widgets::footnote(c, t, f, card_y, l.pick(texts::skyward_update::KEEP_POWER));
+            }
+        };
+        let card_y = widgets::progress_card(c, t, f, y, heading, &detail, share_val);
+        return widgets::footnote(c, t, f, card_y, l.pick(texts::skyward_update::KEEP_POWER));
+    }
+
+    let mut y = y;
+    match s.ksu_job.as_ref().and_then(|j| j.outcome.as_ref()) {
+        Some(KsuEnd::Patched { channel, tag, partition }) => {
+            let detail = texts::ksu::patched_detail(l, channel.name(), tag, partition);
+            let done_row = widgets::list(c, t, f, y, &[standing(l.pick(texts::ksu::PATCHED_TITLE), GREEN, Icon::Shield, &detail)]);
+            let reboot = widgets::list(c, t, f, done_row.bottom + gap, &[Row::new(l.pick(texts::installed::REBOOT_TO_SYSTEM)).icon(ORANGE, Icon::Power)]);
+            out.extend(hits(&reboot.rows, &[Action::RebootTo(Target::System)]));
+            y = reboot.bottom + gap;
+        }
+        Some(KsuEnd::Restored { partition, from_backup }) => {
+            let detail = if *from_backup {
+                texts::ksu::restored_backup(l, partition)
+            } else {
+                texts::ksu::restored_unpatched(l, partition)
+            };
+            let done_row = widgets::list(c, t, f, y, &[standing(l.pick(texts::ksu::RESTORED_TITLE), GREEN, Icon::Shield, &detail)]);
+            let reboot = widgets::list(c, t, f, done_row.bottom + gap, &[Row::new(l.pick(texts::installed::REBOOT_TO_SYSTEM)).icon(ORANGE, Icon::Power)]);
+            out.extend(hits(&reboot.rows, &[Action::RebootTo(Target::System)]));
+            y = reboot.bottom + gap;
+        }
+        Some(KsuEnd::Stopped) => {
+            y = widgets::footnote(c, t, f, y, l.pick(texts::skyward_update::STOPPED));
+        }
+        Some(KsuEnd::LowCharge { level, charging }) => {
+            y = widgets::footnote(c, t, f, y, &fmt::low_charge(l, *level, *charging));
+        }
+        Some(KsuEnd::Download(why)) => {
+            y = widgets::footnote(c, t, f, y, &fmt::skyward_download_failure(l, why));
+        }
+        Some(KsuEnd::Failed(why)) => {
+            y = widgets::footnote(c, t, f, y, &texts::common::with_reason(l, l.pick(texts::ksu::FAILED_TITLE), why));
+        }
+        None => {}
+    }
+
+    let release = match &s.ksu_check {
+        KsuCheck::Asking => {
+            return widgets::list(c, t, f, y, &[Row::new(l.pick(texts::update::CHECKING)).trail(Trail::None)]).bottom;
+        }
+        KsuCheck::Answered(r) => r,
+        other => {
+            let mut row = Row::new(l.pick(texts::update::CHECK));
+            if !s.online() {
+                row = row.subtitle(l.pick(texts::update::WLAN_FIRST));
+            }
+            let check = widgets::list(c, t, f, y, &[row]);
+            out.extend(hits(&check.rows, &[Action::CheckKsu]));
+            return match other {
+                KsuCheck::Failed(why) => widgets::footnote(c, t, f, check.bottom, &fmt::unanswered(l, why)),
+                _ => check.bottom,
+            };
+        }
+    };
+
+    let (title, detail, color) = match (&release.lkm, &release.patcher, release.total_size()) {
+        (Some(_), Some(_), Some(total)) => (
+            texts::ksu::release_ready(l, release.channel.name(), &release.tag, fmt::file_size(total)),
+            l.pick(texts::ksu::PATCH_NOTE).to_string(),
+            GREEN,
+        ),
+        (None, _, _) => (
+            format!("{} {}", release.channel.name(), release.tag),
+            texts::ksu::no_lkm(l, &release.kmi),
+            ORANGE,
+        ),
+        (_, None, _) => (
+            format!("{} {}", release.channel.name(), release.tag),
+            l.pick(texts::ksu::NO_PATCHER).to_string(),
+            ORANGE,
+        ),
+        _ => (format!("{} {}", release.channel.name(), release.tag), String::new(), ORANGE),
+    };
+    let card = widgets::list(c, t, f, y, &[Row::new(&title).icon(color, Icon::Install).subtitle(&detail).trail(Trail::None)]);
+    out.extend(hits(&card.rows, &[Action::CheckKsu]));
+    y = card.bottom;
+
+    if matches!(s.ksu_env.as_ref().map(|e| &e.boot), Some(Ok(BootState::Magisk))) {
+        return widgets::footnote(c, t, f, y, l.pick(texts::ksu::MAGISK_REFUSAL));
+    }
+    if release.ready() && s.ksu_env.as_ref().is_some_and(|e| e.partition.is_some()) {
+        let (label, danger) = confirm_label(Confirm::KsuPatch, s);
+        let track = widgets::confirm(c, t, f, y + t.m.dp(16.0), label, danger, s.confirm);
+        out.push(Hit { rect: track, action: Action::Confirm(Confirm::KsuPatch) });
+        y = track.y + track.h;
+    }
+    y
+}
+
+fn ksu_modules_section(c: &mut Canvas, cx: &Ctx, y: f32, out: &mut Vec<Hit>) -> f32 {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let gap = t.m.card_gap;
+    let count = match &s.ksu_modules {
+        Some(Ok(mods)) => mods.len(),
+        _ => 0,
+    };
+    let heading = texts::ksu::modules_heading(l, count);
+    if !matches!(s.data, Data::Open | Data::Locked { .. }) {
+        let y = widgets::section(c, t, f, y, &heading);
+        let row = Row::new(l.pick(texts::page::DECRYPT))
+            .icon(BLUE, Icon::Lock)
+            .subtitle(l.pick(texts::ksu::MODULES_DECRYPT_NOTE));
+        let unlock = widgets::list(c, t, f, y, &[row]);
+        out.extend(hits(&unlock.rows, &[Action::Open(Screen::Decrypt)]));
+        return unlock.bottom;
+    }
+
+    let (mut y, refresh_rect) = widgets::section_action(c, t, f, y, &heading, l.pick(texts::ksu::MODULES_REFRESH));
+    out.push(Hit { rect: refresh_rect, action: Action::KsuRefreshModules });
+
+    if s.ksu_env.as_ref().is_some_and(|e| e.legacy_modules_img)
+        && s.ksu_modules.as_ref().is_some_and(|m| m.as_ref().is_ok_and(Vec::is_empty))
+    {
+        y = widgets::footnote(c, t, f, y - t.m.dp(6.0), l.pick(texts::ksu::LEGACY_MODULES_IMG)) + gap;
+    }
+
+    match &s.ksu_modules {
+        None => widgets::list(c, t, f, y, &[Row::new("...").trail(Trail::None)]).bottom,
+        Some(Err(why)) => {
+            let list = widgets::list(c, t, f, y, &[Row::new(l.pick(texts::common::UNREADABLE)).trail(Trail::None)]);
+            widgets::footnote(c, t, f, list.bottom, why)
+        }
+        Some(Ok(mods)) if mods.is_empty() => {
+            widgets::list(c, t, f, y, &[Row::new(l.pick(texts::ksu::MODULES_NONE)).trail(Trail::None)]).bottom
+        }
+        Some(Ok(mods)) => {
+            let subtitles: Vec<String> = mods
+                .iter()
+                .map(|m| match (m.version.is_empty(), m.author.is_empty()) {
+                    (false, false) => format!("{} · {}", m.version, m.author),
+                    (false, true) => m.version.clone(),
+                    (true, false) => m.author.clone(),
+                    (true, true) => m.id.clone(),
+                })
+                .collect();
+            let rows: Vec<Row> = mods
+                .iter()
+                .zip(&subtitles)
+                .map(|(m, sub)| {
+                    let status = if m.pending_remove {
+                        l.pick(texts::ksu::PENDING_REMOVE)
+                    } else if !m.enabled {
+                        l.pick(texts::ksu::DISABLED)
+                    } else if m.pending_update {
+                        l.pick(texts::ksu::PENDING_UPDATE)
+                    } else {
+                        l.pick(texts::ksu::ENABLED)
+                    };
+                    Row::new(&m.name).subtitle(sub).trail(Trail::Value(status))
+                })
+                .collect();
+            let list = widgets::list(c, t, f, y, &rows);
+            let opens: Vec<Action> = (0..mods.len()).map(Action::OpenKsuModule).collect();
+            out.extend(hits(&list.rows, &opens));
+            let disable_all = widgets::list(
+                c,
+                t,
+                f,
+                list.bottom + gap,
+                &[Row::new(l.pick(texts::ksu::DISABLE_ALL)).tint(t.pal.danger).trail(Trail::None)],
+            );
+            out.extend(hits(&disable_all.rows, &[Action::KsuDisableAllModules]));
+            disable_all.bottom
+        }
+    }
+}
+
+/// Details and controls (enable/disable switch and delete swipe) for one KernelSU module.
+pub fn ksu_module(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let top = t.m.content_top;
+    let gap = t.m.card_gap;
+    let module = s.ksu_module.as_deref().and_then(|id| {
+        s.ksu_modules
+            .as_ref()
+            .and_then(|res| res.as_ref().ok())
+            .and_then(|mods| mods.iter().find(|m| m.id == id))
+    });
+    let Some(m) = module else {
+        return Frame::new(t, fit(c, t, top), out, l.pick(texts::ksu::MODULE_TITLE), top);
+    };
+
+    let mut items = vec![(l.pick(texts::ksu::MODULE_ID), m.id.clone())];
+    if !m.version.is_empty() {
+        items.push((l.pick(texts::ksu::MODULE_VERSION), m.version.clone()));
+    }
+    if !m.author.is_empty() {
+        items.push((l.pick(texts::ksu::MODULE_AUTHOR), m.author.clone()));
+    }
+    if !m.description.is_empty() {
+        items.push((l.pick(texts::ksu::MODULE_DESCRIPTION), m.description.clone()));
+    }
+    let y = widgets::info_card(&mut c, t, f, top, &items);
+
+    let toggle = widgets::list(
+        &mut c,
+        t,
+        f,
+        y + gap,
+        &[Row::new(l.pick(texts::ksu::ENABLE_MODULE)).trail(Trail::Switch(m.enabled))],
+    );
+    out.extend(hits(&toggle.rows, &[Action::KsuToggleModule]));
+
+    let delete = widgets::list(
+        &mut c,
+        t,
+        f,
+        toggle.bottom + gap,
+        &[Row::new(l.pick(texts::ksu::DELETE_MODULE)).tint(t.pal.danger).trail(Trail::None)],
+    );
+    out.extend(hits(&delete.rows, &[Action::AskDelete]));
+    let mut bottom = delete.bottom;
+
+    if s.asking_delete {
+        let warn = texts::ksu::delete_module_warning(l, &m.name);
+        let y2 = widgets::footnote(&mut c, t, f, bottom, &warn);
+        let (label, danger) = confirm_label(Confirm::DeleteKsuModule, s);
+        let track = widgets::confirm(&mut c, t, f, y2 + t.m.dp(16.0), label, danger, s.confirm);
+        out.push(Hit { rect: track, action: Action::Confirm(Confirm::DeleteKsuModule) });
+        bottom = track.y + track.h;
+    }
+
+    Frame::new(t, fit(c, t, bottom), out, m.name.clone(), top)
 }
 
 /// Something the system asked of the recovery that it does not do: what

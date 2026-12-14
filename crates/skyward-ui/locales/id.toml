@@ -614,6 +614,7 @@ no_second_system = "Tidak ada sistem kedua"
 vibration = "Getaran tidak tersedia"
 brightness = "Kecerahan tidak dapat diubah"
 settings = "Tidak dapat membaca setelan"
+access_attempts = "Gagal menyimpan jumlah percobaan"
 details = "Tidak dapat membaca detail ponsel ini"
 why = "Sebabnya ada di log"
 

@@ -12,6 +12,8 @@ pub enum Missing {
     Brightness,
     /// The settings kept from the starts before.
     Settings,
+    /// The recovery lock could not persist the number of failed attempts.
+    AccessAttempts,
     /// The phone's details, but for what its configuration tells.
     Details,
 }

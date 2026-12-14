@@ -117,6 +117,7 @@ impl App {
 
     pub fn access_saved(&mut self, method: AccessMethod, now: u64) {
         self.stir(now);
+        self.came(Missing::AccessAttempts);
         self.set_access_method(Some(method));
         self.say(self.state.lang.pick(texts::common::DONE), now);
     }
@@ -159,7 +160,9 @@ mod tests {
         assert!(tap(&mut app, &f, &i, choices[0]).is_empty());
         assert_eq!(tap(&mut app, &f, &i, choices[2]), [Effect::ChangeAccess(AccessMethod::Password)]);
         assert_eq!(app.state.access_method, Some(AccessMethod::Off), "nothing has been saved yet");
+        app.started_without(Missing::AccessAttempts);
         app.access_saved(AccessMethod::Password, 0);
+        assert!(!app.state.missing.contains(&Missing::AccessAttempts));
         app.sleep(1);
         app.wake(2);
         assert_eq!(app.screen(), Screen::RecoveryLock);

@@ -624,6 +624,7 @@ no_second_system = "Aucun second système"
 vibration = "Vibration indisponible"
 brightness = "Luminosité non réglable"
 settings = "Paramètres non lus"
+access_attempts = "Échecs de déverrouillage non enregistrés"
 details = "Informations de ce téléphone non lues"
 why = "Le journal en indique la raison"
 

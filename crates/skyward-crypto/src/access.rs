@@ -83,8 +83,9 @@ impl Lock {
     }
 
     /// The caller observes delay_ms before taking an answer. Charge the
-    /// try before doing the expensive work, so a restart cannot undo it.
-    pub fn verify(&mut self, code: &str, save: impl Fn(&Self) -> Result<()>) -> Result<bool> {
+    /// try before doing the expensive work, so a restart cannot undo a
+    /// persisted attempt. The caller decides how to handle write errors.
+    pub fn verify(&mut self, code: &str, mut save: impl FnMut(&Self) -> Result<()>) -> Result<bool> {
         let Record::V1 { kind, salt, verifier, ref mut failures } = self.0 else {
             anyhow::bail!("no recovery lock to verify");
         };

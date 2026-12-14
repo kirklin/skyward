@@ -614,6 +614,7 @@ no_second_system = "セカンドシステムなし"
 vibration = "バイブレーションは使用できません"
 brightness = "明るさを変更できません"
 settings = "設定を読み取れませんでした"
+access_attempts = "認証の失敗回数を保存できません"
 details = "このデバイスの情報を読み取れませんでした"
 why = "原因はログに記録されています"
 

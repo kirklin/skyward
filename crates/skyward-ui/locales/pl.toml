@@ -629,6 +629,7 @@ no_second_system = "Brak drugiego systemu"
 vibration = "Wibracje są niedostępne"
 brightness = "Nie można zmienić jasności"
 settings = "Nie odczytano ustawień"
+access_attempts = "Nie zapisano liczby nieudanych prób"
 details = "Nie odczytano informacji o tym telefonie"
 why = "Powód podaje log"
 

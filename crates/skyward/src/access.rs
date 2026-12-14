@@ -70,8 +70,8 @@ fn keys(kind: Kind) -> Keys {
 /// metadata partition. Only a read failure gets this treatment.
 pub fn startup(record: Result<Lock>, prompt: impl FnOnce(Lock) -> Result<Outcome>) -> Result<Outcome> {
     match record {
-        Err(_) => Ok(Outcome::Granted(None)),
-        Ok(lock) if lock.kind().is_none() => Ok(Outcome::Granted(Some(AccessMethod::Off))),
+        Err(_) => Ok(Outcome::Granted { method: None, unsaved_attempts: false }),
+        Ok(lock) if lock.kind().is_none() => Ok(Outcome::Granted { method: Some(AccessMethod::Off), unsaved_attempts: false }),
         Ok(lock) => prompt(lock),
     }
 }
@@ -84,11 +84,19 @@ pub enum Reply {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
-    /// None means the lock could not be read. Keep it distinct from Off.
-    Granted(Option<AccessMethod>),
+    Granted {
+        /// None means the lock could not be read. Keep it distinct from Off.
+        method: Option<AccessMethod>,
+        unsaved_attempts: bool,
+    },
     RestartRequested,
     Cancelled,
     Saved,
+}
+
+fn cannot_write(error: &anyhow::Error) -> bool {
+    matches!(error.downcast_ref::<std::io::Error>().map(|e| e.kind()),
+        Some(ErrorKind::ReadOnlyFilesystem | ErrorKind::PermissionDenied | ErrorKind::StorageFull | ErrorKind::QuotaExceeded))
 }
 
 pub fn run(
@@ -97,6 +105,23 @@ pub fn run(
     mut ask: impl FnMut(Prompt, Keys, bool, u64) -> Result<Reply>,
     save: impl Fn(&Lock) -> Result<()>,
 ) -> Result<Outcome> {
+    // A readable lock must still be checked when /metadata cannot be
+    // written. Only startup can keep the counter in memory. Settings
+    // must be able to write before changing or removing a credential.
+    let mut unsaved_attempts = false;
+    let mut count = |record: &Lock| {
+        if unsaved_attempts {
+            return Ok(());
+        }
+        if let Err(e) = save(record) {
+            if change.is_some() || !cannot_write(&e) {
+                return Err(e);
+            }
+            unsaved_attempts = true;
+            let _ = skyward_sys::kmsg(&format!("recovery lock: keeping attempts in memory: {e:#}"));
+        }
+        Ok(())
+    };
     if let Some(kind) = lock.kind() {
         let prompt = if change.is_none() { Prompt::Start } else { Prompt::Current };
         let mut wrong = false;
@@ -106,14 +131,14 @@ pub fn run(
                 Reply::RestartRequested if change.is_none() => return Ok(Outcome::RestartRequested),
                 _ => return Ok(Outcome::Cancelled),
             };
-            if lock.verify(&answer.0, &save)? {
+            if lock.verify(&answer.0, &mut count)? {
                 break;
             }
             wrong = true;
         }
     }
     let kind = match change {
-        None => return Ok(Outcome::Granted(Some(method(&lock)))),
+        None => return Ok(Outcome::Granted { method: Some(method(&lock)), unsaved_attempts }),
         Some(AccessMethod::Off) => {
             save(&Lock::off())?;
             return Ok(Outcome::Saved);
@@ -224,7 +249,7 @@ mod tests {
     #[test]
     fn first_start_needs_no_input_or_write() -> Result<()> {
         assert_eq!(method(&Lock::off()), AccessMethod::Off);
-        assert_eq!(startup(Ok(Lock::off()), |_| panic!())?, Outcome::Granted(Some(AccessMethod::Off)));
+        assert_eq!(startup(Ok(Lock::off()), |_| panic!())?, Outcome::Granted { method: Some(AccessMethod::Off), unsaved_attempts: false });
         Ok(())
     }
 
@@ -261,7 +286,7 @@ mod tests {
         assert_eq!(run(lock, None, |prompt, keys, _, _| {
             assert_eq!((prompt, keys), (Prompt::Start, Keys::Letters));
             Ok(answer(attempts.next().unwrap()))
-        }, save)?, Outcome::Granted(Some(AccessMethod::Password)));
+        }, save)?, Outcome::Granted { method: Some(AccessMethod::Password), unsaved_attempts: false });
         assert!(attempts.next().is_none());
         Ok(())
     }
@@ -286,12 +311,63 @@ mod tests {
     }
 
     #[test]
+    fn a_read_only_lock_still_checks_the_answer_and_counts_each_try() -> Result<()> {
+        let mut lock = Lock::new(Kind::Pin, "0012")?;
+        // Four earlier failures were already on disk when it became read-only.
+        for _ in 0..4 {
+            assert!(!lock.verify("0", |_| Ok(()))?);
+        }
+        let mut steps = [(false, 0, "0013"), (true, 30_000, "0"), (true, 60_000, "0012")].into_iter();
+        let outcome = run(lock, None, |prompt, _, wrong, delay| {
+            let (failed, wait, code) = steps.next().unwrap();
+            assert_eq!((prompt, wrong, delay), (Prompt::Start, failed, wait));
+            Ok(answer(code))
+        }, |_| Err(std::io::Error::from(ErrorKind::ReadOnlyFilesystem)).context("make /metadata writable"))?;
+        assert!(steps.next().is_none());
+        assert_eq!(outcome, Outcome::Granted { method: Some(AccessMethod::Pin), unsaved_attempts: true });
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_counter_reset_does_not_undo_a_correct_startup_answer() -> Result<()> {
+        let lock = Lock::new(Kind::Pattern, "1236")?;
+        let original = lock.text()?;
+        let text = RefCell::new(original.clone());
+        let outcome = run(lock, None, |_, _, _, _| Ok(answer("1236")), |record| {
+            let next = record.text()?;
+            if next == original {
+                return Err(std::io::Error::from(ErrorKind::StorageFull).into());
+            }
+            text.replace(next);
+            Ok(())
+        })?;
+        assert_eq!(outcome, Outcome::Granted { method: Some(AccessMethod::Pattern), unsaved_attempts: true });
+        assert_ne!(*text.borrow(), original);
+        assert_eq!(method(&Lock::read(&text.borrow())?), AccessMethod::Pattern);
+        Ok(())
+    }
+
+    #[test]
+    fn settings_never_report_a_change_on_read_only_storage() -> Result<()> {
+        let text = Lock::new(Kind::Password, "Ab 12!")?.text()?;
+        for change in [AccessMethod::Off, AccessMethod::Pin] {
+            let lock = Lock::read(&text)?;
+            let error = run(lock, Some(change), |prompt, _, _, _| {
+                assert_eq!(prompt, Prompt::Current);
+                Ok(answer("Ab 12!"))
+            }, |_| Err(std::io::Error::from(ErrorKind::ReadOnlyFilesystem).into())).unwrap_err();
+            assert_eq!(error.downcast_ref::<std::io::Error>().unwrap().kind(), ErrorKind::ReadOnlyFilesystem);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn a_read_error_allows_repair_but_a_verification_error_does_not() -> Result<()> {
-        assert_eq!(startup(Err(anyhow::anyhow!("mount")), |_| panic!())?, Outcome::Granted(None));
+        assert_eq!(startup(Err(anyhow::anyhow!("mount")), |_| panic!())?, Outcome::Granted { method: None, unsaved_attempts: false });
         let lock = Lock::new(Kind::Pin, "0012")?;
         let text = lock.text()?;
         assert!(startup(Ok(lock), |lock| {
-            run(lock, None, |_, _, _, _| Ok(answer("0012")), |_| anyhow::bail!("read only"))
+            run(lock, None, |_, _, _, _| Ok(answer("0012")), |_| anyhow::bail!("unexpected error"))
         }).is_err());
         for (reply, outcome) in [
             (Reply::Cancelled, Outcome::Cancelled),
@@ -325,7 +401,7 @@ mod tests {
         let folder = tempfile::tempdir()?;
         let file = folder.path().join("access.json");
         fs::write(&file, "broken")?;
-        assert_eq!(startup(read(&file), |_| panic!())?, Outcome::Granted(None));
+        assert_eq!(startup(read(&file), |_| panic!())?, Outcome::Granted { method: None, unsaved_attempts: false });
         assert_eq!(fs::read_to_string(&file)?, "broken");
         Ok(())
     }

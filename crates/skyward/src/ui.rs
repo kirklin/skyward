@@ -1508,6 +1508,9 @@ impl<'a> Pages<'a> {
         };
         app.take_settings(kept.held(), named);
         app.set_access_method(granted.method);
+        if granted.unsaved_attempts {
+            missing.push(Missing::AccessAttempts);
+        }
         for what in missing {
             app.started_without(what);
         }

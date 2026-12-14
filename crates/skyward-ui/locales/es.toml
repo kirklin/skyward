@@ -624,6 +624,7 @@ no_second_system = "Sin segundo sistema"
 vibration = "Vibración no disponible"
 brightness = "No se puede cambiar el brillo"
 settings = "No se leyeron los ajustes"
+access_attempts = "No se guardaron los intentos fallidos"
 details = "No se leyeron los datos de este teléfono"
 why = "El registro indica el motivo"
 

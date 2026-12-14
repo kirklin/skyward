@@ -11,6 +11,7 @@ use skyward_ui::settings::Settings;
 pub struct Granted {
     pub(super) settings: Kept,
     pub(super) method: Option<AccessMethod>,
+    pub(super) unsaved_attempts: bool,
 }
 
 /// A restarted recovery can inherit a live port. Close it before reading
@@ -48,9 +49,9 @@ pub fn guard(cfg: &DeviceConfig, font: &Path, mono: &Path) -> Result<Option<Gran
         };
         panel.run(lock, None)
     })?;
-    let Outcome::Granted(method) = outcome else { return Ok(None) };
+    let Outcome::Granted { method, unsaved_attempts } = outcome else { return Ok(None) };
     skyward_sys::usb::set_adb(kept.adb());
-    Ok(Some(Granted { settings: kept, method }))
+    Ok(Some(Granted { settings: kept, method, unsaved_attempts }))
 }
 
 impl Pages<'_> {

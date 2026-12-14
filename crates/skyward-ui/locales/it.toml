@@ -624,6 +624,7 @@ no_second_system = "Nessun secondo sistema"
 vibration = "Vibrazione non disponibile"
 brightness = "Impossibile modificare la luminosità"
 settings = "Impostazioni non lette"
+access_attempts = "Tentativi falliti non salvati"
 details = "Dati di questo telefono non letti"
 why = "Il log indica il motivo"
 

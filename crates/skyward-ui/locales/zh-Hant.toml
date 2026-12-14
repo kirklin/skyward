@@ -614,6 +614,7 @@ no_second_system = "未安裝第二系統"
 vibration = "震動無法使用"
 brightness = "無法調整亮度"
 settings = "未能讀取設定"
+access_attempts = "無法儲存密碼錯誤次數"
 details = "未能讀取本機資訊"
 why = "原因見記錄"
 

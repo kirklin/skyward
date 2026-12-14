@@ -619,6 +619,7 @@ no_second_system = "İkinci sistem yok"
 vibration = "Titreşim kullanılamıyor"
 brightness = "Parlaklık değiştirilemiyor"
 settings = "Ayarlar okunamadı"
+access_attempts = "Hatalı deneme sayısı kaydedilemedi"
 details = "Bu telefonun bilgileri okunamadı"
 why = "Nedeni günlükte yazıyor"
 

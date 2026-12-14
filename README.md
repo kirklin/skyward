@@ -45,7 +45,13 @@ prompt.** Android still requires its own screen lock to open encrypted files.
 With a readable, enabled lock, Skyward waits for verification before
 enabling USB services according to Settings and handling system requests.
 Five failures start a 30-second delay. Further failures double it up to
-eight minutes. Restarting repeats the delay.
+eight minutes. Restarting repeats the delay for the last saved count.
+
+If the lock can be read but storage is read-only, full or denies writes,
+you still need the correct credential. Skyward counts attempts in memory
+for this session and warns you on the home page. After a restart, only
+the count on disk applies. Changing or disabling the lock requires a
+successful write.
 
 The prompt shows the battery and current slot when available. Restarting
 into recovery preserves pending requests. Pending work such as an update

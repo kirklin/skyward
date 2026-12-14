@@ -269,6 +269,7 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
             Missing::Vibration => said::VIBRATION,
             Missing::Brightness => said::BRIGHTNESS,
             Missing::Settings => said::SETTINGS,
+            Missing::AccessAttempts => said::ACCESS_ATTEMPTS,
             Missing::Details => said::DETAILS,
         });
         rows.push(Row::new(title).icon(ORANGE, Icon::Log).subtitle(l.pick(said::WHY)).trail(Trail::Arrow));

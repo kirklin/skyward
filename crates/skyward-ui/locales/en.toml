@@ -709,6 +709,7 @@ no_second_system = "No second system"
 vibration = "Vibration isn't available"
 brightness = "Brightness can't be changed"
 settings = "Settings weren't read"
+access_attempts = "Couldn't save lock attempts"
 details = "This phone's details weren't read"
 why = "The log says why"
 

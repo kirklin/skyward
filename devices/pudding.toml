@@ -17,7 +17,23 @@ sources = ["vendor_boot", "vendor_dlkm", "vendor", "system_dlkm"]
 # The touchscreen comes from two makers: Synaptics TouchComm and Novatek's
 # NT38773, both behind Xiaomi's touch layer. The phone's own modules.load
 # lists both drivers, and only the one whose controller is fitted finds it.
-load = ["synaptics_tcm2", "nt38773_touch"]
+# The secure element: ST's ST54L, the part its NFC controller is in, whose
+# stm_st54se_gpio makes the node the element's own service opens, and
+# whose stm_nfc_i2c brings the other half of that part up, as the phone's
+# own init loads both. The element is what the keys of a data partition
+# bound to the weaver come from, so these are loaded before the services
+# start: the element's service looks for its chip once.
+load = ["synaptics_tcm2", "nt38773_touch", "stm_st54se_gpio", "stm_nfc_i2c"]
+
+# The secure element's node, which its driver makes root's alone: the
+# element's service runs as system, as
+# /vendor/etc/init/android.hardware.secure_element-service.qti.rc has it,
+# and opens the node as that user.
+[[owners]]
+user = "system"
+group = "system"
+mode = 0o660
+paths = ["/dev/st54spi_gpio"]
 
 # As on the 17 Ultra, the controller comes back from its reset sending raw
 # frames for /odm/lib64/libtouchreport.so, which a recovery runs none of;

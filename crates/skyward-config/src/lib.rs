@@ -763,6 +763,16 @@ mod tests {
     }
 
     #[test]
+    fn pudding_loads_its_st54_secure_element_and_hands_over_its_node() {
+        let cfg = DeviceConfig::parse(include_str!("../../../devices/pudding.toml")).unwrap();
+        assert_eq!(cfg.modules.load, ["synaptics_tcm2", "nt38773_touch", "stm_st54se_gpio", "stm_nfc_i2c"]);
+        assert_eq!(
+            cfg.owners,
+            [Owners { user: "system".into(), group: "system".into(), mode: 0o660, paths: vec!["/dev/st54spi_gpio".into()] }]
+        );
+    }
+
+    #[test]
     fn parses_nezha() {
         let cfg = DeviceConfig::parse(include_str!("../../../devices/nezha.toml")).unwrap();
         assert_eq!(cfg.device.codename, "nezha");

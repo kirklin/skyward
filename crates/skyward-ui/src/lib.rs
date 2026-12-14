@@ -1,3 +1,10 @@
+pub mod aod;
+pub mod avatar;
+pub mod emoji;
+pub mod pinyin;
+pub mod progress;
+pub mod record;
+pub mod wallpaper;
 pub mod app;
 pub mod canvas;
 pub mod charge;

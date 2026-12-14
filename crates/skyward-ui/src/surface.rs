@@ -477,6 +477,45 @@ pub mod kms {
         Off,
     }
 
+    /// A primary plane showing one vertical strip of the framebuffer, with the
+    /// properties needed to detach it when the display goes off and reattach
+    /// it when the display comes back on.
+    struct Plane {
+        handle: plane::Handle,
+        fb: property::Handle,
+        crtc: property::Handle,
+        src_x: property::Handle,
+        src_y: property::Handle,
+        src_w: property::Handle,
+        src_h: property::Handle,
+        crtc_x: property::Handle,
+        crtc_y: property::Handle,
+        crtc_w: property::Handle,
+        crtc_h: property::Handle,
+        x: u32,
+        w: u32,
+    }
+
+    impl Plane {
+        fn attach(&self, req: &mut atomic::AtomicModeReq, crtc: drm::control::crtc::Handle, fb: framebuffer::Handle, h: u32) {
+            req.add_property(self.handle, self.fb, property::Value::Framebuffer(Some(fb)));
+            req.add_property(self.handle, self.crtc, property::Value::CRTC(Some(crtc)));
+            req.add_property(self.handle, self.src_x, property::Value::UnsignedRange((self.x as u64) << 16));
+            req.add_property(self.handle, self.src_y, property::Value::UnsignedRange(0));
+            req.add_property(self.handle, self.src_w, property::Value::UnsignedRange((self.w as u64) << 16));
+            req.add_property(self.handle, self.src_h, property::Value::UnsignedRange((h as u64) << 16));
+            req.add_property(self.handle, self.crtc_x, property::Value::SignedRange(self.x as i64));
+            req.add_property(self.handle, self.crtc_y, property::Value::SignedRange(0));
+            req.add_property(self.handle, self.crtc_w, property::Value::UnsignedRange(self.w as u64));
+            req.add_property(self.handle, self.crtc_h, property::Value::UnsignedRange(h as u64));
+        }
+
+        fn detach(&self, req: &mut atomic::AtomicModeReq) {
+            req.add_property(self.handle, self.fb, property::Value::Framebuffer(None));
+            req.add_property(self.handle, self.crtc, property::Value::CRTC(None));
+        }
+    }
+
     pub struct KmsSurface {
         card: Card,
         bufs: [Buf; 3],
@@ -484,9 +523,8 @@ pub mod kms {
         back: usize,
         /// A frame was committed whose flip has not come yet.
         flipping: bool,
-        /// The planes showing the buffer, one per layer mixer, with their
-        /// FB_ID properties.
-        planes: Vec<(plane::Handle, property::Handle)>,
+        /// The planes showing the buffer, one per layer mixer.
+        planes: Vec<Plane>,
         /// The CRTC driving the panel, with its ACTIVE and MODE_ID
         /// properties.
         crtc: drm::control::crtc::Handle,
@@ -692,26 +730,30 @@ pub mod kms {
             let strip = w / layout.mixers;
             let mut planes = Vec::new();
             for (i, (plane, _, props, _)) in candidates.iter().enumerate() {
-                let x = strip * i as u32;
-                let fb_prop = props.handle("FB_ID")?;
-                req.add_property(*plane, fb_prop, property::Value::Framebuffer(Some(bufs[0].fb)));
-                req.add_property(*plane, props.handle("CRTC_ID")?, property::Value::CRTC(Some(crtc)));
-                req.add_property(*plane, props.handle("SRC_X")?, property::Value::UnsignedRange((x as u64) << 16));
-                req.add_property(*plane, props.handle("SRC_Y")?, property::Value::UnsignedRange(0));
-                req.add_property(*plane, props.handle("SRC_W")?, property::Value::UnsignedRange((strip as u64) << 16));
-                req.add_property(*plane, props.handle("SRC_H")?, property::Value::UnsignedRange((h as u64) << 16));
-                req.add_property(*plane, props.handle("CRTC_X")?, property::Value::SignedRange(x as i64));
-                req.add_property(*plane, props.handle("CRTC_Y")?, property::Value::SignedRange(0));
-                req.add_property(*plane, props.handle("CRTC_W")?, property::Value::UnsignedRange(strip as u64));
-                req.add_property(*plane, props.handle("CRTC_H")?, property::Value::UnsignedRange(h as u64));
-                planes.push((*plane, fb_prop));
+                let p = Plane {
+                    handle: *plane,
+                    fb: props.handle("FB_ID")?,
+                    crtc: props.handle("CRTC_ID")?,
+                    src_x: props.handle("SRC_X")?,
+                    src_y: props.handle("SRC_Y")?,
+                    src_w: props.handle("SRC_W")?,
+                    src_h: props.handle("SRC_H")?,
+                    crtc_x: props.handle("CRTC_X")?,
+                    crtc_y: props.handle("CRTC_Y")?,
+                    crtc_w: props.handle("CRTC_W")?,
+                    crtc_h: props.handle("CRTC_H")?,
+                    x: strip * i as u32,
+                    w: strip,
+                };
+                p.attach(&mut req, crtc, bufs[0].fb, h);
+                planes.push(p);
             }
             // The panel comes up in its preferred mode, then switches to the
             // fastest, as `to_fastest` says why.
             commit(&card, req, AtomicCommitFlags::ALLOW_MODESET).context("set the panel mode")?;
             let fastest = (mode.vrefresh() != preferred.vrefresh()).then_some(blob);
 
-            let ids: Vec<u32> = planes.iter().map(|p| u32::from(p.0)).collect();
+            let ids: Vec<u32> = planes.iter().map(|p| u32::from(p.handle)).collect();
             let summary = format!(
                 "{:?} connector {} mode {:?} {w}x{h} {} Hz, crtc {}, planes {ids:?} {:?}{}",
                 conn.interface(),
@@ -796,6 +838,14 @@ pub mod kms {
             self.settle()?;
             let mut req = atomic::AtomicModeReq::new();
             req.add_property(self.crtc, self.active, property::Value::Boolean(false));
+            // Detach the planes while the CRTC is off, as Android's compositor
+            // does. Qualcomm's display driver only marks a plane's SSPP state
+            // fully dirty on wake when its CRTC or framebuffer transitions from
+            // empty; leaving planes attached across a power collapse causes the
+            // SSPPs not to be reprogrammed when the display comes back on.
+            for plane in &self.planes {
+                plane.detach(&mut req);
+            }
             // Qualcomm's display driver sends no event for a commit that
             // turns its CRTC off, so this one is made to return once it is
             // done.
@@ -877,8 +927,12 @@ pub mod kms {
                 }
             }
             let mut req = atomic::AtomicModeReq::new();
-            for &(plane, fb_prop) in &self.planes {
-                req.add_property(plane, fb_prop, property::Value::Framebuffer(Some(buf.fb)));
+            for plane in &self.planes {
+                if self.power == Power::Off {
+                    plane.attach(&mut req, self.crtc, buf.fb, self.h);
+                } else {
+                    req.add_property(plane.handle, plane.fb, property::Value::Framebuffer(Some(buf.fb)));
+                }
             }
             let mut flags = AtomicCommitFlags::NONBLOCK | AtomicCommitFlags::PAGE_FLIP_EVENT;
             if self.power != Power::On {

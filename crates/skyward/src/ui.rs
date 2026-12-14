@@ -1143,16 +1143,30 @@ fn read_slots() -> Result<skyward_vab::BootSlots, String> {
 /// Have the bootloader start `slot` next and give what the boot control
 /// holds of the slots then, unless an update is in flight: it set the
 /// slot it needs itself.
-fn set_slot(slot: skyward_vab::Slot) -> Result<skyward_vab::BootSlots, String> {
+fn set_slot(slot: skyward_vab::Slot, madrid: bool) -> Result<skyward_vab::BootSlots, String> {
     let set = || -> Result<skyward_vab::BootSlots> {
         let state = skyward_vab::snapshot_state()?;
         ensure!(state == skyward_vab::SnapshotState::None, "an update is in flight ({state:?}), and it set the slot it needs");
-        // The second system starts only from the slot its boot set was put
-        // in, and the installed system's goes back there first.
-        skyward_systems::install::ensure_installed()?;
+        // A madrid recovery returns only by explicit selection of a known good A.
+        // Never install a second system's boot set on this route.
+        if !madrid {
+            skyward_systems::install::ensure_installed()?;
+        }
         let (binder, hardware) = (skyward_binder::driver::Binder::open()?, skyward_binder::driver::Binder::hardware()?);
         let control = skyward_vab::boot::BootControl::open(&binder, &hardware)?;
+        if madrid {
+            let before = control.slots()?;
+            let running = skyward_vab::current_slot()?.context("unknown running slot")?;
+            ensure!(crate::madrid::can_return(running.suffix(), slot.suffix(), before.bootable[0], before.successful[0]),
+                    "madrid can only return from B to a bootable, successful A");
+            if before.active == slot {
+                return Ok(before);
+            }
+        }
         control.set_active(slot)?;
+        if madrid {
+            ensure!(control.active()? == slot, "could not confirm the next boot slot");
+        }
         skyward_sys::kmsg(&format!("slot {} starts next", slot.letter()))?;
         control.slots()
     };
@@ -1285,6 +1299,7 @@ struct Pages<'a> {
     unread: Untaken,
     fonts: Fonts,
     surface: KmsSurface,
+    rear: Option<crate::madrid_rear::Rear>,
     /// The frame last drawn.
     screen: Canvas,
     inputs: Inputs,
@@ -1425,7 +1440,12 @@ impl<'a> Pages<'a> {
             skyward_info::DeviceInfo::of_config(cfg, battery)
         });
         let fonts = Fonts::load(font, 0, mono)?;
-        let mut surface = KmsSurface::open("/dev/dri/card0")?;
+        let madrid = cfg.device.codename == "madrid";
+        let mut surface = if madrid {
+            KmsSurface::open_madrid_front("/dev/dri/card0")?
+        } else {
+            KmsSurface::open("/dev/dri/card0")?
+        };
         let (w, h) = surface.size();
         // A touch controller that follows the panel wakes as the panel goes
         // from rest to running, and at no other time. The recovery service
@@ -1439,7 +1459,8 @@ impl<'a> Pages<'a> {
             surface.settle()?;
         }
         eprintln!("display {}", surface.describe());
-        let inputs = Inputs::open(w, h, cfg.touch.writes.clone())?;
+        let inputs = Inputs::open(w, h, cfg.touch.writes.clone(), madrid)?;
+        let rear = if madrid { crate::madrid_rear::Rear::open(&surface) } else { None };
         let started = Instant::now();
         let control = Control::open()?;
         let haptics = match cfg.haptics.as_ref().map(Haptics::open).transpose() {
@@ -1497,7 +1518,9 @@ impl<'a> Pages<'a> {
                 None
             }
         };
-        app.take_settings(kept.held(), named);
+        // The recovery slot on madrid has no usable system locale. An
+        // explicitly saved language still takes precedence in take_settings.
+        app.take_settings(kept.held(), recovery_language(madrid, named));
         for what in missing {
             app.started_without(what);
         }
@@ -1571,6 +1594,10 @@ impl<'a> Pages<'a> {
         let by_name = Path::new(skyward_block::BY_NAME);
         let both = |base: &str| -> Result<bool> { Ok(by_name.join(format!("{base}_a")).try_exists()? && by_name.join(format!("{base}_b")).try_exists()?) };
         app.state.recovery_partitions = both("recovery")?;
+        if cfg.device.codename == "madrid" && info.slot == Some(skyward_vab::Slot::B)
+            && !app.state.recovery_partitions && both("vendor_boot")? {
+            app.state.madrid_from_a = Some(false);
+        }
         app.state.dual_boot = app.state.recovery_partitions && both("boot")? && both("init_boot")?;
         // The second system's work; the systems are read at once, for the home
         // page to name the one that starts, once a switch cut off before is
@@ -1604,6 +1631,7 @@ impl<'a> Pages<'a> {
             unread,
             fonts,
             surface,
+            rear,
             screen,
             inputs,
             started,
@@ -1810,7 +1838,7 @@ impl<'a> Pages<'a> {
         let now = monotonic_ms();
         if self.leave_at.is_some_and(|at| now >= at) {
             self.leave_at = None;
-            power(self.leave)?;
+            self.leave_checked(self.leave, now)?;
         }
         if !self.touch_known && self.started.elapsed() >= TOUCH_WAIT {
             self.touch_known = true;
@@ -2000,6 +2028,14 @@ impl<'a> Pages<'a> {
             // display processor feeding it stop drawing power.
             self.surface.turn_off()?;
             self.rested_at = None;
+        }
+        if let Some(rear) = &mut self.rear {
+            let battery = self.info.battery.as_ref().map(|b| (b.level, b.charging()));
+            if let Err(e) = rear.update(&mut self.surface, panel.is_some(), &self.shown_clock, battery, &self.fonts) {
+                eprintln!("madrid: disabling rear status: {e:#}");
+                rear.stop();
+                self.rear = None;
+            }
         }
         Ok((panel.is_some(), shown))
     }
@@ -2203,7 +2239,7 @@ impl Pages<'_> {
                     if again {
                         bcb::write(&self.misc, &bcb::Bcb { command: "boot-rescue".into(), args: Vec::new() })?;
                     }
-                    power(target)?;
+                    self.leave_checked(target, now)?;
                 }
             }
         }
@@ -2457,7 +2493,7 @@ impl Pages<'_> {
                     }
                     self.switch_asked = false;
                     self.switched = true;
-                    power(Target::System)?;
+                    self.leave_checked(Target::System, now)?;
                 }
                 systems::Event::Failed(why) => {
                     skyward_sys::kmsg(&format!("work on the systems failed: {why}"))?;
@@ -2836,6 +2872,21 @@ impl Pages<'_> {
         self.carry_out(effects, monotonic_ms())
     }
 
+    // The test slot has no logical system. Do not silently select a slot
+    // or start Android when the boot HAL cannot confirm A.
+    fn leave_checked(&mut self, target: Target, now: u64) -> Result<()> {
+        if self.cfg.device.codename == "madrid" && matches!(target, Target::System) {
+            let ready = read_slots().is_ok_and(|slots| {
+                crate::madrid::system_ready(slots.active.suffix(), slots.bootable[0])
+            });
+            if !ready {
+                self.app.report("Select bootable slot A before restarting Android", now);
+                return Ok(());
+            }
+        }
+        power(target)
+    }
+
     /// Do what a page asks for, and give what the pages ask for in answer
     /// to it.
     fn effect(&mut self, fx: Effect, now: u64) -> Result<Vec<Effect>> {
@@ -2845,7 +2896,7 @@ impl Pages<'_> {
             // still kept in misc asked.
             Effect::Reboot(target) => {
                 self.done_with_request()?;
-                power(target)?
+                self.leave_checked(target, now)?
             }
             Effect::Dismiss => self.done_with_request()?,
             Effect::FactoryReset { keep, systems } => self.reset(keep, systems, now)?,
@@ -2895,7 +2946,7 @@ impl Pages<'_> {
             Effect::Cancel => self.cancel_install(now)?,
             Effect::ReadMounts => self.app.set_mounts(self.mounts()),
             Effect::ReadSlots => self.app.set_boot_slots(read_slots()),
-            Effect::SetSlot(slot) => self.app.slot_switched(set_slot(slot), now),
+            Effect::SetSlot(slot) => self.app.slot_switched(set_slot(slot, self.cfg.device.codename == "madrid"), now),
             Effect::ReadSystems => self.systems()?.send(systems::Task::Read),
             // An install still under way may yet write the boot
             // partitions; a switch waits for it.
@@ -2941,7 +2992,7 @@ impl Pages<'_> {
             // Partitions that cannot be read are the page's to say.
             Effect::ReadFilesystems => self.app.set_filesystems(read_filesystems().map_err(|e| format!("{e:#}"))),
             Effect::Filesystem { name, action } => self.filesystem(&name, action, now)?,
-            Effect::Backup { parts, place, compress, verify, name, note } => self.back_up(parts, place, compress, verify, (name, note), now)?,
+            Effect::Backup { from_a, parts, place, compress, verify, name, note } => self.back_up((from_a, parts), place, compress, verify, (name, note), now)?,
             Effect::Restore { place, name, parts } => self.restore(place, &name, parts, now)?,
             Effect::FindBackups { storage, usb } => find_backups(&mut self.app, storage, usb, now),
             Effect::DeleteBackup { place, name } => {
@@ -3344,7 +3395,7 @@ impl Pages<'_> {
     /// Back the parts chosen up into `place`, the backup called and noted
     /// as `called` gives its name and note. An install still stopping may
     /// yet write; a backup waits for it.
-    fn back_up(&mut self, parts: [bool; 5], place: Place, compress: bool, verify: bool, called: (Option<String>, Option<String>), now: u64) -> Result<()> {
+    fn back_up(&mut self, selection: (bool, [bool; 5]), place: Place, compress: bool, verify: bool, called: (Option<String>, Option<String>), now: u64) -> Result<()> {
         ensure!(self.backuper.is_none(), "a backup or restore is under way already");
         if self.installer.is_some() {
             self.app.report(self.app.state.lang.pick(INSTALL_UNFINISHED), now);
@@ -3361,7 +3412,9 @@ impl Pages<'_> {
         };
         let made = unix_now()?;
         let (name, note) = called;
+        let (from_a, parts) = selection;
         let task = backup::BackupTask {
+            from_a,
             parts,
             stamp: skyward_ui::fmt::stamp(made, self.app.state.zone()),
             name,
@@ -3373,8 +3426,9 @@ impl Pages<'_> {
             remount: (place == Place::UsbDrive).then(|| PathBuf::from(USB_DRIVE)),
             made,
             device: self.cfg.device.codename.clone(),
-            system: self.info.os_version.clone(),
-            android: self.info.android.clone(),
+            // B's build properties would mislabel an A backup.
+            system: if from_a { None } else { self.info.os_version.clone() },
+            android: if from_a { None } else { self.info.android.clone() },
             efs: self.cfg.backup.efs.clone(),
             skipped: self.cfg.backup.data_skipped.clone(),
         };
@@ -3505,10 +3559,22 @@ impl Pages<'_> {
     }
 }
 
+fn recovery_language(madrid: bool, named: Option<Lang>) -> Option<Lang> {
+    if madrid { Some(Lang::En) } else { named }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use skyward_ui::app::LOGS;
+
+    #[test]
+    fn madrid_english_default() {
+        assert_eq!(recovery_language(true, None), Some(Lang::En));
+        assert_eq!(recovery_language(true, Some(Lang::Hans)), Some(Lang::En));
+        assert_eq!(recovery_language(false, Some(Lang::Hans)), Some(Lang::Hans));
+        assert_eq!(recovery_language(false, None), None);
+    }
 
     /// The names of what `folder` holds, in their order.
     fn names_in(folder: &Path) -> Vec<String> {

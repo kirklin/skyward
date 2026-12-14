@@ -311,6 +311,7 @@ pub enum Action {
     /// Tick or untick a part of the backup, by its place in
     /// [`BACKUP_PARTS`].
     BackupPart(usize),
+    MadridSourceA,
     /// Send the backup to this place.
     BackupTo(Place),
     /// Open a backup found, by its place in the list, to restore it.
@@ -665,7 +666,7 @@ pub enum Effect {
     /// it where they were typed, telling how it goes with
     /// [`App::backup_started`], [`App::backup_plan`], [`App::backup_at`]
     /// and [`App::backup_ended`].
-    Backup { parts: [bool; 5], place: Place, compress: bool, verify: bool, name: Option<String>, note: Option<String> },
+    Backup { from_a: bool, parts: [bool; 5], place: Place, compress: bool, verify: bool, name: Option<String>, note: Option<String> },
     /// Restore the parts ticked of the backup in the folder `name` of
     /// `place`, telling how it goes as a backup does.
     Restore { place: Place, name: String, parts: [bool; 5] },

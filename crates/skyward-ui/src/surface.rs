@@ -478,6 +478,7 @@ pub mod kms {
     }
 
     pub struct KmsSurface {
+        rear: bool,
         card: Card,
         bufs: [Buf; 3],
         /// The buffer the next frame goes into.
@@ -516,13 +517,32 @@ pub mod kms {
 
     impl KmsSurface {
         pub fn open(path: &str) -> Result<Self> {
-            let card = open_card(path)?;
+            Self::open_panel(open_card(path)?, None, None)
+        }
+
+        pub fn open_madrid_front(path: &str) -> Result<Self> {
+            Self::open_panel(open_card(path)?, Some((1, (1208, 2624))), None)
+        }
+
+        pub fn open_madrid_rear(&self) -> Result<Self> {
+            // A second open would not share the DRM master.
+            Self::open_panel(Card(self.card.0.try_clone()?), Some((2, (596, 976))), Some(self.crtc))
+        }
+
+        fn open_panel(card: Card, target: Option<(u32, (u16, u16))>, reserved: Option<drm::control::crtc::Handle>) -> Result<Self> {
+            let rear = reserved.is_some();
             let res = card.resource_handles().context("read KMS resources")?;
 
             let mut panel = None;
             for &h in res.connectors() {
                 let info = card.get_connector(h, true).context("read connector")?;
                 if is_panel(info.interface()) && info.state() == connector::State::Connected {
+                    if let Some((id, size)) = target
+                        && (info.interface() != connector::Interface::DSI || info.interface_id() != id
+                            || !info.modes().iter().any(|m| m.size() == size && m.mode_type().contains(ModeTypeFlags::PREFERRED)))
+                    {
+                        continue;
+                    }
                     panel = Some(info);
                     break;
                 }
@@ -551,13 +571,20 @@ pub mod kms {
                 Some(e) => card.get_encoder(e).context("read encoder")?.crtc(),
                 None => None,
             };
-            let crtc = match current {
+            let mut busy = Vec::new();
+            if target.is_some() {
+                for &other in res.connectors().iter().filter(|&&h| h != conn.handle()) {
+                    busy.push(Props::read(&card, other)?.value("CRTC_ID")?);
+                }
+            }
+            let available = |c: drm::control::crtc::Handle| Some(c) != reserved && !busy.contains(&u64::from(u32::from(c)));
+            let crtc = match current.filter(|&c| available(c)) {
                 Some(c) => c,
                 None => {
                     let mut found = None;
                     for &e in conn.encoders() {
                         let enc = card.get_encoder(e).context("read encoder")?;
-                        if let Some(&c) = res.filter_crtcs(enc.possible_crtcs()).first() {
+                        if let Some(c) = res.filter_crtcs(enc.possible_crtcs()).into_iter().find(|&c| available(c)) {
                             found = Some(c);
                             break;
                         }
@@ -599,6 +626,9 @@ pub mod kms {
                 if on_crtc {
                     attached.push(p);
                 }
+                if target.is_some() && info.crtc().is_some() && !on_crtc {
+                    continue;
+                }
                 if props.value("type")? == PlaneType::Primary as u64 && res.filter_crtcs(info.possible_crtcs()).contains(&crtc) {
                     candidates.push((p, info.formats().to_vec(), props, on_crtc));
                 }
@@ -639,6 +669,9 @@ pub mod kms {
             for &other in res.connectors().iter().filter(|&&c| c != conn.handle()) {
                 let props = Props::read(&card, other)?;
                 if props.value("CRTC_ID")? == crtc_id {
+                    if rear {
+                        return Err(anyhow!("rear CRTC is in use"));
+                    }
                     req.add_property(other, props.handle("CRTC_ID")?, property::Value::CRTC(None));
                 }
             }
@@ -708,8 +741,12 @@ pub mod kms {
             }
             // The panel comes up in its preferred mode, then switches to the
             // fastest, as `to_fastest` says why.
-            commit(&card, req, AtomicCommitFlags::ALLOW_MODESET).context("set the panel mode")?;
-            let fastest = (mode.vrefresh() != preferred.vrefresh()).then_some(blob);
+            if rear {
+                card.atomic_commit(AtomicCommitFlags::ALLOW_MODESET, req).context("set rear mode")?;
+            } else {
+                commit(&card, req, AtomicCommitFlags::ALLOW_MODESET).context("set the panel mode")?;
+            }
+            let fastest = (!rear && mode.vrefresh() != preferred.vrefresh()).then_some(blob);
 
             let ids: Vec<u32> = planes.iter().map(|p| u32::from(p.0)).collect();
             let summary = format!(
@@ -729,6 +766,7 @@ pub mod kms {
             };
             let conn = conn.handle();
             let s = KmsSurface {
+                rear,
                 card,
                 bufs,
                 back: 1,
@@ -897,12 +935,15 @@ pub mod kms {
                 flags |= AtomicCommitFlags::ALLOW_MODESET;
             }
             self.settle()?;
+            if self.rear {
+                flags.remove(AtomicCommitFlags::NONBLOCK | AtomicCommitFlags::PAGE_FLIP_EVENT);
+            }
             self.card.atomic_commit(flags, req).context(if self.power == Power::On { "flip" } else { "turn the display on" })?;
             if self.power == Power::Off {
                 self.slow = self.fastest.is_some();
             }
             self.power = Power::On;
-            self.flipping = true;
+            self.flipping = !self.rear;
             self.back = (self.back + 1) % self.bufs.len();
             Ok(())
         }

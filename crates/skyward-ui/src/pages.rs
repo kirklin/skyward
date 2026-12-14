@@ -131,6 +131,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::HomeSectionView => home_section_view(cx),
         Screen::KernelSu => kernel_su(cx),
         Screen::Magisk => magisk(cx),
+        Screen::Record => record(cx),
         // 页面还没接上：给一个空页，别让整个 render 崩。
         _ => Frame::new(cx.t, crate::canvas::Canvas::new(1, 1), Vec::new(), "", 0.0),
     }
@@ -4980,6 +4981,88 @@ pub fn magisk(cx: &Ctx) -> Frame {
         )
     };
     Frame::new(t, c.crop_height(fitted(t, bottom)), out, l.pick3(["Magisk", "Magisk", "Magisk"]), t.m.content_top)
+}
+
+/// 录屏：这一段写在哪、录了多久，下面一条开始或停止。
+pub fn record(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    // 这一页比一屏长一点：底下那句说明以前被屏幕边缘切掉半行，现在按内容裁、
+    // 能滚到底（2026-11-21）。
+    let mut c = long_page(cx);
+    let top = t.m.content_top;
+    let y = widgets::section_first(&mut c, t, f, top, l.pick3(["这一段", "這一段", "This take"]));
+    let state = match (s.record.on, s.record.paused) {
+        (true, true) => l.pick3(["已暂停", "已暫停", "Paused"]),
+        (true, false) => l.pick3(["正在录制", "正在錄影", "Recording"]),
+        _ => l.pick3(["没有在录", "沒有在錄", "Not recording"]),
+    };
+    let length = if s.record.on { s.record.elapsed.clone() } else { "—".to_string() };
+    let file = if s.record.file.is_empty() { l.pick3(["还没有录过", "還沒有錄過", "None yet"]).to_string() } else { s.record.file.clone() };
+    let spec = if s.record.spec.is_empty() { "—".to_string() } else { s.record.spec.clone() };
+    let rows = [
+        (l.pick3(["状态", "狀態", "State"]), state.to_string()),
+        (l.pick3(["已录", "已錄", "Length"]), length),
+        (l.pick3(["文件", "檔案", "File"]), file),
+        (l.pick3(["规格", "規格", "Specs"]), spec),
+    ];
+    let y = widgets::info_card(&mut c, t, f, y, &rows);
+
+    // 录成什么样：三条各点一下换一档。正在录的时候不让改 —— 画面大小一变，
+    // 编码线程与已经写出去的文件头都得重来。容器只有 MP4，没得选。
+    let y = widgets::section(&mut c, t, f, y, l.pick3(["录成什么样", "錄成什麼樣", "How it records"]));
+    let panel = (t.m.w, t.m.h);
+    let scale_names = [l.pick3(["原画", "原畫", "Full"]), l.pick3(["高清", "高清", "Sharp"]), l.pick3(["标准", "標準", "Std"]), l.pick3(["流畅", "流暢", "Smooth"])];
+    let quality_names = [l.pick3(["高", "高", "High"]), l.pick3(["中", "中", "Mid"]), l.pick3(["低", "低", "Low"])];
+    let chosen = crate::record::Settings::of(panel, s.record.scale, s.record.quality, s.record.fps);
+    let per_minute = chosen.per_frame() as f64 * chosen.fps as f64 * 60.0 / 1e6;
+    // 右边只写档位名，尺寸与码率在副标题里 —— 以前两边都把「600×1304」写了一遍，
+    // 副标题换到两行时还和右边的值撞在一起（2026-11-30 真机）。
+    let values = [
+        scale_names[s.record.scale.min(3)].to_string(),
+        quality_names[s.record.quality.min(2)].to_string(),
+        format!("{:.0} fps", crate::record::RATES[s.record.fps.min(3)]),
+    ];
+    let sized = format!("{}×{} · 每分钟约 {per_minute:.0} MB", chosen.width, chosen.height);
+    let locked = l.pick3(["正在录制，停下这一段才能改", "正在錄影，停下這一段才能改", "Recording: stop this take to change it"]);
+    let rows = [
+        Row::new(l.pick3(["分辨率", "解析度", "Size"]))
+            .icon(BLUE, Icon::Record)
+            .subtitle(if s.record.on { locked } else { sized.as_str() })
+            .trail(Trail::Value(values[0].as_str())),
+        Row::new(l.pick3(["画质", "畫質", "Quality"]))
+            .icon(ORANGE, Icon::Record)
+            .subtitle(if s.record.on { locked } else { l.pick3(["画质越高越清楚，文件也越大", "畫質越高越清楚，檔案也越大", "Higher quality is sharper and bigger"]) })
+            .trail(Trail::Value(values[1].as_str())),
+        Row::new(l.pick3(["帧率", "幀率", "Frame rate"]))
+            .icon(GREEN, Icon::Record)
+            .subtitle(if s.record.on { locked } else { l.pick3(["画面不动也照样出帧；编码跟不上就少几帧，时长不变", "畫面不動也照樣出幀；編碼跟不上就少幾幀，時長不變", "Held at this rate even when nothing moves; if the encoder falls behind, fewer frames but the same length"]) })
+            .trail(Trail::Value(values[2].as_str())),
+        Row::new(l.pick3(["容器", "容器", "Container"]))
+            .icon(PURPLE, Icon::Record)
+            .subtitle(l.pick3([
+                "只有 MP4：里面是 H.264，相册、ffmpeg、VLC 都放得开",
+                "只有 MP4：裡面是 H.264，相簿、ffmpeg、VLC 都放得開",
+                "MP4 only, carrying H.264; galleries, ffmpeg and VLC all open it",
+            ]))
+            .trail(Trail::Value(crate::record::Container::ONLY.short())),
+    ];
+    let list = widgets::list(&mut c, t, f, y, &rows);
+    let mut out = hits(&list.rows, &[
+        Action::RecordSetting(RecordSetting::Scale),
+        Action::RecordSetting(RecordSetting::Quality),
+        Action::RecordSetting(RecordSetting::Fps),
+    ]);
+
+    let doing = if s.record.on { l.pick3(["停止录制", "停止錄影", "Stop recording"]) } else { l.pick3(["开始录制", "開始錄影", "Start recording"]) };
+    let rows = [Row::new(doing).icon(RED, Icon::Record).trail(Trail::None)];
+    let list = widgets::list(&mut c, t, f, list.bottom + t.m.dp(10.0), &rows);
+    out.extend(hits(&list.rows, &[Action::Record]));
+    let bottom = widgets::footnote(&mut c, t, f, list.bottom, l.pick3([
+        "录好的文件在内部存储的 DCIM/Screenrecords，边录边写：断电最多丢最后一秒。容器只有 MP4，里面是 H.264 Baseline —— 相册、ffmpeg、VLC 都直接能放，拖动也不糊。以前装的是 MJPEG，相册一律说文件损坏，因为系统把 mp4v 当 MPEG-4 去解，解不出来。MP4 的索引写在文件末尾，录制中途断电那份打不开。录的时候那枚胶囊可以拖到任意位置：点左边的红点是暂停或继续，点右边的方块是结束这一段。",
+        "錄好的檔案在內部儲存的 DCIM/Screenrecords，邊錄邊寫：斷電最多丟最後一秒。容器只有 MP4，裡面是 H.264 Baseline —— 相簿、ffmpeg、VLC 都直接能放，拖動也不糊。以前裝的是 MJPEG，相簿一律說檔案損壞，因為系統把 mp4v 當 MPEG-4 去解，解不出來。MP4 的索引寫在檔案末尾，錄影中途斷電那份打不開。錄的時候那枚膠囊可以拖到任意位置：點左邊的紅點是暫停或繼續，點右邊的方塊是結束這一段。",
+        "Takes go to DCIM/Screenrecords on internal storage and are written as they are recorded: a power cut loses the last second at most. MP4 is the only container and it carries H.264 Baseline, which galleries, ffmpeg and VLC all decode, and which seeks cleanly. Earlier builds carried MJPEG, which every gallery called a broken file: the system maps the mp4v sample entry to MPEG-4 and the decoder chokes on the first JPEG. An MP4 keeps its index at the end, so a take cut off by a power loss will not open. Drag the pill anywhere while it runs; tap its dot to pause or carry on, tap its square to end the take.",
+    ]));
+    Frame::new(t, fit(c, t, bottom), out, l.pick3(["录屏", "錄影", "Screen recording"]), top)
 }
 
 #[cfg(test)]

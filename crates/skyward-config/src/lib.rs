@@ -344,9 +344,16 @@ impl Default for Modules {
 }
 
 /// The touchscreen, on phones whose touch controller is to be told
-/// something before a recovery can read touches from it.
+/// something before a recovery can read touches from it, or whose touch
+/// axes are rotated relative to the display's scanout orientation.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct Touch {
+    /// Clockwise rotation in degrees (0, 90, 180 or 270) applied to raw
+    /// touch coordinates to match the display's scanout orientation, such as
+    /// 270 for a tablet whose panel scans out in landscape while its touch
+    /// controller reports in portrait.
+    #[serde(default)]
+    pub rotation: u16,
     /// What is written once the touchscreen's input device has appeared,
     /// each value to its file: the driver makes that device as the last
     /// step of starting the controller.
@@ -533,6 +540,11 @@ impl DeviceConfig {
 
     pub fn parse(text: &str) -> Result<Self> {
         let cfg: DeviceConfig = toml::from_str(text).context("parse device config")?;
+        ensure!(
+            matches!(cfg.touch.rotation, 0 | 90 | 180 | 270),
+            "[touch] rotation: {} is not 0, 90, 180 or 270",
+            cfg.touch.rotation
+        );
         for log in &cfg.wipe.logs {
             let path = Path::new(log);
             let plain = path.components().all(|c| matches!(c, std::path::Component::RootDir | std::path::Component::Normal(_)));
@@ -791,6 +803,20 @@ mod tests {
         assert_eq!(cfg.backup.efs, ["modemst1", "modemst2", "fsg", "fsc", "persist"]);
         assert!(cfg.backup.data_skipped.contains(&"vendor/goodix".to_string()));
         assert!(cfg.wipe.logs.contains(&"/data/vendor/bsplog".to_string()));
+    }
+
+    #[test]
+    fn parses_erhai_and_validates_touch_rotation() {
+        let cfg = DeviceConfig::parse(include_str!("../../../devices/erhai.toml")).unwrap();
+        assert_eq!(cfg.device.codename, "OP615EL1");
+        assert_eq!(cfg.device.brand, "OnePlus");
+        assert_eq!(cfg.device.model, "OnePlus Pad 2 Pro");
+        assert_eq!((cfg.display.width, cfg.display.height, cfg.display.density), (3392, 2400, 420));
+        assert_eq!(cfg.touch.rotation, 270);
+        for ok in [0, 90, 180, 270] {
+            assert!(DeviceConfig::parse(&format!("[device]\ncodename = \"x\"\n[touch]\nrotation = {ok}\n")).is_ok());
+        }
+        assert!(DeviceConfig::parse("[device]\ncodename = \"x\"\n[touch]\nrotation = 45\n").is_err());
     }
 
     #[test]

@@ -73,12 +73,35 @@ impl Face {
         if let Some(ink) = self.known.borrow().glyphs.get(&key) {
             return ink.clone();
         }
+        // Rasterize with 2 spare columns on each side: ab_glyph_rasterizer's
+        // draw_line_scalar can write to x = -1 on negative floor rounding,
+        // which wraps into the previous row's rightmost column and fills the
+        // rest of the glyph's bounding box with stray coverage.
+        const SPARE: u32 = 2;
         let at = ab_glyph::point(qx as f32 / SUBPIXELS, qy as f32 / SUBPIXELS);
-        let ink = self.font.outline_glyph(id.with_scale_and_position(scale, at)).map(|og| {
-            let b = og.px_bounds();
+        let scale_factor = self.font.as_scaled(scale).scale_factor();
+        let ink = self.font.outline(id).map(|outline| {
+            let b = outline.px_bounds(scale_factor, at);
             let (w, h) = (b.width() as u32, b.height() as u32);
+            let mut raster = ab_glyph_rasterizer::Rasterizer::new((w + 2 * SPARE) as usize, h as usize);
+            let h_factor = scale_factor.horizontal;
+            let v_factor = -scale_factor.vertical;
+            let ox = at.x - b.min.x + SPARE as f32;
+            let oy = at.y - b.min.y;
+            let map = |&ab_glyph::Point { x, y }| ab_glyph_rasterizer::point(x * h_factor + ox, y * v_factor + oy);
+            for curve in &outline.curves {
+                match curve {
+                    ab_glyph::OutlineCurve::Line(p0, p1) => raster.draw_line(map(p0), map(p1)),
+                    ab_glyph::OutlineCurve::Quad(p0, p1, p2) => raster.draw_quad(map(p0), map(p1), map(p2)),
+                    ab_glyph::OutlineCurve::Cubic(p0, p1, p2, p3) => raster.draw_cubic(map(p0), map(p1), map(p2), map(p3)),
+                }
+            }
             let mut cov = vec![0u8; (w * h) as usize];
-            og.draw(|gx, gy, c| cov[(gy * w + gx) as usize] = (c.clamp(0.0, 1.0) * 255.0).round() as u8);
+            raster.for_each_pixel_2d(|gx, gy, c| {
+                if gx >= SPARE && gx < SPARE + w {
+                    cov[(gy * w + (gx - SPARE)) as usize] = (c.clamp(0.0, 1.0) * 255.0).round() as u8;
+                }
+            });
             Rc::new(Ink { x: b.min.x as i32, y: b.min.y as i32, w, h, cov })
         });
         let mut known = self.known.borrow_mut();
@@ -346,5 +369,22 @@ mod tests {
         let (top, bottom) = f.heading.line(em);
         assert!((ink_bottom - ink_top - 47.0).abs() <= 2.0, "ink {ink_top}..{ink_bottom}");
         assert!((bottom - top - 69.0).abs() <= 2.0, "line {top}..{bottom}");
+    }
+
+    #[test]
+    fn padded_rasterizer_prevents_cross_row_underflow_fill_on_display_y() {
+        let f = bundled();
+        let scale = f.display.scale(99.2);
+        let (id, _) = f.display.glyph('y', scale);
+        let baseline_sum: u64 = f.display.ink_of(id, scale, 0, 0).unwrap().cov.iter().map(|&c| u64::from(c)).sum();
+        for qx in 0..4u8 {
+            let ink = f.display.ink_of(id, scale, qx, 0).unwrap();
+            let sum: u64 = ink.cov.iter().map(|&c| u64::from(c)).sum();
+            // Without horizontal padding, qx=2 underflows into the previous
+            // row and fills the whole bounding box with translucent ink.
+            assert_eq!(ink.cov[(ink.h as usize - 1) * ink.w as usize + ink.w as usize - 1], 0, "qx={qx} bottom-right corner must stay clear");
+            let diff = sum.abs_diff(baseline_sum);
+            assert!(diff * 10 < baseline_sum, "qx={qx} total ink {sum} diverged from qx=0 ink {baseline_sum}");
+        }
     }
 }

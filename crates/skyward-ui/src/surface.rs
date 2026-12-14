@@ -724,7 +724,11 @@ pub mod kms {
             );
             let spr = spr.map(|(id, setup, _)| (id, setup));
             let lp = match conn_props.get("LP") {
-                Ok((id, _)) => Some((id, enum_value(&card, id, "ON")?, enum_value(&card, id, "LP2")?)),
+                Ok((id, _)) => Some((
+                    id,
+                    enum_value(&card, id, "ON")?,
+                    enum_value(&card, id, "LP1").or_else(|_| enum_value(&card, id, "LP2"))?,
+                )),
                 Err(_) => None,
             };
             let conn = conn.handle();
@@ -876,30 +880,50 @@ pub mod kms {
                     }
                 }
             }
-            let mut req = atomic::AtomicModeReq::new();
-            for &(plane, fb_prop) in &self.planes {
-                req.add_property(plane, fb_prop, property::Value::Framebuffer(Some(buf.fb)));
-            }
+            let fb = buf.fb;
+            self.settle()?;
+            let build_req = |with_preferred_mode: bool| {
+                let mut req = atomic::AtomicModeReq::new();
+                for &(plane, fb_prop) in &self.planes {
+                    req.add_property(plane, fb_prop, property::Value::Framebuffer(Some(fb)));
+                }
+                if self.power != Power::On {
+                    // The panel runs again, and coming on from off it would
+                    // otherwise rest again as it last did.
+                    if let Some((id, run, _)) = self.lp {
+                        req.add_property(self.conn, id, property::Value::UnsignedRange(run));
+                    }
+                }
+                if self.power == Power::Off {
+                    req.add_property(self.crtc, self.active, property::Value::Boolean(true));
+                    if with_preferred_mode {
+                        req.add_property(self.crtc, self.mode_id, self.preferred);
+                    }
+                    if let Some((id, setup)) = self.spr {
+                        req.add_property(self.crtc, id, setup);
+                    }
+                }
+                req
+            };
             let mut flags = AtomicCommitFlags::NONBLOCK | AtomicCommitFlags::PAGE_FLIP_EVENT;
-            if self.power != Power::On {
-                // The panel runs again, and coming on from off it would
-                // otherwise rest again as it last did.
-                if let Some((id, run, _)) = self.lp {
-                    req.add_property(self.conn, id, property::Value::UnsignedRange(run));
-                }
-            }
             if self.power == Power::Off {
-                req.add_property(self.crtc, self.active, property::Value::Boolean(true));
-                req.add_property(self.crtc, self.mode_id, self.preferred);
-                if let Some((id, setup)) = self.spr {
-                    req.add_property(self.crtc, id, setup);
-                }
                 flags |= AtomicCommitFlags::ALLOW_MODESET;
             }
-            self.settle()?;
-            self.card.atomic_commit(flags, req).context(if self.power == Power::On { "flip" } else { "turn the display on" })?;
-            if self.power == Power::Off {
-                self.slow = self.fastest.is_some();
+            let mut woke_slow = self.power == Power::Off && self.fastest.is_some();
+            if let Err(err) = self.card.atomic_commit(flags, build_req(true)) {
+                // Qualcomm's video-mode DSI bridge (dsi_bridge_mode_fixup)
+                // refuses a seamless mode change in the same commit as
+                // ACTIVE 0 -> 1 ("seamless upon active changed", EINVAL).
+                // Retry waking the CRTC while keeping its current mode.
+                if self.power == Power::Off && err.raw_os_error() == Some(libc::EINVAL) {
+                    self.card.atomic_commit(flags, build_req(false)).context("turn the display on")?;
+                    woke_slow = false;
+                } else {
+                    return Err(err).context(if self.power == Power::On { "flip" } else { "turn the display on" });
+                }
+            }
+            if woke_slow {
+                self.slow = true;
             }
             self.power = Power::On;
             self.flipping = true;

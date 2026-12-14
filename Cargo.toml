@@ -32,7 +32,12 @@ members = [
 ]
 
 [workspace.package]
-version = "0.6.1"
+# 版本：基于上游 kirklin/skyward v0.6.1，加上本 fork 的移植与改版。
+# 用 -popsicle.N 而不是直接占用上游的 0.6.1 或另起 0.7.0：
+# 一是上游已有 v0.6.1 这个 tag，同名不同 commit 会让 git fetch upstream --tags 冲突；
+# 二是 -popsicle.N 在 semver 里低于同号的正式版，装了本版的人不会被上游同号版本判定成「有新版」。
+# 每发一版把 N 加一；上游升到 0.6.2 时这里跟成 0.6.2-popsicle.1。
+version = "0.6.1-popsicle.1"
 edition = "2024"
 license = "AGPL-3.0-or-later"
 

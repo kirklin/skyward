@@ -5,7 +5,11 @@ use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
 
 /// Where GitHub answers which release of Skyward is the newest.
-pub const LATEST: &str = "https://api.github.com/repos/kirklin/skyward/releases/latest";
+///
+/// 本 fork（popsicle 改版）的更新源指向自己的仓库：装的是这一版，就只该
+/// 拿这里的发行版来比自己。指回上游 kirklin/skyward 的话，上游一发新版
+/// 就会被判成「有新版」，点下去下到的是上游原版，本仓库的全部改动被一次覆盖。
+pub const LATEST: &str = "https://api.github.com/repos/Ff428/skyward-popsicle/releases/latest";
 
 /// The version of GitHub's API the answer is read as.
 const API_VERSION: &str = "2022-11-28";

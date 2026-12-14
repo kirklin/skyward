@@ -1,3 +1,4 @@
+pub mod remoteproc;
 use anyhow::{anyhow, bail, Context, Result};
 use std::fs::{File, OpenOptions};
 use std::io::Write;

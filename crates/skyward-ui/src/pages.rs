@@ -132,6 +132,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::KernelSu => kernel_su(cx),
         Screen::Magisk => magisk(cx),
         Screen::Record => record(cx),
+        Screen::Root => root(cx),
         // 页面还没接上：给一个空页，别让整个 render 崩。
         _ => Frame::new(cx.t, crate::canvas::Canvas::new(1, 1), Vec::new(), "", 0.0),
     }
@@ -5063,6 +5064,51 @@ pub fn record(cx: &Ctx) -> Frame {
         "Takes go to DCIM/Screenrecords on internal storage and are written as they are recorded: a power cut loses the last second at most. MP4 is the only container and it carries H.264 Baseline, which galleries, ffmpeg and VLC all decode, and which seeks cleanly. Earlier builds carried MJPEG, which every gallery called a broken file: the system maps the mp4v sample entry to MPEG-4 and the decoder chokes on the first JPEG. An MP4 keeps its index at the end, so a take cut off by a power loss will not open. Drag the pill anywhere while it runs; tap its dot to pause or carry on, tap its square to end the take.",
     ]));
     Frame::new(t, fit(c, t, bottom), out, l.pick3(["录屏", "錄影", "Screen recording"]), top)
+}
+
+/// Root 自己的页：KernelSU 与 Magisk 各一行看现状，下面两张卡直接在线写入。
+pub fn root(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let mut y = t.m.content_top;
+
+    let (kernel_su, magisk) = (kernel_su_saying(&s), magisk_saying(&s));
+    let rows = [
+        Row::new("KernelSU").icon(BLUE, Icon::Shield).trail(Trail::Value(&kernel_su)),
+        Row::new("Magisk").icon(PURPLE, Icon::Layers).trail(Trail::Value(&magisk)),
+        Row::new(l.pick3(["模块管理", "模組管理", "Modules"])).icon(GREEN, Icon::Layers),
+    ];
+    let opens = [Action::Open(Screen::KernelSu), Action::Open(Screen::Magisk), Action::Open(Screen::Modules)];
+    let first = widgets::list(&mut c, t, f, y, &rows);
+    out.extend(hits(&first.rows, &opens));
+    y = first.bottom + t.m.card_gap;
+
+    y = widgets::section(&mut c, t, f, y, l.pick3(["在线安装", "線上安裝", "Install online"]));
+    let (ks_label, mg_label) = (
+        tr!(l, "滑动以在线写入 KernelSU", "滑動以線上寫入 KernelSU", "Slide to write KernelSU online"),
+        tr!(l, "滑动以在线写入 Magisk", "滑動以線上寫入 Magisk", "Slide to write Magisk online"),
+    );
+    let (ks_progress, ks_text) = write_state(s.kernel_su_job.as_ref(), s.root_bytes, l, &ks_label);
+    let (mg_progress, mg_text) = write_state(s.magisk_job.as_ref(), s.root_bytes, l, &mg_label);
+    for (label, progress, which) in [(ks_text, ks_progress, Confirm::KernelSu), (mg_text, mg_progress, Confirm::Magisk)] {
+        let track = widgets::confirm(&mut c, t, f, y, &label, false, progress);
+        out.push(Hit { rect: track, action: Action::Confirm(which) });
+        y = track.y + track.h + t.m.card_gap;
+    }
+
+    let note = widgets::footnote(
+        &mut c,
+        t,
+        f,
+        y,
+        l.pick3([
+            "素材在线取：ksud、对应 KMI 的模块与管理器 APK 都从 GitHub 下载；写之前先把原厂 boot 备份到 Skyward/root。只写入当前槽。",
+            "素材線上取：ksud、對應 KMI 的模組與管理器 APK 都從 GitHub 下載；寫之前先把原廠 boot 備份到 Skyward/root。只寫入目前槽。",
+            "Payloads come from GitHub: ksud, the matching KMI module and the manager APK. The stock boot image is backed up to Skyward/root before anything is written. Only the current slot is written.",
+        ]),
+    );
+    Frame::new(t, c.crop_height(fitted(t, note)), out, l.pick3(["Root 管理", "Root 管理", "Root"]), t.m.content_top)
 }
 
 #[cfg(test)]

@@ -14,7 +14,13 @@ pub fn source_dir(source: &str) -> Result<PathBuf> {
         "vendor_boot" => "/lib/modules",
         "vendor_dlkm" => "/vendor_dlkm/lib/modules",
         "vendor" => "/vendor/lib/modules",
-        "system_dlkm" => "/system_dlkm/flatten/lib/modules",
+        "system_dlkm" => {
+            if Path::new("/system_dlkm/flatten/lib/modules").is_dir() {
+                "/system_dlkm/flatten/lib/modules"
+            } else {
+                "/system_dlkm/lib/modules"
+            }
+        }
         _ => bail!("unknown module source {source:?}"),
     }))
 }
@@ -35,6 +41,7 @@ pub fn load(dirs: &[PathBuf], names: &[String]) -> Result<Vec<PathBuf>> {
         for m in graph.load_order(std::slice::from_ref(&file)) {
             let path = graph
                 .resolve_path(&m)
+                .or_else(|| dirs.iter().find_map(|d| resolve_in(d, &m)))
                 .ok_or_else(|| anyhow!("{m} is listed in {}/modules.dep but missing", dir.display()))?;
             insmod(&path, "")?;
             loaded.push(path);
@@ -112,12 +119,16 @@ impl ModuleGraph {
     }
 
     pub fn resolve_path(&self, module: &str) -> Option<PathBuf> {
-        let direct = self.base.join(module);
-        if direct.exists() {
-            return Some(direct);
-        }
-        find_file(&self.base, module)
+        resolve_in(&self.base, module)
     }
+}
+
+fn resolve_in(base: &Path, module: &str) -> Option<PathBuf> {
+    let direct = base.join(module);
+    if direct.exists() {
+        return Some(direct);
+    }
+    find_file(base, module)
 }
 
 fn find_file(dir: &Path, name: &str) -> Option<PathBuf> {

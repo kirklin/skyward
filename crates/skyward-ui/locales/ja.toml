@@ -700,6 +700,7 @@ free_of = "空き {free} / 合計 {total}"
 total_unmounted = "合計 {total} · data パーティション未マウント"
 
 [access]
+reboot_blocked = "システムを再起動する前に Recovery のロックを解除してください。"
 title = "Recovery ロック"
 none = "なし"
 pin = "PIN"

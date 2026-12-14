@@ -715,6 +715,7 @@ free_of = "Свободно {free} из {total}"
 total_unmounted = "Всего {total} · раздел data не смонтирован"
 
 [access]
+reboot_blocked = "Перед перезагрузкой в систему разблокируйте рекавери."
 title = "Блокировка рекавери"
 none = "Нет"
 pin = "ПИН-код"

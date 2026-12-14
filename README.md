@@ -39,6 +39,11 @@ change the credential. Changing methods or turning protection off also
 requires the current credential. The recovery lock is independent of Android's
 screen lock. Turning the screen off leaves an unlocked session open.
 
+The lock screen shows the battery level and current slot when available.
+You can reboot to the system or recovery from here. A pending request such
+as an update or wipe requires unlocking before restarting into the system.
+Rebooting into recovery preserves the request and asks for the lock again.
+
 When protection is on, Skyward asks at startup before enabling USB services
 or handling system requests, including unattended updates and wipes. Five failed attempts
 start a 30-second delay. Further failures double it up to eight minutes.

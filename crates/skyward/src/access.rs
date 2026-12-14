@@ -3,10 +3,36 @@
 
 use anyhow::{Context, Result, ensure};
 use skyward_crypto::access::{Kind, Lock};
-use skyward_ui::app::{AccessMethod, Answer, Keys, Prompt};
+use skyward_sys::{Power, bcb};
+use skyward_ui::app::{AccessMethod, Answer, Keys, Prompt, Target};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
+
+/// A plain request to enter recovery would bring the user straight
+/// back here. Only retire that request on an explicit system restart.
+/// Pending work belongs to the authenticated recovery, including when
+/// rebooting back into it. Never select another slot here.
+pub fn prepare_restart(target: Target, misc: &Path) -> Result<Option<Power>> {
+    match target {
+        Target::Recovery => Ok(Some(Power::Recovery)),
+        Target::System => {
+            let message = bcb::read(misc)?;
+            let request = message.request();
+            if !matches!(request.work, bcb::Work::Menu | bcb::Work::Exit) || !request.unknown.is_empty() {
+                return Ok(None);
+            }
+            match message.command.as_str() {
+                "" => {}
+                // Preserve the status, stage and other fields of misc.
+                "boot-recovery" => bcb::write(misc, &bcb::Bcb::default())?,
+                _ => return Ok(None),
+            }
+            Ok(Some(Power::System))
+        }
+        _ => Ok(None),
+    }
+}
 
 /// On a mounted filesystem only a missing record means first use. In
 /// particular, a broken link cannot stand in for an absent record.
@@ -94,6 +120,48 @@ mod tests {
 
     fn answer(code: &str) -> Option<Answer> {
         Some(Answer(code.to_owned().into()))
+    }
+
+    #[test]
+    fn only_an_explicit_system_restart_retires_a_plain_recovery_request() -> Result<()> {
+        let misc = tempfile::NamedTempFile::new()?;
+        let at = misc.path();
+        fs::write(at, [0x55; 4096])?;
+        let message = bcb::Bcb { command: "boot-recovery".into(), args: vec!["--locale=zh-CN".into()] };
+        bcb::write(at, &message)?;
+        let before = fs::read(at)?;
+        assert_eq!(prepare_restart(Target::Recovery, at)?, Some(Power::Recovery));
+        assert_eq!(fs::read(at)?, before);
+        assert_eq!(prepare_restart(Target::System, at)?, Some(Power::System));
+        assert_eq!(bcb::read(at)?, bcb::Bcb::default());
+        let after = fs::read(at)?;
+        assert_eq!(after[32..64], before[32..64]);
+        assert_eq!(after[832..], before[832..]);
+        assert_eq!(prepare_restart(Target::System, at)?, Some(Power::System));
+        assert_eq!(fs::read(at)?, after);
+        Ok(())
+    }
+
+    #[test]
+    fn a_locked_restart_cannot_discard_pending_work_or_select_other_targets() -> Result<()> {
+        let misc = tempfile::NamedTempFile::new()?;
+        let at = misc.path();
+        fs::write(at, [0; 2048])?;
+        for arg in ["--wipe_data", "--update_package=/update.zip", "--sideload", "--fastboot", "--rescue", "--future-option"] {
+            let message = bcb::Bcb { command: "boot-recovery".into(), args: vec![arg.into()] };
+            bcb::write(at, &message)?;
+            assert_eq!(prepare_restart(Target::System, at)?, None);
+            assert_eq!(prepare_restart(Target::Recovery, at)?, Some(Power::Recovery));
+            assert_eq!(bcb::read(at)?, message);
+        }
+        fs::write(at, [0xff; 2048])?;
+        assert!(prepare_restart(Target::System, at).is_err());
+        assert_eq!(prepare_restart(Target::Recovery, at)?, Some(Power::Recovery));
+        for target in [Target::Bootloader, Target::Fastboot, Target::Edl, Target::PowerOff] {
+            assert_eq!(prepare_restart(target, at)?, None);
+        }
+        assert_eq!(fs::read(at)?, [0xff; 2048]);
+        Ok(())
     }
 
     #[test]

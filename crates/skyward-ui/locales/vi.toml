@@ -705,6 +705,7 @@ free_of = "Còn trống {free} trên tổng {total}"
 total_unmounted = "Tổng {total} · phân vùng data chưa gắn kết"
 
 [access]
+reboot_blocked = "Hãy mở khóa recovery trước khi khởi động lại vào hệ thống."
 title = "Khóa recovery"
 none = "Không"
 pin = "Mã PIN"

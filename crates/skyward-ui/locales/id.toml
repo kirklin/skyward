@@ -700,6 +700,7 @@ free_of = "{free} kosong dari {total}"
 total_unmounted = "Total {total} · partisi data tidak di-mount"
 
 [access]
+reboot_blocked = "Buka kunci recovery sebelum memulai ulang ke sistem."
 title = "Kunci recovery"
 none = "Tidak ada"
 pin = "PIN"

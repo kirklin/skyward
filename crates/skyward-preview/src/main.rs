@@ -194,6 +194,7 @@ fn main() -> Result<()> {
             for (name, prompt, keys, dark, w, h) in [
                 ("pin", Prompt::Start, Keys::Digits, false, w, h),
                 ("password", Prompt::New, Keys::Letters, false, w, h),
+                ("password-start", Prompt::Start, Keys::Letters, true, w, h),
                 ("pattern", Prompt::New, Keys::Pattern, true, w, h),
                 ("unreadable", Prompt::Unreadable, Keys::Digits, true, w, h),
                 ("wait", Prompt::Start, Keys::Digits, true, 720, 1280),
@@ -205,7 +206,13 @@ fn main() -> Result<()> {
                 if name == "wait" {
                     app.held_off(30000, 0);
                 }
-                write_png(&out.join(format!("{name}.png")), &whole_page(&mut app, &fonts, &info))?;
+                let mut device = info.clone();
+                if name == "tablet" {
+                    device.slot = Some(Slot::A);
+                }
+                let mut canvas = Canvas::new(w, h);
+                app.compose(&mut canvas, &fonts, &device, "", 0);
+                write_png(&out.join(format!("{name}.png")), &canvas)?;
             }
             for (name, method) in [("methods", AccessMethod::Password), ("off", AccessMethod::Off)] {
                 let mut app = opened(Screen::Settings, w, h, ppd);

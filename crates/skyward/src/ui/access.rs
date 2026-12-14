@@ -13,9 +13,9 @@ pub struct Granted {
 }
 
 /// A restarted recovery can inherit a live port. Close it before reading
-/// either file. Only a successful return lets the caller serve USB or
-/// consume the request in misc.
-pub fn guard(cfg: &DeviceConfig, font: &Path, mono: &Path) -> Result<Granted> {
+/// either file. Only a grant lets the caller serve USB or
+/// consume the request in misc. A restart ends this run without a grant.
+pub fn guard(cfg: &DeviceConfig, font: &Path, mono: &Path) -> Result<Option<Granted>> {
     skyward_sys::usb::set_adb(false);
     skyward_sys::usb::set_mtp(false);
     if ["sys.usb.config", "sys.usb.state"].iter().any(|name| skyward_sys::prop(name).is_some_and(|v| v != "none"))
@@ -32,29 +32,30 @@ pub fn guard(cfg: &DeviceConfig, font: &Path, mono: &Path) -> Result<Granted> {
         let (w, h) = surface.size();
         let mut inputs = Inputs::open(w, h, cfg.touch.writes.clone())?;
         let mut backlight = Backlight::open().ok();
-        let info = skyward_info::DeviceInfo::of_config(cfg, None);
+        let mut info = skyward_info::DeviceInfo::of_config(cfg, None);
+        info.slot = skyward_vab::current_slot().unwrap_or_default();
         let mut panel = Panel {
             surface: &mut surface,
             inputs: &mut inputs,
             backlight: &mut backlight,
             fonts: &fonts,
-            info: &info,
+            info: &mut info,
             density: cfg.display.density as f32 / 160.0,
             settings: kept.held(),
         };
         match lock.and_then(|lock| panel.run(lock, None)) {
             Ok(true) => {}
-            Ok(false) => anyhow::bail!("recovery locked"),
+            Ok(false) => return Ok(None),
             Err(e) => {
                 skyward_sys::kmsg(&format!("recovery lock unavailable: {e:#}"))?;
                 panel.ask(Prompt::Unreadable, Keys::Digits, false, 0)?;
-                anyhow::bail!("recovery lock unavailable");
+                return Ok(None);
             }
         }
     }
     let method = method.context("recovery lock unavailable")?;
     skyward_sys::usb::set_adb(kept.adb());
-    Ok(Granted { settings: kept, method })
+    Ok(Some(Granted { settings: kept, method }))
 }
 
 impl Pages<'_> {
@@ -65,7 +66,7 @@ impl Pages<'_> {
             inputs: &mut self.inputs,
             backlight: &mut self.backlight,
             fonts: &self.fonts,
-            info: &self.info,
+            info: &mut self.info,
             density: self.cfg.display.density as f32 / 160.0,
             settings: Some(&settings),
         };
@@ -89,7 +90,7 @@ struct Panel<'a> {
     inputs: &'a mut Inputs,
     backlight: &'a mut Option<Backlight>,
     fonts: &'a Fonts,
-    info: &'a skyward_info::DeviceInfo,
+    info: &'a mut skyward_info::DeviceInfo,
     density: f32,
     settings: Option<&'a Settings>,
 }
@@ -111,6 +112,8 @@ impl Panel<'_> {
         // Discard input queued while deriving a verifier or saving a file.
         self.inputs.read()?;
         let start = monotonic_ms();
+        let startup = matches!(prompt, Prompt::Start | Prompt::Unreadable);
+        let mut read_at = start;
         if delay > 0 {
             app.held_off(delay, start);
         } else if wrong {
@@ -120,6 +123,11 @@ impl Panel<'_> {
             let now = monotonic_ms();
             let mut effects = app.tick(now);
             for input in self.inputs.read()? {
+                // A second tap in the same batch must not submit a code
+                // behind a restart request that might be turned down.
+                if effects.iter().any(|effect| matches!(effect, Effect::Reboot(_))) {
+                    break;
+                }
                 effects.extend(match input {
                     Event::Touch(t, at) => {
                         if app.display_on() && matches!(t, Touch::Down(..)) {
@@ -133,7 +141,19 @@ impl Panel<'_> {
             }
             let light = app.panel(now);
             if light.is_some() {
-                if app.take_dirty() || !self.surface.is_on() {
+                // The normal readings thread has not started yet. Retry
+                // while the fuel gauge comes up and refresh only the bar.
+                let mut changed = false;
+                if startup && now >= read_at {
+                    read_at = now + 2000;
+                    if let Ok(Some(battery)) = skyward_info::battery_now()
+                        && self.info.battery.as_ref() != Some(&battery)
+                    {
+                        self.info.battery = Some(battery);
+                        changed = true;
+                    }
+                }
+                if app.take_dirty() || changed || !self.surface.is_on() {
                     app.compose(&mut frame, self.fonts, self.info, "", now);
                     self.surface.present(&frame)?;
                 }
@@ -149,12 +169,22 @@ impl Panel<'_> {
             for effect in effects {
                 match effect {
                     Effect::Answer(answer) if prompt != Prompt::Unreadable && now - start >= delay => return Ok(Some(answer)),
-                    Effect::LeaveAccess => {
+                    Effect::LeaveAccess if !startup => {
                         app.clear_answer();
-                        if matches!(prompt, Prompt::Start | Prompt::Unreadable) {
-                            skyward_sys::power(Power::Off)?;
-                        }
                         return Ok(None);
+                    }
+                    Effect::Reboot(target) if startup => {
+                        app.clear_answer();
+                        let restart = crate::access::prepare_restart(target, &bcb::misc());
+                        match restart.and_then(|power| power.map(skyward_sys::power).transpose()) {
+                            Ok(Some(())) => return Ok(None),
+                            Ok(None) => app.access_reboot_blocked(now),
+                            Err(e) => {
+                                skyward_sys::kmsg(&format!("restart from the recovery lock failed: {e:#}"))?;
+                                app.access_reboot_failed(now);
+                            }
+                        }
+                        break;
                     }
                     _ => {}
                 }

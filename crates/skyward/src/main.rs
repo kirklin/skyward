@@ -450,7 +450,7 @@ fn main() -> Result<()> {
         #[cfg(target_os = "android")]
         Cmd::Ui { config, font, mono, unlock, dump } => {
             let cfg = DeviceConfig::load(&config)?;
-            let granted = ui::access::guard(&cfg, &font, &mono)?;
+            let Some(granted) = ui::access::guard(&cfg, &font, &mono)? else { return Ok(()) };
             let start = if unlock { skyward_ui::app::Screen::Decrypt } else { skyward_ui::app::Screen::Home };
             // The programs the recovery service started for the phone's
             // keys are read from the partitions again, as it read them;
@@ -783,7 +783,7 @@ fn recovery() -> Result<()> {
         skyward_sys::keep_log(Path::new(skyward_sys::LOG))?;
         let cfg = DeviceConfig::load(Path::new("/").join(ramdisk::CONFIG))?;
         #[cfg(target_os = "android")]
-        let granted = ui::access::guard(&cfg, &Path::new("/").join(ramdisk::FONT), &Path::new("/").join(ramdisk::MONO))?;
+        let Some(granted) = ui::access::guard(&cfg, &Path::new("/").join(ramdisk::FONT), &Path::new("/").join(ramdisk::MONO))? else { return Ok(()) };
         let rest = skyward_sys::usb::resting();
         if rest != "none" {
             skyward_sys::set_prop("sys.usb.config", rest)?;

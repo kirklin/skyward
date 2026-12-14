@@ -53,8 +53,17 @@ impl Access {
         matches!(self.prompt, Prompt::Start | Prompt::Unreadable)
     }
 
-    pub fn leave(self) -> Text {
-        if self.at_start() { texts::reboot::target::POWER_OFF } else { texts::common::CANCEL }
+    /// Only these two destinations can be requested without unlocking.
+    pub(super) fn allows(self, action: Action) -> bool {
+        if self.checking {
+            return false;
+        }
+        match action {
+            Action::RebootTo(Target::System | Target::Recovery) => self.at_start(),
+            Action::Back | Action::LeaveAccess => !self.at_start(),
+            Action::Type(_) | Action::Pattern => self.prompt != Prompt::Unreadable,
+            _ => false,
+        }
     }
 
     pub fn note(self) -> Text {
@@ -108,6 +117,14 @@ impl App {
         self.state.access_method = method;
         self.refresh();
         self.say(self.state.lang.pick(texts::common::DONE), now);
+    }
+
+    pub fn access_reboot_blocked(&mut self, now: u64) {
+        self.say(self.state.lang.pick(texts::access::REBOOT_BLOCKED), now);
+    }
+
+    pub fn access_reboot_failed(&mut self, now: u64) {
+        self.say(self.state.lang.pick(texts::common::UNEXPECTED), now);
     }
 
     pub fn access_failed(&mut self, now: u64) {
@@ -188,8 +205,11 @@ mod tests {
             let mut app = App::access(w, h, 2.0, Prompt::Start, Keys::Digits);
             assert!(app.arrive().is_empty());
             assert!(!app.split_active());
-            assert!(app.frame(&f, &i).hits.iter().all(|hit| matches!(hit.action, Action::Type(_) | Action::LeaveAccess)));
-            for action in [Action::Skip, Action::OpenData, Action::Back, Action::Open(Screen::Home)] {
+            assert!(app.frame(&f, &i).hits.iter().all(|hit| matches!(hit.action, Action::Type(_) | Action::RebootTo(Target::System | Target::Recovery))));
+            for action in [
+                Action::Skip, Action::OpenData, Action::Back, Action::Open(Screen::Home), Action::LeaveAccess,
+                Action::RebootTo(Target::PowerOff), Action::RebootTo(Target::Bootloader), Action::RebootTo(Target::Fastboot), Action::RebootTo(Target::Edl),
+            ] {
                 assert!(app.act(action, 0).is_empty());
             }
             app.key(Key::Power, 1);
@@ -230,10 +250,44 @@ mod tests {
     }
 
     #[test]
-    fn an_unreadable_lock_offers_only_power_off() {
+    fn a_locked_recovery_offers_both_restarts_even_during_a_wait() {
+        let (f, i) = (fonts(), info());
+        for keys in [Keys::Digits, Keys::Letters, Keys::Pattern] {
+            for target in [Target::System, Target::Recovery] {
+                let action = Action::RebootTo(target);
+                let mut app = App::access(720, 1280, PPD, Prompt::Start, keys);
+                assert_eq!(tap(&mut app, &f, &i, action), [Effect::Reboot(target)]);
+                app.held_off(30000, 0);
+                assert_eq!(tap(&mut app, &f, &i, action), [Effect::Reboot(target)]);
+                for prompt in [Prompt::Current, Prompt::New, Prompt::Repeat] {
+                    let mut settings = App::access(W, H, PPD, prompt, keys);
+                    assert!(settings.act(action, 0).is_empty());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_unreadable_lock_offers_only_the_two_restarts() {
         let (f, i) = (fonts(), info());
         let mut app = App::access(W, H, PPD, Prompt::Unreadable, Keys::Digits);
-        assert!(matches!(&app.frame(&f, &i).hits[..], [hit] if hit.action == Action::LeaveAccess));
+        let actions: Vec<_> = app.frame(&f, &i).hits.iter().map(|hit| hit.action).collect();
+        assert_eq!(actions, [Action::RebootTo(Target::System), Action::RebootTo(Target::Recovery)]);
         assert!(app.act(Action::Back, 0).is_empty());
+    }
+
+    #[test]
+    fn the_lock_bar_shows_the_current_slot_and_battery_when_available() {
+        let mut i = info();
+        let app = App::access(W, H, PPD, Prompt::Start, Keys::Digits);
+        i.slot = None;
+        i.battery = None;
+        assert_eq!((app.bar("", &i).slot, app.bar("", &i).battery), (None, None));
+        for slot in [Slot::A, Slot::B] {
+            i.slot = Some(slot);
+            i.battery = Some(battery_at(73, skyward_info::Charge::Charging));
+            let bar = app.bar("", &i);
+            assert_eq!((bar.slot, bar.battery), (Some(slot.letter()), Some((73, Some(Bolt::Charging)))));
+        }
     }
 }

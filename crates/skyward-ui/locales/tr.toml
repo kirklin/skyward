@@ -705,6 +705,7 @@ free_of = "{free} boş, toplam {total}"
 total_unmounted = "Toplam {total} · data bölümü bağlı değil"
 
 [access]
+reboot_blocked = "Sistemi yeniden başlatmadan önce kurtarma kilidini açın."
 title = "Kurtarma kilidi"
 none = "Yok"
 pin = "PIN"

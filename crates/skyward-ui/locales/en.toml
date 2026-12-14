@@ -802,6 +802,7 @@ free_of = "{free} free of {total}"
 total_unmounted = "{total} in all · data partition not mounted"
 
 [access]
+reboot_blocked = "Cannot restart into the system yet. Unlock recovery first."
 title = "Recovery lock"
 none = "None"
 pin = "PIN"

@@ -700,6 +700,7 @@ free_of = "可用存储 {free} / 总存储 {total}"
 total_unmounted = "总存储 {total} · data 分区未挂载"
 
 [access]
+reboot_blocked = "暂时无法重启到系统，请先解锁 Recovery。"
 title = "Recovery 访问保护"
 none = "无"
 pin = "数字密码"

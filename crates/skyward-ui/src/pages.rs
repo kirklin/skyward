@@ -743,15 +743,37 @@ fn data_status(cx: &Ctx, mut c: Canvas, icon: Icon, title: &str, note: Option<&s
         let again = widgets::button(&mut c, t, f, m.h as f32 * 0.62, l.pick(texts::common::TRY_AGAIN));
         out.push(Hit { rect: again, action: Action::OpenData });
     }
-    let leave_cy = m.h as f32 - m.dp(64.0);
-    let leave = l.pick(if matches!(cx.state.data, Data::Open | Data::Erased) { texts::common::DONE } else { texts::decrypt::NOT_NOW });
-    let (leave, action) = match cx.state.access {
-        Some(access) => (l.pick(access.leave()), Action::LeaveAccess),
+    let leave = if matches!(cx.state.data, Data::Open | Data::Erased) { texts::common::DONE } else { texts::decrypt::NOT_NOW };
+    lock_exits(cx, &mut c, &mut out, m.h as f32 - m.dp(64.0), leave);
+    Frame { header: false, ..Frame::new(t, c, out, l.pick(texts::page::DECRYPT), 0.0) }
+}
+
+/// Startup offers only a restart. Settings may cancel a change and the
+/// Android decrypt page keeps its own way back.
+fn lock_exits(cx: &Ctx, c: &mut Canvas, out: &mut Vec<Hit>, cy: f32, leave: Text) {
+    let (t, m, l) = (cx.t, &cx.t.m, cx.state.lang);
+    let x = m.w as f32 / 2.0;
+    let (label, action) = match cx.state.access {
+        Some(access) if access.at_start() => {
+            let half = (x - m.dp(8.0)).min(m.dp(230.0));
+            let choices = [
+                (x - half / 2.0, texts::installed::REBOOT_TO_SYSTEM, Target::System),
+                (x + half / 2.0, texts::installed::REBOOT_TO_RECOVERY, Target::Recovery),
+            ];
+            for (centre, text, target) in choices {
+                let rect = Rect::new(centre - half / 2.0 + m.dp(3.0), cy - m.dp(24.0), half - m.dp(6.0), m.dp(48.0));
+                c.text_center_in(&cx.f.heading, l.pick(text), centre, cy, m.row_title_px, t.pal.accent, rect.w - m.dp(8.0));
+                if !access.checking {
+                    out.push(Hit { rect, action: Action::RebootTo(target) });
+                }
+            }
+            return;
+        }
+        Some(_) => (texts::common::CANCEL, Action::LeaveAccess),
         None => (leave, Action::Skip),
     };
-    c.text_center(&f.heading, leave, x, leave_cy, m.row_title_px, t.pal.accent);
-    out.push(Hit { rect: Rect::new(x - m.dp(80.0), leave_cy - m.dp(24.0), m.dp(160.0), m.dp(48.0)), action });
-    Frame { header: false, ..Frame::new(t, c, out, l.pick(texts::page::DECRYPT), 0.0) }
+    c.text_center(&cx.f.heading, l.pick(label), x, cy, m.row_title_px, t.pal.accent);
+    out.push(Hit { rect: Rect::new(x - m.dp(80.0), cy - m.dp(24.0), m.dp(160.0), m.dp(48.0)), action });
 }
 
 /// A user's own files wait on their screen lock: the control it is
@@ -842,13 +864,7 @@ fn code(cx: &Ctx, mut c: Canvas, user: u32, keys: Keys, checking: bool) -> Frame
     if keys != Keys::Pattern {
         widgets::code_dots(&mut c, t, x, bottom - m.dp(92.0), s.code.chars().count());
     }
-    let skip_cy = bottom - m.dp(34.0);
-    let (leave, action) = match s.access {
-        Some(access) => (access.leave(), Action::LeaveAccess),
-        None => (texts::decrypt::NOT_NOW, Action::Skip),
-    };
-    c.text_center(&f.heading, l.pick(leave), x, skip_cy, m.row_title_px, t.pal.accent);
-    out.push(Hit { rect: Rect::new(x - m.dp(80.0), skip_cy - m.dp(24.0), m.dp(160.0), m.dp(48.0)), action });
+    lock_exits(cx, &mut c, &mut out, bottom - m.dp(34.0), texts::decrypt::NOT_NOW);
     Frame { header: false, pattern, ..Frame::new(t, c, out, l.pick(texts::page::DECRYPT), 0.0) }
 }
 

@@ -700,6 +700,7 @@ free_of = "可用空間 {free} / 總容量 {total}"
 total_unmounted = "總容量 {total} · data 分割區未掛載"
 
 [access]
+reboot_blocked = "暫時無法重新啟動至系統，請先解鎖 Recovery。"
 title = "Recovery 存取保護"
 none = "無"
 pin = "數字密碼"

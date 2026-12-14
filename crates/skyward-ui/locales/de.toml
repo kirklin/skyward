@@ -705,6 +705,7 @@ free_of = "{free} frei von {total}"
 total_unmounted = "{total} gesamt · data-Partition nicht eingehängt"
 
 [access]
+reboot_blocked = "Systemstart noch nicht möglich. Zuerst Recovery entsperren."
 title = "Recovery-Sperre"
 none = "Keine"
 pin = "PIN"

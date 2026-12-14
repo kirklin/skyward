@@ -6,7 +6,7 @@ impl App {
     /// Carry out a tapped control.
     pub(super) fn act(&mut self, action: Action, now: u64) -> Vec<Effect> {
         let l = self.state.lang;
-        if self.state.access.is_some() && !matches!(action, Action::Type(_) | Action::Pattern | Action::LeaveAccess | Action::Back) {
+        if self.state.access.is_some_and(|access| !access.allows(action)) {
             return Vec::new();
         }
         match action {

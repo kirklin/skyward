@@ -710,6 +710,7 @@ free_of = "{free} livres de {total}"
 total_unmounted = "{total} no total · partição data não montada"
 
 [access]
+reboot_blocked = "Desbloqueie o recovery antes de reiniciar no sistema."
 title = "Bloqueio do recovery"
 none = "Nenhum"
 pin = "PIN"

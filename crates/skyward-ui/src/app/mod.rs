@@ -217,7 +217,83 @@ pub enum Screen {
     WlanNetwork,
     /// A network added by hand: its name, how it is protected and its
     /// password, typed on the screen's keyboard.
-    WlanAdd,
+    WlanAdd,    /// 首页排序：一条条拖动/上下调顺序（2026-11-27）。
+    HomeOrder,
+    /// 给分组起名字（新建或改名）。2026-11-27。
+    HomeSection,
+    /// 给分组挑一个图标（全部图标里选）。
+    HomeIcon,
+    /// 给首页的某一条改名（2026-11-27）。
+    EntryName,
+    /// 改首页顶上那个大字（默认是 Skyward）。2026-11-27。
+    HomeTitle,
+    /// 布局导出成文件、从文件导入（2026-11-27）。
+    Layout,
+    /// 挑布局的位置：导出时挑一个目录，导入时挑一个文件（2026-11-27）。
+    LayoutBrowse,
+    /// 自定义强调色（2026-11-28）。
+    Accent,
+    /// 挑一张内置壁纸（2026-11-28）。
+    WallpaperBrowse,
+    /// 填一个壁纸文件夹：里面的图都能当壁纸（2026-11-28）。
+    WallpaperFolder,
+    /// 某一栏自己的页面：栏里条目排序、往里移、移出去、改名删除。
+    HomeSectionView,
+    /// Finding a feature or partition by name, typed on the screen's own
+    /// keyboard.
+    /// 文件传输：内部存储交给电脑的那一个开关（2026-11-27，首页点进来）。
+    FileTransfer,
+    /// The modules installed for the phone's own system (KernelSU's and
+    /// Magisk's), and whether each is switched on.
+    Modules,
+    /// 被停用过的系统应用：从这里一键启用（同步自 Ff428，2026-11-28）。
+    StoppedApps,
+    /// One module: what it is, and what can be done with it.
+    ModuleInfo,
+    /// The apps installed in the phone's data partition, newest first.
+    DataApps,
+    /// 系统分区里的预装应用：只看，不能动。
+    SystemApps,
+    /// One of them: what it is, and a way to take it off.
+    DataAppInfo,
+    /// The files on the OTG drive, all of them.
+    FilesOtg,
+    /// The files of a folder served to a browser on the network the phone is
+    /// on, so a computer moves them in and out without a cable.
+    Serve,
+    /// A file taken from an address typed on the page's keyboard, or handed
+    /// over by a page another device opens.
+    Fetch,
+    /// What the charger is doing, how fast the phone is let to charge, and how
+    /// warm the battery may get before the step is dropped.
+    Charge,
+    /// Verified boot's two checks in the slot the phone runs from, turned on
+    /// or off with a swipe.
+    Avb,
+    /// Root 自己的页：装了哪个、模块，以及两张在线写入卡。
+    Root,
+    /// KernelSU 的素材、要写的 KMI，以及写进当前槽的 boot 镜像。
+    KernelSu,
+    /// KernelSU 页要写的那个 KMI。
+    KernelSuKmi,
+    /// Magisk 的启动补丁器，以及写进当前槽的 boot 镜像。
+    Magisk,
+    /// 认不出是什么的镜像写进哪个分区：`by-name` 里的分区挨个挑一个。
+    PickPartition,
+    /// 手动 IP：地址、掩码、网关、DNS 四格，和「用这组 / 自动获取」两个选择
+    /// （2026-11-29 加回来）。
+    WlanStatic,
+    /// 任务：安装进行到哪一步、安装脚本最后说了什么、系统更新在下什么。
+    Tasks,
+    /// 分区管理：`by-name` 里每个分区的名字与大小，同一条路上的导出与写回。
+    Partitions,
+    /// 分区镜像：把一个分区原样导出成 `.img`，把已有的镜像整份核对后写回，
+    /// 或者删掉。
+    ImageBackup,
+    /// 关机：先说清楚手上没做完的活会被切断，再滑到底关机。
+    Shutdown,
+    /// 录屏：开始、停止，以及这一段写在哪。
+    Record,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

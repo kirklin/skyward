@@ -1,3 +1,5 @@
+#[macro_use]
+pub mod lang;
 pub mod aod;
 pub mod avatar;
 pub mod emoji;
@@ -18,7 +20,6 @@ pub mod font;
 pub mod geom;
 pub mod glow;
 pub mod icons;
-pub mod lang;
 pub mod line;
 pub mod motion;
 pub mod pages;

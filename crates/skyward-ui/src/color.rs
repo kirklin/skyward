@@ -88,3 +88,14 @@ fn blend_clear(dst: &mut [u8; 4], src: Rgba, a: u32) {
     dst[2] = ch(src.b, dst[2]);
     dst[3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
 }
+
+/// Which ink reads on `bg`: dark on a light colour, light on a dark one.
+pub fn ink_on(bg: Rgba) -> Rgba {
+    let light = f32::from(bg.r) * 0.2126 + f32::from(bg.g) * 0.7152 + f32::from(bg.b) * 0.0722;
+    if light > 150.0 {
+        Rgba::rgb(16, 18, 28)
+    } else {
+        Rgba::rgb(250, 250, 255)
+    }
+}
+

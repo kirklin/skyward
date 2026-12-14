@@ -33,6 +33,11 @@ impl Lang {
         each[self as usize]
     }
 
+    /// 迁移期用：旧页面写的是三选一（简中/繁中/英文）。
+    pub fn pick3<T>(self, [hans, hant, en]: [T; 3]) -> T {
+        self.among(hans, hant, en)
+    }
+
     /// Of something written in the two kinds of Chinese characters and in
     /// English alone, as a phone's own description of itself is, the one
     /// this language reads: its own, or else the English.
@@ -87,6 +92,20 @@ impl Lang {
         }
         Ok(Lang::ALL.into_iter().find(|l| l.locale().id.language.as_str() == language).unwrap_or(Lang::En))
     }
+}
+
+/// 一段三种语言的文字：`tr!(l, "挂载 {base} 失败", "掛載 {base} 失敗", "Couldn't mount {base}")`。
+///
+/// 迁移期用：新代码从 `locales/*.toml` 取文字，这段宏留给还没搬进去的页面。
+#[macro_export]
+macro_rules! tr {
+    ($l:expr, $hans:literal, $hant:literal, $en:literal $(,)?) => {
+        match $crate::lang::Lang::among($l, 0u8, 1u8, 2u8) {
+            0 => format!($hans),
+            1 => format!($hant),
+            _ => format!($en),
+        }
+    };
 }
 
 #[cfg(test)]

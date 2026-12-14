@@ -118,6 +118,8 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::WlanPassword => wlan_password(cx),
         Screen::WlanNetwork => wlan_network(cx),
         Screen::WlanAdd => wlan_add(cx),
+        // 页面还没接上：给一个空页，别让整个 render 崩。
+        _ => Frame::new(cx.t, crate::canvas::Canvas::new(1, 1), Vec::new(), "", 0.0),
     }
 }
 
@@ -4131,6 +4133,39 @@ pub fn unhandled(cx: &Ctx) -> Frame {
     afterwards(&mut c, t, f, l, y, true, &mut out);
     Frame { back: false, ..Frame::new(t, c, out, l.pick(texts::unhandled::TITLE), top) }
 }
+
+const AVB: [&str; 3] = ["AVB 校验", "AVB 驗證", "AVB verification"];
+
+
+const CHARGE: [&str; 3] = ["充电", "充電", "Charging"];
+
+
+const FETCH: [&str; 3] = ["网络下载", "網路下載", "Download"];
+
+
+const CANCEL: [&str; 3] = ["取消", "取消", "Cancel"];
+
+
+const SYSTEM_APPS: [&str; 3] = ["系统应用", "系統應用程式", "System apps"];
+
+
+const DATA_APPS: [&str; 3] = ["应用管理", "應用程式管理", "Apps"];
+
+
+const IMAGE_BACKUP: [&str; 3] = ["分区镜像", "分割區映像檔", "Partition images"];
+
+
+const MODULES: [&str; 3] = ["模块管理", "模組管理", "Modules"];
+
+
+const FILESYSTEMS: [&str; 3] = ["文件系统", "檔案系統", "Filesystems"];
+
+
+const SERVE: [&str; 3] = ["无线传输", "無線傳輸", "Wireless transfer"];
+
+
+const STOPPED_APPS: [&str; 3] = ["已停用的应用", "已停用的應用程式", "Disabled apps"];
+
 
 #[cfg(test)]
 mod tests {

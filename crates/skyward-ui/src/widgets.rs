@@ -2154,6 +2154,8 @@ pub struct SliderBlock {
 /// The monochrome icon beside a slider card's caption.
 #[derive(Clone, Copy)]
 pub enum Caption {
+    /// 温度。
+    Thermometer,
     Sun,
     /// A phone between the lines of its shaking.
     Vibrate,
@@ -2196,6 +2198,11 @@ pub fn slider_card(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, caption: Capt
                     c.line(x + a, pair[0], x + b, pair[1], m.dp(1.8), t.pal.mono_icon);
                 }
             }
+        }
+        Caption::Thermometer => {
+            // 温度计：一支带球头的竖管。
+            c.fill_round_rect(scx - m.dp(2.2), lcy - m.dp(9.0), m.dp(4.4), m.dp(13.0), m.dp(2.2), t.pal.mono_icon);
+            c.fill_circle(scx, lcy + m.dp(5.6), m.dp(3.6), t.pal.mono_icon);
         }
     }
     // The caption is set like the account name, in the softer text colour.
@@ -3258,6 +3265,178 @@ fn theme_tile(c: &mut Canvas, t: &Theme, x: f32, y: f32, w: f32, h: f32, dark: b
         }
     }
 }
+
+/// A section heading on a bar: what the sorting page's headings get, since
+/// the round buttons sit on the same line and bare words alone leave them
+/// floating on the wallpaper (2026-11-30). Other pages keep `section`,
+/// where a heading is letters only.
+pub fn section_bar(c: &mut Canvas, t: &Theme, f: &Fonts, prev_bottom: f32, label: &str) -> f32 {
+    let m = &t.m;
+    let top = prev_bottom + m.dp(5.0);
+    let h = m.section_block - m.dp(10.0);
+    // 半透明的暗条：透出壁纸，只把这一行的底压暗一点，四枚圆钮不再裸在图上
+    // （2026-11-30 用户要「透明版」，不要实色）。
+    c.fill_round_rect(
+        m.margin,
+        top,
+        m.w as f32 - m.margin * 2.0,
+        h,
+        m.card_radius * 0.7,
+        Rgba::rgb(0, 0, 0).with_alpha(56),
+    );
+    let ink_top = top + (h - m.label_px) * 0.5;
+    c.text_top(&f.label, label, m.margin + m.inner, ink_top, m.label_px, t.pal.section, None);
+    prev_bottom + m.section_block
+}
+
+/// 展开/折叠用的折角：展开时朝上，折叠时朝下。
+/// 展开/折叠的圆钮：小圆底 + 中间一枚折角（折叠朝下、展开朝上）。
+/// 一枚圆钮里画一个图标：分组上的改名、上移、下移、删除都用它，尺寸一致。
+pub fn icon_button(c: &mut Canvas, t: &Theme, cx: f32, cy: f32, d: f32, ink: Rgba, icon: crate::icons::Icon) {
+    c.fill_circle(cx, cy, d / 2.0, t.pal.search);
+    crate::icons::glyph(c, icon, cx, cy, d * 0.52, ink);
+}
+
+pub fn fold_button(c: &mut Canvas, t: &Theme, cx: f32, cy: f32, d: f32, collapsed: bool) {
+    let m = &t.m;
+    c.fill_circle(cx, cy, d / 2.0, t.pal.search);
+    let ink = t.pal.subtitle;
+    let (w, h, sw) = (d * 0.36, d * 0.20, m.chevron_stroke * 1.1);
+    if collapsed {
+        c.line(cx - w / 2.0, cy - h / 2.0, cx, cy + h / 2.0, sw, ink);
+        c.line(cx, cy + h / 2.0, cx + w / 2.0, cy - h / 2.0, sw, ink);
+    } else {
+        c.line(cx - w / 2.0, cy + h / 2.0, cx, cy - h / 2.0, sw, ink);
+        c.line(cx, cy - h / 2.0, cx + w / 2.0, cy + h / 2.0, sw, ink);
+    }
+}
+
+/// 一张卡片里叠几根滑杆：每根上面一行「图标 + 名字」，下面一条轨道。
+/// 原来每根滑杆各占一张卡，五根就是五张，一屏全被它吃掉；合成一张之后
+/// 页面短了一大截（2026-11-28 主人要求）。
+///
+/// `rows` 是 `(图标, 名字, 值 0..1)`，按顺序交回每根的轨道。
+pub fn slider_stack(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, rows: &[(Caption, &str, f32)]) -> (Vec<Rect>, f32) {
+    let m = &t.m;
+    let (card_x, right) = (m.margin, m.w as f32 - m.margin);
+    let card_w = right - card_x;
+    let name_h = m.dp(38.0);
+    let gap = m.dp(4.0);
+    let pad = m.dp(8.0);
+    let row_h = name_h + m.slider_h + gap;
+    let h = pad * 2.0 + rows.len() as f32 * row_h - gap;
+    c.fill_round_rect(card_x, top, card_w, h, m.card_radius, t.pal.card);
+    let mut tracks = Vec::with_capacity(rows.len());
+    let mut y = top + pad;
+    for (caption, label, value) in rows {
+        let lcy = y + name_h * 0.45;
+        caption_mark(c, t, *caption, card_x + m.dp(28.0), lcy);
+        c.text_vc(&f.heading, label, card_x + m.dp(53.7), lcy, m.account_title_px, t.pal.info, None);
+        y += name_h;
+        let track = Rect::new(card_x + m.inner, y, card_w - m.inner * 2.0, m.slider_h);
+        slider(c, t, track.x, track.y, track.w, *value);
+        tracks.push(track);
+        y += m.slider_h + gap;
+    }
+    // 交回每根轨道与卡片底边：页面接着往下排，不必自己再算一遍高度。
+    (tracks, top + h)
+}
+
+/// 一行的高度，量的时候给一块够宽的画布。
+pub fn one_height(c: &Canvas, t: &Theme, f: &Fonts, r: &Row) -> f32 {
+    layout(c, t, f, r).h
+}
+
+/// One pill at `x`, `y`: the label centred in a rounded rect as tall as the
+/// pills elsewhere on the page. Returns how wide it was drawn.
+pub fn pill(c: &mut Canvas, t: &Theme, f: &Fonts, x: f32, y: f32, label: &str, fill: Rgba, ink: Rgba) -> f32 {
+    let m = &t.m;
+    let (h, pad, px) = (m.dp(PILL_DP), m.dp(PILL_PAD_DP), m.dp(PILL_TEXT_DP));
+    pill_sized(c, f, x, y, h, px, pad, label, fill, ink)
+}
+
+/// How wide [`pill`] would draw `label`, without drawing it.
+pub fn pill_width(c: &Canvas, t: &Theme, f: &Fonts, label: &str) -> f32 {
+    c.text_width(&f.value, label, t.m.dp(PILL_TEXT_DP)) + t.m.dp(PILL_PAD_DP) * 2.0
+}
+
+/// The same pill, at a size the caller gives.
+pub fn pill_sized(c: &mut Canvas, f: &Fonts, x: f32, y: f32, h: f32, px: f32, pad: f32, label: &str, fill: Rgba, ink: Rgba) -> f32 {
+    let w = c.text_width(&f.value, label, px) + pad * 2.0;
+    c.fill_round_rect(x, y, w, h, h / 2.0, fill);
+    c.text_center(&f.value, label, x + w / 2.0, y + h / 2.0, px, ink);
+    w
+}
+
+pub fn caption_mark(c: &mut Canvas, t: &Theme, caption: Caption, scx: f32, lcy: f32) {
+    let m = &t.m;
+    match caption {
+        Caption::Sun => {
+            c.fill_circle(scx, lcy, m.dp(5.7), t.pal.mono_icon);
+            for k in 0..8 {
+                let a = k as f32 * FRAC_PI_4;
+                let (ux, uy) = (a.cos(), a.sin());
+                c.line(scx + ux * m.dp(8.3), lcy + uy * m.dp(8.3), scx + ux * m.dp(8.9), lcy + uy * m.dp(8.9), m.dp(2.0), t.pal.mono_icon);
+            }
+        }
+        Caption::Thermometer => {
+            // Its tube, the bulb at its foot, and three marks up its right.
+            let bulb = lcy + m.dp(6.2);
+            c.stroke_round_rect(scx - m.dp(2.2), lcy - m.dp(9.0), m.dp(4.4), m.dp(15.0), m.dp(2.2), m.dp(1.6), t.pal.mono_icon);
+            c.stroke_circle(scx, bulb, m.dp(3.4), m.dp(1.6), t.pal.mono_icon);
+            let fill = lcy + m.dp(2.0);
+            c.fill_rect(scx - m.dp(1.1), fill, m.dp(2.2), bulb - fill - m.dp(1.0), t.pal.mono_icon);
+            for k in 0..3 {
+                let y = lcy - m.dp(7.0) + m.dp(3.6) * k as f32;
+                c.line(scx + m.dp(3.4), y, scx + m.dp(5.6), y, m.dp(1.4), t.pal.mono_icon);
+            }
+        }
+        Caption::Vibrate => {
+            c.stroke_round_rect(scx - m.dp(4.3), lcy - m.dp(7.7), m.dp(8.6), m.dp(15.4), m.dp(2.2), m.dp(2.0), t.pal.mono_icon);
+            for side in [-1.0f32, 1.0] {
+                let x = scx + side * m.dp(8.0);
+                let (out, step) = (side * m.dp(1.7), m.dp(3.2));
+                let ys = [lcy - step * 1.5, lcy - step * 0.5, lcy + step * 0.5, lcy + step * 1.5];
+                for (k, pair) in ys.windows(2).enumerate() {
+                    let (a, b) = if k % 2 == 0 { (0.0, out) } else { (out, 0.0) };
+                    c.line(x + a, pair[0], x + b, pair[1], m.dp(1.8), t.pal.mono_icon);
+                }
+            }
+        }
+    }
+}
+
+fn draw_text_field_in(c: &mut Canvas, t: &Theme, f: &Fonts, x0: f32, top: f32, w: f32, text: &str, caret: bool) -> Rect {
+    let m = &t.m;
+    let h = m.dp(56.0);
+    c.fill_round_rect(x0, top, w, h, m.card_radius, t.pal.card);
+    let (x, room) = (x0 + m.inner, w - m.inner * 2.0 - m.dp(4.0));
+    let px = m.row_title_px;
+    let mut shown = text;
+    while c.text_width(&f.heading, shown, px) > room {
+        let mut rest = shown.chars();
+        rest.next();
+        shown = rest.as_str();
+    }
+    let at = cursor(t, f, x + c.text_width(&f.heading, shown, px), top + h / 2.0, px);
+    if caret {
+        c.fill_round_rect(at.x, at.y, at.w, at.h, m.dp(CARET_RADIUS_DP), t.pal.accent);
+    }
+    c.text_vc(&f.heading, shown, x, top + h / 2.0, px, t.pal.text, None);
+    at
+}
+
+pub const PILL_DP: f32 = 34.0;
+
+
+pub const PILL_GAP_DP: f32 = 9.0;
+
+
+pub const PINYIN_BAR_DP: f32 = 42.0;
+
+
+pub const PILL_PAD_DP: f32 = 15.0;
+pub const PILL_TEXT_DP: f32 = 14.0;
 
 #[cfg(test)]
 mod tests {

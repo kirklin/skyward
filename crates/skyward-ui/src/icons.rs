@@ -6,6 +6,9 @@
 //! the rest are drawn here in their manner, their lines as heavy as the
 //! stock WLAN arcs and round at their ends.
 
+
+pub const ALL: [Icon; 22] = [Icon::Install, Icon::Backup, Icon::Restore, Icon::Mount, Icon::Wipe, Icon::Gear, Icon::Power, Icon::Globe, Icon::Clock, Icon::Terminal, Icon::Usb, Icon::UsbDrive, Icon::Layers, Icon::Phone, Icon::Lock, Icon::More, Icon::Folder, Icon::Log, Icon::Shield, Icon::Wlan, Icon::Battery, Icon::Systems];
+
 use crate::canvas::Canvas;
 use crate::color::Rgba;
 use crate::theme::Theme;

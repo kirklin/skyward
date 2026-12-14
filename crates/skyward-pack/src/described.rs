@@ -38,6 +38,69 @@ impl fs_core::BlockRead for Partition {
     }
 }
 
+/// A partition read from a local image file on disk.
+struct LocalImage {
+    file: fs::File,
+    size: u64,
+}
+
+impl LocalImage {
+    fn open(path: &Path) -> Result<Self> {
+        let file = fs::File::open(path).with_context(|| format!("open {}", path.display()))?;
+        let size = file.metadata().with_context(|| format!("stat {}", path.display()))?.len();
+        Ok(Self { file, size })
+    }
+}
+
+impl fs_core::BlockRead for LocalImage {
+    fn read_at(&self, offset: u64, mut buf: &mut [u8]) -> fs_core::Result<()> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::FileExt;
+            self.file.read_exact_at(buf, offset).map_err(fs_core::Error::Io)
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::FileExt;
+            let mut pos = offset;
+            while !buf.is_empty() {
+                let n = self.file.seek_read(buf, pos).map_err(fs_core::Error::Io)?;
+                if n == 0 {
+                    return Err(fs_core::Error::Io(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "unexpected EOF")));
+                }
+                pos += n as u64;
+                buf = &mut buf[n..];
+            }
+            Ok(())
+        }
+    }
+
+    fn size_bytes(&self) -> u64 {
+        self.size
+    }
+}
+
+/// Take [`TAKEN`] of each of `partitions` out of local `<name>.img` EROFS
+/// images in `dir`, writing them under `out`.
+pub fn take_dir(dir: &Path, partitions: &[String], out: &Path) -> Result<()> {
+    let mut read = Vec::new();
+    for name in partitions {
+        let to = out.join(name);
+        ensure!(!to.exists(), "{} is there already; take it away to write it afresh", to.display());
+        let img_path = dir.join(format!("{name}.img"));
+        let image = LocalImage::open(&img_path)?;
+        let filesystem = Filesystem::open(Arc::new(image)).with_context(|| format!("read the filesystem of {}", img_path.display()))?;
+        let mut written = 0;
+        for path in TAKEN {
+            written += take_path(&filesystem, path, &to).with_context(|| format!("take /{path} out of the {name} partition"))?;
+        }
+        ensure!(written > 0, "{} holds none of {TAKEN:?}", img_path.display());
+        println!("wrote {written} files of the {name} partition under {}", to.display());
+        read.push((name.as_str(), filesystem, to));
+    }
+    finish_take(&read)
+}
+
 /// Take [`TAKEN`] of each of `partitions` out of the full update package at
 /// `package`, and write it under `out` as the partition and then the path
 /// in it.
@@ -68,8 +131,12 @@ pub fn take(package: &str, partitions: &[String], out: &Path) -> Result<()> {
         println!("wrote {written} files of the {name} partition under {}", to.display());
         read.push((name.as_str(), filesystem, to));
     }
+    finish_take(&read)
+}
+
+fn finish_take(read: &[(&str, Filesystem, std::path::PathBuf)]) -> Result<()> {
     let mut named = Named::default();
-    for (_, _, to) in &read {
+    for (_, _, to) in read {
         named.in_scripts(&to.join(SCRIPTS))?;
     }
     let on = |path: &str| -> Option<(&(&str, Filesystem, std::path::PathBuf), String)> {
@@ -191,6 +258,13 @@ fn copy(filesystem: &Filesystem, inode: &Inode, to: &Path) -> Result<usize> {
                 written += copy(filesystem, &child, &to.join(name)).with_context(|| format!("in {name}"))?;
             }
             Ok(written)
+        }
+        FileType::Symlink => {
+            let mut target = vec![0u8; usize::try_from(inode.size).context("symlink target too large")?];
+            filesystem.read_file(inode, 0, &mut target).context("read symlink")?;
+            let target = String::from_utf8_lossy(&target);
+            eprintln!("skipping symlink {} -> {target}", to.display());
+            Ok(0)
         }
         other => bail!("{} is a {other:?}, neither a file nor a folder", to.display()),
     }

@@ -1,0 +1,100 @@
+[device]
+codename = "OP615EL1"
+brand = "OnePlus"
+model = "OnePlus Pad 2 Pro"
+ab = true
+soc = { hans = "骁龙®8至尊版移动平台", hant = "Snapdragon® 8 Elite 行動平台", en = "Snapdragon® 8 Elite Mobile Platform" }
+os_version_prop = "ro.build.display.id"
+
+[display]
+# Native DRM scanout mode of qcom,mdss_dsi_panel_XN242_P_D_A0024_vid is
+# 3392x2400 (landscape) at 420 dpi (~315 ppi, 13.2" 7:5 LCD), with 78 px
+# rounded corners reported by SurfaceFlinger.
+width = 3392
+height = 2400
+density = 420
+diagonal = 13.2
+corner_radius = 78
+
+[modules]
+sources = ["vendor_boot", "vendor_dlkm", "vendor", "system_dlkm"]
+# First-stage recovery ramdisk (vendor_boot) already loads msm_drm,
+# oplus_chg_v2 and oplus_bsp_tp_nt36536_noflash. adsp_loader_dlkm and its
+# Q6/SPF/GPR dependencies live in vendor_dlkm and bring up the ADSP so the
+# fuel-gauge and charging driver report battery readings in recovery.
+load = ["adsp_loader_dlkm"]
+
+# The Novatek NT36536 touch controller reports raw portrait axes
+# (X: 0..23999, Y: 0..33919) while DRM scans out in landscape (3392x2400).
+# Rotating raw touch coordinates 270 degrees clockwise matches the stock
+# recovery's persist.sys.recovery.input.rotation=ORIENTATION_270 and
+# Android's InputDispatcher ROT_90 display transform.
+[touch]
+rotation = 270
+
+# Modem firmware partition mounted at /vendor/firmware_mnt (and bind-mounted
+# to /firmware) for ADSP, Peach WLAN and TrustZone/KeyMint firmware images.
+[firmware]
+partition = "modem"
+
+# Persist holds the time daemon offset (time/ats_2), secure-world rollback
+# storage and WLAN configuration; oplusreserve2 holds OPLUS recovery state.
+[partitions]
+mounted = ["persist", "oplusreserve2"]
+
+# Trigger ADSP remoteproc once modem firmware and GLINK/PDR modules are ready
+# so /sys/class/power_supply/battery reports capacity and charging state.
+[[service]]
+path = "/vendor/bin/sh"
+args = ["-c", "for r in /sys/class/remoteproc/remoteproc*; do case $(cat \"$r/name\" 2>/dev/null) in *adsp*) [ \"$(cat \"$r/state\" 2>/dev/null)\" = offline ] && echo start > \"$r/state\";; esac; done"]
+libraries = ["/system/lib64", "/vendor/lib64"]
+oneshot = true
+user = "root"
+groups = ["root", "system"]
+
+# Hand CPU clusters off the boot performance governor to WALT and enable
+# idle power collapse, matching /vendor/etc/init/hw/init.qti.kernel.rc.
+[[service]]
+path = "/vendor/bin/sh"
+args = ["/vendor/bin/init.kernel.post_boot.sh"]
+libraries = ["/system/lib64", "/vendor/lib64"]
+oneshot = true
+user = "root"
+groups = ["root", "system", "wakelock", "graphics"]
+
+# WLAN: Qualcomm Peach Wi-Fi 7 on PCIe (qcom,cnss-peach@b0000000), driven by
+# qca_cld3_peach_v2 with rfkill from system_dlkm.
+[wlan]
+modules = ["rfkill", "qca_cld3_peach_v2"]
+writes = [{ path = "/sys/kernel/cnss/fs_ready", value = "1" }]
+firmware = [
+    { name = "wlan/qca_cld/peach_v2/WCNSS_qcom_cfg.ini", path = "/vendor/etc/wifi/peach_v2/WCNSS_qcom_cfg.ini" },
+    { name = "wlan/qca_cld/peach_v2/wlan_mac.bin", path = "/mnt/vendor/persist/wlan/wlan_mac.bin", optional = true },
+]
+interface = "wlan0"
+supplicant = "/vendor/bin/hw/wpa_supplicant"
+libraries = ["/system/lib64", "/vendor/lib64"]
+service = "android.hardware.wifi.supplicant.ISupplicant/default"
+probe = "http://conn1.coloros.com/generate_204"
+
+# Wi-Fi-only tablet: back up calibration/persist and non-modem NV partitions,
+# and skip secure-world monotonic storage directories during data backups.
+[backup]
+efs = ["persist", "nonmodemst1", "nonmodemst2"]
+data_skipped = [
+    "vendor/tzstorage",
+    "vendor/qtee",
+]
+
+[wipe]
+logs = [
+    "/data/oplus/log",
+    "/data/oplus/mmdump",
+    "/data/oplus/heapdump",
+    "/data/vendor/diag",
+    "/data/vendor/ramdump",
+    "/data/vendor/ramdump_ssr",
+    "/data/vendor/ssrdump",
+    "/data/vendor/tombstones",
+    "/data/vendor/wlan_logs",
+]

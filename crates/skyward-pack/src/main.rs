@@ -95,7 +95,10 @@ enum Cmd {
     Described {
         /// The device configuration, devices/<codename>.toml.
         #[arg(long)]
-        config: PathBuf,
+        config: Option<PathBuf>,
+        /// Local folder holding unpacked <partition>.img EROFS images, instead of downloading from a stock URL.
+        #[arg(long)]
+        from_dir: Option<PathBuf>,
         /// A partition to take them out of; vendor, odm and system_ext
         /// when none is named.
         #[arg(long = "partition")]
@@ -154,7 +157,9 @@ fn main() -> Result<()> {
             if rd.find(paths::TASK_PROFILES).is_none() {
                 rd.add(paths::TASK_PROFILES, 0o644, TASK_PROFILES.to_vec())?;
             }
-            rd.add(paths::MTP_RC, 0o644, MTP_RC.to_vec())?;
+            let mtp_rc = mtp_rc_for(&rd);
+            rd.add(paths::MTP_RC, 0o644, mtp_rc)?;
+            disable_phoenix_recovery(&mut rd)?;
             // On an unlocked device adbd keeps root when ro.secure is 0 and
             // lets any computer in without authorization when ro.adb.secure is
             // 0; init lets a later line of a property file override an earlier
@@ -186,10 +191,15 @@ fn main() -> Result<()> {
                 None => Ok(()),
             }
         }
-        Cmd::Described { config, partitions, out } => {
-            let stock = skyward_config::DeviceConfig::load(&config)?.stock.with_context(|| format!("{} names no stock build", config.display()))?;
+        Cmd::Described { config, from_dir, partitions, out } => {
             let partitions = if partitions.is_empty() { skyward_programs::phone::PARTITIONS.map(str::to_string).to_vec() } else { partitions };
-            described::take(&stock.package, &partitions, &out)
+            if let Some(dir) = from_dir {
+                described::take_dir(&dir, &partitions, &out)
+            } else {
+                let config = config.context("pass --config or --from-dir")?;
+                let stock = skyward_config::DeviceConfig::load(&config)?.stock.with_context(|| format!("{} names no stock build", config.display()))?;
+                described::take(&stock.package, &partitions, &out)
+            }
         }
     }
 }
@@ -260,6 +270,76 @@ const TASK_PROFILES: &[u8] = include_bytes!("task_profiles.json");
 /// The init rules that give the USB port file transfer, beside adb or
 /// alone, which a stock recovery does not offer.
 const MTP_RC: &[u8] = include_bytes!("mtp.rc");
+
+/// Adapt [`MTP_RC`] to the stock recovery ramdisk: Xiaomi stock recoveries
+/// gate `adbd` on `sys.usb.config_disable=0`, while other stock recoveries
+/// (such as OnePlus/OPLUS and AOSP) never define `sys.usb.config_disable`.
+fn mtp_rc_for(rd: &Ramdisk) -> Vec<u8> {
+    let uses_config_disable = ["system/etc/init/hw/init.rc", "init.rc"]
+        .into_iter()
+        .filter_map(|name| rd.find(name))
+        .any(|entry| entry.data.windows(b"sys.usb.config_disable".len()).any(|w| w == b"sys.usb.config_disable"));
+    if uses_config_disable {
+        MTP_RC.to_vec()
+    } else {
+        String::from_utf8_lossy(MTP_RC).replace(" && property:sys.usb.config_disable=0", "").into_bytes()
+    }
+}
+
+/// Disable OPLUS's `phoenix_recovery` watchdog daemon when present in a stock
+/// recovery's `init.rc`. Stock OPLUS recovery feeds it heartbeats; without
+/// them it counts down 300 seconds (`reboot_300_0`) and reboots the device out
+/// of Skyward.
+fn disable_phoenix_recovery(rd: &mut Ramdisk) -> Result<()> {
+    for name in ["system/etc/init/hw/init.rc", "init.rc"] {
+        let Some(entry) = rd.find(name) else { continue };
+        let patched = disable_service(&entry.data, "phoenix_recovery");
+        if patched != entry.data {
+            rd.replace(name, patched)?;
+        }
+    }
+    Ok(())
+}
+
+/// Mark `service <name> ...` in an init `.rc` file as `disabled` (if not
+/// already marked) and comment out any `start <name>` commands that would
+/// explicitly launch it.
+fn disable_service(rc: &[u8], name: &str) -> Vec<u8> {
+    let text = String::from_utf8_lossy(rc);
+    let prefix = format!("service {name} ");
+    let start_cmd = format!("start {name}");
+    let mut out = String::with_capacity(text.len() + 32);
+    let mut lines = text.split_inclusive('\n').peekable();
+    while let Some(line) = lines.next() {
+        if line.trim() == start_cmd {
+            out.push_str("# ");
+            out.push_str(line);
+            continue;
+        }
+        out.push_str(line);
+        if line.starts_with(&prefix) {
+            let mut body = Vec::new();
+            let mut already_disabled = false;
+            while let Some(&next) = lines.peek() {
+                if next.starts_with(' ') || next.starts_with('\t') {
+                    if next.trim() == "disabled" {
+                        already_disabled = true;
+                    }
+                    body.push(lines.next().unwrap());
+                } else {
+                    break;
+                }
+            }
+            if !already_disabled {
+                out.push_str("    disabled\n");
+            }
+            for b in body {
+                out.push_str(b);
+            }
+        }
+    }
+    out.into_bytes()
+}
 
 /// A property file without the lines that set any of `names`.
 fn without(props: &[u8], names: &[&str]) -> Vec<u8> {
@@ -381,5 +461,16 @@ ro.vendor.build.security_patch=2026-10-01\nro.vendor.build.security_patch_level=
         assert_eq!(out, b"a=1\n");
         let kept = without(b"a=1\nb=2", &BUILD_VERSION);
         assert_eq!(kept, b"a=1\nb=2");
+    }
+
+    #[test]
+    fn disable_service_marks_phoenix_recovery_disabled_once() {
+        let rc = b"on init\n    start phoenix_recovery\n\nservice phoenix_recovery /system/bin/phoenix_recovery\n    critical\n    user root\n\nservice recovery /system/bin/recovery\n";
+        let once = disable_service(rc, "phoenix_recovery");
+        assert_eq!(
+            String::from_utf8(once.clone()).unwrap(),
+            "on init\n#     start phoenix_recovery\n\nservice phoenix_recovery /system/bin/phoenix_recovery\n    disabled\n    critical\n    user root\n\nservice recovery /system/bin/recovery\n"
+        );
+        assert_eq!(disable_service(&once, "phoenix_recovery"), once);
     }
 }

@@ -170,6 +170,17 @@ pub struct Folder {
     left: Vec<(String, f32)>,
 }
 
+impl Default for Folder {
+    fn default() -> Self {
+        Self {
+            path: String::new(),
+            entries: Ok(Vec::new()),
+            listed: 0,
+            left: Vec::new(),
+        }
+    }
+}
+
 impl Folder {
     /// The folder at `path`, not read yet.
     pub fn new(path: &str) -> Folder {

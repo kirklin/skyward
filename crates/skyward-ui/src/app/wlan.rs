@@ -27,8 +27,9 @@ pub struct Adding {
 }
 
 /// A text field of the page that adds a network.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
+    #[default]
     Name,
     Password,
 }

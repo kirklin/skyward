@@ -32,6 +32,7 @@ jiff = { version = "0.2.38", default-features = false, features = ["std", "tzdb-
 png = "0.17.16"
 # The picture the phone shows for its owner is kept as a JPEG.
 zune-jpeg = { version = "0.4.19", default-features = false }
+image-webp = "0.2"
 # 相册缩略图、图片预览用 WebP 解码。
 # The settings are kept between starts as a JSON file.
 serde = { workspace = true }
@@ -66,6 +67,8 @@ syn = "2.0.119"
 toml = { workspace = true }
 
 [dev-dependencies]
+# 旧仓库的测试用 zip 造一个包。
+zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 # The test that the typeface draws every text the pages write reads them
 # from the source and from each language's file.
 proc-macro2 = "1.0.107"

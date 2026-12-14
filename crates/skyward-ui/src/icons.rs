@@ -6,8 +6,23 @@
 //! the rest are drawn here in their manner, their lines as heavy as the
 //! stock WLAN arcs and round at their ends.
 
+pub const ALL: [Icon; 30] = [Icon::Install, Icon::Backup, Icon::Restore, Icon::Mount, Icon::Wipe, Icon::Gear, Icon::Power, Icon::Globe, Icon::Clock, Icon::Terminal, Icon::Usb, Icon::UsbDrive, Icon::Layers, Icon::Phone, Icon::Lock, Icon::More, Icon::Folder, Icon::Log, Icon::Shield, Icon::Wlan, Icon::Battery, Icon::Systems, Icon::Camera, Icon::Choose, Icon::Pencil, Icon::Record, Icon::Search, Icon::Sort, Icon::SortUp, Icon::SortDown];
 
-pub const ALL: [Icon; 22] = [Icon::Install, Icon::Backup, Icon::Restore, Icon::Mount, Icon::Wipe, Icon::Gear, Icon::Power, Icon::Globe, Icon::Clock, Icon::Terminal, Icon::Usb, Icon::UsbDrive, Icon::Layers, Icon::Phone, Icon::Lock, Icon::More, Icon::Folder, Icon::Log, Icon::Shield, Icon::Wlan, Icon::Battery, Icon::Systems];
+
+impl Icon {
+    /// 写进设置文件用的短名字。
+    pub fn id(self) -> &'static str {
+        match self { Icon::Install => "install", Icon::Backup => "backup", Icon::Restore => "restore", Icon::Mount => "mount", Icon::Wipe => "wipe", Icon::Gear => "gear", Icon::Power => "power", Icon::Globe => "globe", Icon::Clock => "clock", Icon::Terminal => "terminal", Icon::Usb => "usb", Icon::UsbDrive => "usb_drive", Icon::Layers => "layers", Icon::Phone => "phone", Icon::Lock => "lock", Icon::More => "more", Icon::Folder => "folder", Icon::Log => "log", Icon::Shield => "shield", Icon::Wlan => "wlan", Icon::Battery => "battery", Icon::Systems => "systems", Icon::Camera => "camera", Icon::Choose => "choose", Icon::Pencil => "pencil", Icon::Record => "record", Icon::Search => "search", Icon::Sort => "sort", Icon::SortUp => "sort_up", Icon::SortDown => "sort_down" }
+    }
+
+    pub fn from_id(id: &str) -> Option<Icon> {
+        Some(match id { "install" => Icon::Install, "backup" => Icon::Backup, "restore" => Icon::Restore, "mount" => Icon::Mount, "wipe" => Icon::Wipe, "gear" => Icon::Gear, "power" => Icon::Power, "globe" => Icon::Globe, "clock" => Icon::Clock, "terminal" => Icon::Terminal, "usb" => Icon::Usb, "usb_drive" => Icon::UsbDrive, "layers" => Icon::Layers, "phone" => Icon::Phone, "lock" => Icon::Lock, "more" => Icon::More, "folder" => Icon::Folder, "log" => Icon::Log, "shield" => Icon::Shield, "wlan" => Icon::Wlan, "battery" => Icon::Battery, "systems" => Icon::Systems, "camera" => Icon::Camera, "choose" => Icon::Choose, "pencil" => Icon::Pencil, "record" => Icon::Record, "search" => Icon::Search, "sort" => Icon::Sort, "sort_up" => Icon::SortUp, "sort_down" => Icon::SortDown, _ => return None })
+    }
+}
+
+
+
+
 
 use crate::canvas::Canvas;
 use crate::color::Rgba;
@@ -16,8 +31,9 @@ use std::sync::{Arc, Mutex};
 use svgtypes::{SimplePathSegment, SimplifyingPathParser};
 use tiny_skia::{BlendMode, Color, FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Icon {
+    #[default]
     /// An arrow pointing up, as the stock Settings' updater shows it.
     Install,
     /// Two sheets, the one behind with its corner turned, as the stock
@@ -67,10 +83,63 @@ pub enum Icon {
     /// A battery, as the stock Settings' battery shows it.
     Battery,
     /// Two phones, the one behind showing round the one in front.
-    Systems,
+    Systems,    /// Camera。
+    Camera,
+    /// Choose。
+    Choose,
+    /// Pencil。
+    Pencil,
+    /// Record。
+    Record,
+    /// Search。
+    Search,
+    /// Sort。
+    Sort,
+    /// SortUp。
+    SortUp,
+    /// SortDown。
+    SortDown,
+
 }
 
 /// The stock icons' box: every outline here is laid out in it.
+const CAMERA: &[Part] = &[
+    add(Shape::Fill("M3,8 H9.2 L10.8,5 H17.2 L18.8,8 H25 V22 H3 Z")),
+    cut(Shape::Fill("M14,10.6A4.5,4.5 0 1 0 14,19.6A4.5,4.5 0 1 0 14,10.6Z")),
+    add(Shape::Fill("M14,12.4A2.7,2.7 0 1 0 14,17.8A2.7,2.7 0 1 0 14,12.4Z")),
+];
+
+const CHOOSE: &[Part] = &[add(Shape::EvenOdd(
+    "M4,4 H24 V24 H4 Z     M6.6,6.6 V21.4 H21.4 V6.6 Z     M11.2,17.3 L8.4,14.5 L10,12.9 L11.2,14.1 L17.4,7.9 L19,9.5 Z",
+))];
+
+const PENCIL: &[Part] = &[
+    add(Shape::Fill("M4,20.5 L4,24 L7.5,24 L19.4,12.1 L15.9,8.6 Z")),
+    add(Shape::Fill("M21.5,10 L24,7.5 C24.6,6.9 24.6,5.9 24,5.3 L22.7,4 C22.1,3.4 21.1,3.4 20.5,4 L18,6.5 Z")),
+];
+
+const RECORD: &[Part] = &[
+    add(Shape::Fill("M14,2A12,12 0 1 0 14,26A12,12 0 1 0 14,2Z")),
+    cut(Shape::Fill("M14,6.4A7.6,7.6 0 1 0 14,21.6A7.6,7.6 0 1 0 14,6.4Z")),
+    add(Shape::Fill("M14,9.6A4.4,4.4 0 1 0 14,18.4A4.4,4.4 0 1 0 14,9.6Z")),
+];
+
+const SEARCH: &[Part] = &[add(Shape::EvenOdd(
+    "M12,4.2 A7.8,7.8 0 1,1 11.99,4.2 Z     M12,6.4 A5.6,5.6 0 1,0 12.01,6.4 Z     M17.1,17.1 L23.6,23.6 L26,21.2 L19.5,14.7 Z",
+))];
+
+const SORT: &[Part] = &[add(Shape::EvenOdd(
+    "M4,6 H19 V8.6 H4 Z     M4,12 H15 V14.6 H4 Z     M4,18 H11 V20.6 H4 Z     M20,16.5 H22.6 V21.5 H20 Z     M18.2,20.5 L21.3,25.2 L24.4,20.5 Z",
+))];
+
+const SORT_UP: &[Part] = &[add(Shape::EvenOdd(
+    "M4,6 H19 V8.6 H4 Z     M4,12 H15 V14.6 H4 Z     M4,18 H11 V20.6 H4 Z     M20,16.5 H22.6 V21.5 H20 Z     M18.2,17.5 L21.3,12.8 L24.4,17.5 Z",
+))];
+
+const SORT_DOWN: &[Part] = &[add(Shape::EvenOdd(
+    "M4,6 H19 V8.6 H4 Z     M4,12 H15 V14.6 H4 Z     M4,18 H11 V20.6 H4 Z     M20,16.5 H22.6 V21.5 H20 Z     M18.2,20.5 L21.3,25.2 L24.4,20.5 Z",
+))];
+
 const BOX: f32 = 28.0;
 
 /// How a part of a glyph is drawn.
@@ -371,6 +440,14 @@ fn outline(icon: Icon) -> (&'static [Part], f32) {
         Icon::Folder => (FOLDER, FOLDER_SCALE),
         Icon::Log => (LOG, 1.0),
         Icon::Shield => (SHIELD, 1.0),
+        Icon::Camera => (CAMERA, 1.0),
+        Icon::Choose => (CHOOSE, 1.0),
+        Icon::Pencil => (PENCIL, 1.0),
+        Icon::Record => (RECORD, 1.0),
+        Icon::Search => (SEARCH, 1.0),
+        Icon::Sort => (SORT, 1.0),
+        Icon::SortUp => (SORT_UP, 1.0),
+        Icon::SortDown => (SORT_DOWN, 1.0),
         Icon::Wlan => (WLAN, 1.0),
         Icon::Battery => (BATTERY, 1.0),
         Icon::Systems => (SYSTEMS, 1.0),

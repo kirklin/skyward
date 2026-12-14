@@ -5,6 +5,34 @@
 //! a time zone by its name in the tz database, a part or a place by its
 //! name, so a later version that lists them otherwise reads them the same.
 
+
+/// 手动指定的 IPv4：地址、掩码、网关，和 DNS（逗号或空格分隔，可空，空则用网关）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StaticV4 {
+    pub address: String,
+    pub mask: String,
+    pub gateway: String,
+    pub dns: String,
+}
+
+/// 设置文件里的一栏：名字与条目 id。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HomeSection {
+    pub name: String,
+    pub entries: Vec<String>,
+    /// 栏目图标，按 `Icon::id()` 写；空的按 Layels 处理。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub icon: String,
+    /// 图标颜色 `[r, g, b]`；没有就用主题自带的。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_color: Option<[u8; 3]>,
+    /// 在首页折起来了。
+    #[serde(default)]
+    pub collapsed: bool,
+}
+
 use crate::app::{Place, State, SystemZone, SCREEN_OFF, TIME_ZONES};
 use crate::Lang;
 use anyhow::{Context, Result};

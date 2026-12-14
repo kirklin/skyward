@@ -3,7 +3,9 @@
 //!
 //! 文件是 JSON，`kind` 一项说明它是布局，别人的 JSON 不往里导。
 
-use crate::app::{from_ids, normalize, Entry, Section, State};
+use crate::app::{Entry, Section, State};
+use crate::app::home::normalize;
+use crate::app::tiles::from_ids;
 use crate::settings::HomeSection;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};

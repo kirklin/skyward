@@ -668,6 +668,7 @@ impl App {
                 }
             }
             Action::Unavailable(text) => self.say(text, now),
+            Action::FilesOtg => return vec![Effect::FindImages { storage: true, usb: true }],
         }
         Vec::new()
     }

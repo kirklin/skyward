@@ -2,6 +2,16 @@
 //! and the clock do to it, and what it asks of the runtime in return. Each
 //! page's own types, methods and tests are in the module named for it.
 
+pub const SDCARD: &str = "/sdcard";
+
+pub use home::{Entry, Section, DEFAULT_TOP, default_rest, default_sections, rest_is_default};
+pub use state::{ModuleRow, SortKey, AppsScope, ChargeMode, ChargeNow, Fetch, ImageAction, ImageCopy, Pinyin, Record, RecordSetting, SavedWlan, SearchScope, Serving, VbmetaKept};
+pub use tiles::{DEFAULT, TILES, Tile, from_ids, to_text};
+pub use dataapp::DataApp;
+pub use kernel_su::{KernelSuEnd, KernelSuJob, KernelSuStage, KernelSuStatus, KmiRow};
+pub use magisk::MagiskStatus;
+pub use wlan::Field;
+
 use crate::canvas::{Canvas, Run};
 use crate::charge;
 use crate::color::Rgba;
@@ -37,6 +47,15 @@ use skyward_vab::{BootSlots, Hold, Slot, SnapshotState, Standing};
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
+pub mod charging;
+pub mod dataapp;
+pub mod dataapp_list;
+pub mod home;
+pub mod kernel_su;
+pub mod magisk;
+pub mod modules;
+pub mod partitions;
+pub mod tiles;
 mod act;
 mod backup;
 mod brightness;
@@ -341,6 +360,8 @@ pub enum Confirm {
 /// What a control does when touched.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
+    /// 打开 U 盘上的文件页。
+    FilesOtg,
     Open(Screen),
     /// Leave the decrypt page for the page it was opened from; the page
     /// the recovery started on, for the home page without keeping it
@@ -585,6 +606,8 @@ pub enum Shot {
 /// Work the runtime carries out on the UI's behalf.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
+    /// 列出能读到的镜像：内部存储与 U 盘。
+    FindImages { storage: bool, usb: bool },
     Reboot(Target),
     /// A short tap of the vibration motor.
     Haptic,

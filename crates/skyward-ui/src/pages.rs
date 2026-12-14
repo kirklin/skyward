@@ -118,6 +118,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::WlanPassword => wlan_password(cx),
         Screen::WlanNetwork => wlan_network(cx),
         Screen::WlanAdd => wlan_add(cx),
+        Screen::FileTransfer => file_transfer(cx),
         // 页面还没接上：给一个空页，别让整个 render 崩。
         _ => Frame::new(cx.t, crate::canvas::Canvas::new(1, 1), Vec::new(), "", 0.0),
     }
@@ -4166,6 +4167,49 @@ const SERVE: [&str; 3] = ["无线传输", "無線傳輸", "Wireless transfer"];
 
 const STOPPED_APPS: [&str; 3] = ["已停用的应用", "已停用的應用程式", "Disabled apps"];
 
+/// 文件传输：内部存储交给电脑的那一个开关，以及它现在到底是不是在跑。
+pub fn file_transfer(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let top = t.m.content_top;
+    let on = s.file_transfer;
+    let open = s.data.storage_open();
+
+    let y = widgets::section_first(&mut c, t, f, top, l.pick3(["开关", "開關", "Switch"]));
+    let rows = [Row::new(l.pick3(["文件传输", "檔案傳輸", "File transfer"])).icon(BLUE, Icon::Usb).subtitle(l.pick3([
+        "打开后内部存储交给电脑；数据线插上，电脑上就能看到手机。",
+        "開啟後內部儲存交給電腦；資料線插上，電腦上就能看到手機。",
+        "Turn it on and internal storage goes to the computer: plug the cable in and the phone shows up there.",
+    ])).trail(Trail::Switch(on))];
+    let list = widgets::list(&mut c, t, f, y, &rows);
+    out.push(Hit { rect: list.rows[0], action: Action::Toggle(Switch::FileTransfer) });
+    let mut y = list.bottom;
+
+    // 「现在」这一格说实话：开关开着，服务没跑起来也照说。
+    y = widgets::section(&mut c, t, f, y + t.m.card_gap, l.pick3(["现在", "現在", "Now"]));
+    let now = match (s.transfer_running, open) {
+        (false, _) => l.pick3(["关着，电脑上看不到手机", "關著，電腦上看不到手機", "Off: the computer finds no phone"]),
+        (true, true) => l.pick3(["开着，内部存储已经交给电脑", "開著，內部儲存已經交給電腦", "On: internal storage is offered"]),
+        (true, false) => l.pick3([
+            "开着，但内部存储还没解锁，暂时不交给电脑",
+            "開著，但內部儲存還沒解鎖，暫時不交給電腦",
+            "On, but internal storage is not unlocked yet, so nothing is offered",
+        ]),
+    };
+    let rows = [Row::new(now).icon(if s.transfer_running { BLUE } else { SLATE }, Icon::Layers)];
+    let list = widgets::list(&mut c, t, f, y, &rows);
+    y = list.bottom;
+
+    let note = l.pick3([
+        "开关只决定 recovery 里那套 MTP 服务跑不跑；电脑上看不看得见，还要数据线插在电脑上、电脑认这个设备。数据分区没解锁时不会把盘交出去，先解密再来。",
+        "開關只決定 recovery 裡那套 MTP 服務跑不跑；電腦上看不看得見，還要資料線插在電腦上、電腦認這個裝置。資料分區沒解鎖時不會把盤交出去，先解密再來。",
+        "The switch settles whether the recovery's own MTP service runs: whether the computer sees the phone still needs the cable in it and the device recognised there. Nothing is offered while the data partition is locked, so unlock it first.",
+    ]);
+    let y = widgets::footnote(&mut c, t, f, y + t.m.dp(10.0), note);
+
+    Frame::new(t, fit(c, t, y), out, l.pick3(["文件传输", "檔案傳輸", "File transfer"]), top)
+}
 
 #[cfg(test)]
 mod tests {

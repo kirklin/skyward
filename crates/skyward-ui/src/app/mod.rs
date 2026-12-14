@@ -26,8 +26,10 @@ use crate::theme::Theme;
 use crate::widgets::{self, Bar, Bolt, Cap, Layer, WlanMark};
 use skyward_info::DeviceInfo;
 use skyward_install::{Candidate as FlashCandidate, Event, ImageKind, Outcome, Place as FlashPlace, Reflash, Refusal, Stage, Target as FlashTarget};
+use skyward_ksu::{BootState, KsuModule};
 use skyward_net::download::{Failure, Progress};
 use skyward_net::github::{Build, Newest};
+use skyward_net::ksu::{Channel, KsuRelease};
 use skyward_net::release::{Release, Unanswered};
 use skyward_net::saved::{Saved, SavedNetworks, SSID_MAX};
 use skyward_net::supplicant::Security;
@@ -49,6 +51,7 @@ mod frame;
 mod input;
 mod install;
 mod keys;
+mod ksu;
 mod manager;
 mod mount;
 mod nav;
@@ -76,6 +79,7 @@ pub use entry::*;
 pub use filesystem::*;
 pub use frame::*;
 pub use install::*;
+pub use ksu::*;
 pub use manager::*;
 pub use mount::*;
 pub use prefs::*;
@@ -218,6 +222,10 @@ pub enum Screen {
     /// A network added by hand: its name, how it is protected and its
     /// password, typed on the screen's keyboard.
     WlanAdd,
+    /// KernelSU LKM boot patching and module management.
+    KernelSu,
+    /// One KernelSU module, to enable, disable or delete it.
+    KernelSuModule,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -260,6 +268,12 @@ pub enum Confirm {
     RemoveSystem,
     /// Install the system the installer holds with the room chosen.
     InstallSystem,
+    /// Download the latest KernelSU LKM and patch the active boot/init_boot partition.
+    KsuPatch,
+    /// Restore the stock boot/init_boot partition or strip KernelSU from it.
+    KsuRestore,
+    /// Delete the selected KernelSU module from /data/adb/modules.
+    DeleteKsuModule,
 }
 
 /// What a control does when touched.
@@ -465,6 +479,22 @@ pub enum Action {
     UpdateSkyward,
     /// Stop downloading the build.
     StopSkywardUpdate,
+    /// Pick the upstream KernelSU channel to check and patch from.
+    PickKsuChannel(Channel),
+    /// Ask GitHub for the chosen KernelSU channel's newest release.
+    CheckKsu,
+    /// Stop an active KernelSU download before patching begins.
+    StopKsuJob,
+    /// Ask to confirm restoring the stock boot image / uninstalling KernelSU.
+    AskKsuRestore,
+    /// Refresh the list of installed KernelSU modules.
+    KsuRefreshModules,
+    /// Open one KernelSU module's details page.
+    OpenKsuModule(usize),
+    /// Enable or disable the KernelSU module currently shown.
+    KsuToggleModule,
+    /// Disable all installed KernelSU modules at once (bootloop rescue).
+    KsuDisableAllModules,
     /// A control whose work is not wired up yet; touching it says so.
     Unavailable(&'static str),
 }
@@ -710,6 +740,24 @@ pub enum Effect {
     /// Merge the update that waits in the slot the phone runs from,
     /// telling how it goes with [`App::set_update`].
     Merge,
+    /// Probe kernel KMI, active boot/init_boot partition status, and installed KernelSU modules.
+    ReadKsu,
+    /// Query GitHub for the latest release of `channel` matching `kmi`.
+    CheckKsu { channel: Channel, kmi: String },
+    /// Download, patch, verify, and flash `release` into the active boot/init_boot partition.
+    PatchKsu(KsuRelease),
+    /// Restore stock backup or strip KernelSU from the active boot/init_boot partition.
+    RestoreKsu,
+    /// Stop the active KernelSU download.
+    StopKsuJob,
+    /// Re-read `/data/adb/modules`.
+    KsuRefreshModules,
+    /// Enable or disable one KernelSU module.
+    KsuSetModuleEnabled { id: String, enabled: bool },
+    /// Disable all KernelSU modules in `/data/adb/modules`.
+    KsuDisableAllModules,
+    /// Delete module `id` immediately from `/data/adb/modules`.
+    KsuDeleteModule(String),
 }
 
 enum Drag {

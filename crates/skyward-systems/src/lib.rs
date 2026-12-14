@@ -50,13 +50,17 @@ pub struct Other {
 }
 
 /// What the installed system calls itself, by its properties: HyperOS by
-/// the major version Xiaomi gives it, any other by its Android version;
-/// with the build it is, where it says.
+/// the major version Xiaomi gives it, ColorOS by the version OPLUS gives it,
+/// any other by its Android version; with the build it is, where it says.
 pub fn installed_name(props: &HashMap<String, String>, version_prop: &str) -> Named {
-    let name = match (props.get("ro.mi.os.version.code"), props.get("ro.build.version.release")) {
-        (Some(code), _) => format!("HyperOS {code}"),
-        (None, Some(release)) => format!("Android {release}"),
-        (None, None) => "Android".into(),
+    let name = if let Some(code) = props.get("ro.mi.os.version.code") {
+        format!("HyperOS {code}")
+    } else if let Some(ver) = props.get("ro.build.version.oplusrom.display").or_else(|| props.get("ro.build.version.oplusrom")) {
+        format!("ColorOS {}", ver.strip_prefix('V').unwrap_or(ver))
+    } else if let Some(release) = props.get("ro.build.version.release") {
+        format!("Android {release}")
+    } else {
+        "Android".into()
     };
     let version = props.get(version_prop).or_else(|| props.get("ro.build.display.id")).cloned();
     Named { name, version }

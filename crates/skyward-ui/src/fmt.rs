@@ -1114,6 +1114,15 @@ pub fn skyward_download_failure(l: Lang, f: &DownloadFailure) -> String {
     }
 }
 
+/// Toast shown after disabling all installed KernelSU modules.
+pub fn ksu_disabled_all(l: Lang, count: usize) -> String {
+    if count == 0 {
+        l.pick(texts::ksu::DISABLED_NONE).to_string()
+    } else {
+        texts::ksu::disabled_count(l, count)
+    }
+}
+
 /// How the terminal page's shell ended.
 pub fn term_end(l: Lang, end: &TermEnd) -> String {
     match end {

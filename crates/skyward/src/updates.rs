@@ -10,7 +10,7 @@ use skyward_net::download::{self, Damaged, Failure, Next, NoRoom, Progress, Refu
 use skyward_net::github::{self, Build, Newest};
 use skyward_net::http::{self, Servers};
 use skyward_net::reach::{self, Reach};
-use skyward_net::release::{self, Installed, Release, Unanswered};
+use skyward_net::release::{self, Query, Release, Unanswered};
 use skyward_vab::Slot;
 use std::os::fd::RawFd;
 use std::path::{Path, PathBuf};
@@ -36,12 +36,12 @@ pub enum Task {
     /// Ask `server` for the newest system for `installed`. Where that
     /// fails, `probe`, the page that tells whether the network joined
     /// reaches the internet, says whether the network is why.
-    Check { server: String, probe: String, installed: Installed },
+    Check { server: String, probe: String, query: Query },
     /// Download `release`'s full package to `path`; `server` is asked again
     /// for where it is when the addresses it gave have run out. Where a
     /// try fails on the way to a server, `probe` says whether the network
     /// is why, which the download then waits for.
-    Download { server: String, probe: String, installed: Installed, release: Release, path: PathBuf },
+    Download { server: String, probe: String, query: Query, release: Release, path: PathBuf },
     /// Ask GitHub for Skyward's newest release and its zip for the phone
     /// `codename` names; where that fails, `probe` says whether the network
     /// is why.
@@ -111,10 +111,10 @@ impl Worker {
                 // The package's exact length is asked of where it is
                 // downloaded from: the server gives it rounded, in units
                 // of 1024. Without it the rounded one shows.
-                Task::Check { server, probe, installed } => {
+                Task::Check { server, probe, query } => {
                     let a = http::agent(servers.clone());
                     *using.lock().expect("the agent is not held by a thread that panicked") = Some(a.clone());
-                    let mut answer = release::ask(&a, &server, &installed).map_err(|e| unanswered(&e, &server, &probe, &servers));
+                    let mut answer = release::ask_query(&a, &server, &query).map_err(|e| unanswered(&e, &server, &probe, &servers));
                     if let Ok(Some(r)) = &mut answer {
                         match release::length(&a, &r.urls[0]) {
                             Ok(length) => r.length = Some(length),
@@ -128,14 +128,14 @@ impl Worker {
                 // A signed address runs out a day after the server gave
                 // it: once one is turned down, the server is asked again
                 // for where the package is.
-                Task::Download { server, probe, installed, release, path } => {
+                Task::Download { server, probe, query, release, path } => {
                     let mut asked_again = false;
                     let mut refused = |a: &ureq::Agent| {
                         if asked_again {
                             return Again::Retry;
                         }
                         asked_again = true;
-                        match release::ask(a, &server, &installed) {
+                        match release::ask_query(a, &server, &query) {
                             Ok(Some(fresh)) if fresh.md5 == release.md5 => Again::From(fresh.urls),
                             Ok(_) => Again::End(End::Failed(Failure::Changed)),
                             Err(again) => {

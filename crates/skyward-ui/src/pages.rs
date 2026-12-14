@@ -5316,6 +5316,64 @@ pub fn tasks(cx: &Ctx) -> Frame {
     Frame::new(t, c, out, l.pick3(["任务", "任務", "Tasks"]), top)
 }
 
+/// Tools for the experienced.
+/// The folder the file manager shows, served to a browser on the same
+/// network: the folder, the switch that serves it, and where it is.
+pub fn serve(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let m = &t.m;
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let mut y = widgets::section(&mut c, t, f, m.content_top, l.pick3(["传输", "傳輸", "Transfer"]));
+    let folder = &s.files.path;
+    let row = Row::new(l.pick3(["文件夹", "資料夾", "Folder"]))
+        .icon(BLUE, Icon::Folder)
+        .subtitle(folder)
+        .trail(Trail::Value(l.pick3(["更改", "更改", "Change"])));
+    let pick = widgets::list(&mut c, t, f, y, &[row]);
+    out.extend(hits(&pick.rows, &[Action::ServePick]));
+    y = widgets::section(&mut c, t, f, pick.bottom, l.pick3(["服务", "服務", "Server"]));
+    let on = matches!(s.serving, Serving::Running { .. });
+    let mut line = Row::new(l.pick3(["启动服务", "啟動服務", "Serve"]))
+        .icon(if on { GREEN } else { SLATE }, Icon::Globe)
+        .trail(Trail::Switch(on));
+    if let Serving::Failed(why) = &s.serving {
+        line = line.subtitle(why);
+    }
+    let run = widgets::list(&mut c, t, f, y, &[line]);
+    out.extend(hits(&run.rows, &[Action::ServeToggle]));
+    let below = run.bottom;
+    let bottom;
+    if let Serving::Running { at, served } = &s.serving {
+        let said = tr!(l, "已应答 {served} 次请求", "已回應 {served} 次請求", "{served} requests answered");
+        // 没有连上 WLAN 时端口其实是开着的，只是没有地址可以给别人：
+        // 编一个 `http://<phone>:8080/` 出来，照着敲只会「找不到主机」
+        // （2026-11-25）。
+        let address = match at {
+            Some(at) => at.clone(),
+            None => l
+                .pick3([
+                    "WLAN 未连接，连上后再看地址",
+                    "Wi-Fi 未連線，連上後再看位址",
+                    "Not joined to Wi-Fi; the address shows once it is",
+                ])
+                .to_owned(),
+        };
+        bottom = widgets::info_card(&mut c, t, f, below + m.card_gap, &[
+            (l.pick3(["地址", "位址", "Address"]), address),
+            (l.pick3(["请求", "請求", "Requests"]), said),
+        ]);
+    } else {
+        let hint = l.pick3([
+            "启动服务后，在同一网络下用浏览器打开给出的地址，即可上传或下载这个文件夹里的文件。WLAN 需先连接。",
+            "啟動服務後，在同一網路下用瀏覽器開啟給出的位址，即可上傳或下載這個資料夾裡的檔案。Wi-Fi 需先連線。",
+            "Once the server is on, open the address it gives in a browser on the same network to move files in and out of this folder. Wi-Fi has to be joined first.",
+        ]);
+        bottom = widgets::footnote(&mut c, t, f, below, hint);
+    }
+    Frame::new(t, fit(c, t, bottom), out, l.pick3(SERVE), m.content_top)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

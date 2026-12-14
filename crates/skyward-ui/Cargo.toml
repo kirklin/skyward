@@ -7,6 +7,11 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+# 26 键拼音的 C 适配层（native/pinyin.cpp）只在 unix 上编；Windows 主机与没打
+# 开这个 feature 的构建退化成没有引擎，options() 永远返回空。
+pinyin-input = []
+
 [dependencies]
 anyhow = { workspace = true }
 ab_glyph = "0.2.32"

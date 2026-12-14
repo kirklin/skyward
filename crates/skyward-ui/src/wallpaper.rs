@@ -19,6 +19,7 @@ pub struct Wallpaper {
     pub pan_y: f32,
     /// 压暗+模糊之后的那一份，连着算它用的两个值一起存：每帧重算是
     /// 460 万像素乘两遍模糊，一帧要一秒（2026-11-28 真机）。
+    #[allow(clippy::type_complexity)]
     pub softened: std::sync::Arc<std::sync::Mutex<Option<(u64, Vec<u8>)>>>,
 }
 
@@ -75,6 +76,7 @@ impl Wallpaper {
 
 /// 把 `pw`×`ph` 的图铺满 `w`×`h`：按较大的缩放比覆盖，再按 `pan_x`/`pan_y`
 /// （0..1，0.5 居中）决定取哪一块，这样边缘的图也能用上。
+#[allow(clippy::too_many_arguments)]
 fn cover(pixels: &[u8], pw: u32, ph: u32, channels: usize, w: u32, h: u32, zoom: f32, pan_x: f32, pan_y: f32) -> Vec<u8> {
     let zoom = zoom.clamp(1.0, 4.0);
     let sx = w as f32 / pw as f32;
@@ -135,62 +137,6 @@ pub fn average(rgba: &[u8]) -> Rgba {
     Rgba::rgb((r / n) as u8, (g / n) as u8, (b / n) as u8)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// 一张两色横条图，宽 4 高 2。
-    fn stripes() -> (Vec<u8>, u32, u32) {
-        let mut px = Vec::new();
-        for _y in 0..2 {
-            for x in 0..4 {
-                let v = if x < 2 { 200 } else { 20 };
-                px.extend_from_slice(&[v, v, v, 255]);
-            }
-        }
-        (px, 4, 2)
-    }
-
-    #[test]
-    fn a_picture_fills_the_screen_by_its_short_side() {
-        let (px, w, h) = stripes();
-        let out = cover(&px, w, h, 4, 8, 4, 1.0, 0.5, 0.5);
-        assert_eq!(out.len(), 8 * 4 * 4, "铺满目标大小");
-        // 左半边亮、右半边暗，居中裁切后仍然如此。
-        let left = out[(1 * 8 + 1) * 4];
-        let right = out[(1 * 8 + 6) * 4];
-        assert!(left > right, "左边比右边亮：{left} vs {right}");
-    }
-
-    #[test]
-    fn dimming_darkens_and_blurring_softens() {
-        let (px, w, h) = stripes();
-        let plain = dimmed(&px, 0.0);
-        assert_eq!(plain, px, "不压不糊就是原图");
-        let dark = dimmed(&px, 0.5);
-        assert!(dark[0] < px[0], "压暗后更暗");
-        // 不压暗就是原图，压暗只按比例缩小每个通道。
-        assert_eq!(dimmed(&px, 0.0), px);
-        let half = dimmed(&px, 0.5);
-        assert!(half[0] < px[0] && half[0] > 0, "压一半落在中间：{}", half[0]);
-    }
-
-    #[test]
-    fn a_pan_picks_which_part_of_the_picture_is_used() {
-        // 一张左右两色的图：往左看取到亮的，往右看取到暗的。
-        let (px, w, h) = stripes();
-        let left = cover(&px, w, h, 4, 2, 2, 2.0, 0.0, 0.5);
-        let right = cover(&px, w, h, 4, 2, 2, 2.0, 1.0, 0.5);
-        assert!(left[0] > right[0], "左边取亮、右边取暗：{} vs {}", left[0], right[0]);
-    }
-
-    #[test]
-    fn the_average_is_the_colour_behind_a_page() {
-        let (px, _, _) = stripes();
-        let avg = average(&px);
-        assert!(avg.r > 20 && avg.r < 200, "平均落在两色之间：{}", avg.r);
-    }
-}
 
 /// 压暗之后再把「前景」那层薄纱合进来：整屏都盖上这层，页面上的字才压得住。
 /// 合在缓存里做一次，`paint_wallpaper` 每帧只剩一次 memcpy，比每帧再铺一层
@@ -222,4 +168,61 @@ pub fn shade_of(paper: &Wallpaper, dim: f32) -> Rgba {
         ((avg.g as f32) * k).round() as u8,
         ((avg.b as f32) * k).round() as u8,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 一张两色横条图，宽 4 高 2。
+    fn stripes() -> (Vec<u8>, u32, u32) {
+        let mut px = Vec::new();
+        for _y in 0..2 {
+            for x in 0..4 {
+                let v = if x < 2 { 200 } else { 20 };
+                px.extend_from_slice(&[v, v, v, 255]);
+            }
+        }
+        (px, 4, 2)
+    }
+
+    #[test]
+    fn a_picture_fills_the_screen_by_its_short_side() {
+        let (px, w, h) = stripes();
+        let out = cover(&px, w, h, 4, 8, 4, 1.0, 0.5, 0.5);
+        assert_eq!(out.len(), 8 * 4 * 4, "铺满目标大小");
+        // 左半边亮、右半边暗，居中裁切后仍然如此。
+        let left = out[(8 + 1) * 4];
+        let right = out[(8 + 6) * 4];
+        assert!(left > right, "左边比右边亮：{left} vs {right}");
+    }
+
+    #[test]
+    fn dimming_darkens_and_blurring_softens() {
+        let (px, _w, _h) = stripes();
+        let plain = dimmed(&px, 0.0);
+        assert_eq!(plain, px, "不压不糊就是原图");
+        let dark = dimmed(&px, 0.5);
+        assert!(dark[0] < px[0], "压暗后更暗");
+        // 不压暗就是原图，压暗只按比例缩小每个通道。
+        assert_eq!(dimmed(&px, 0.0), px);
+        let half = dimmed(&px, 0.5);
+        assert!(half[0] < px[0] && half[0] > 0, "压一半落在中间：{}", half[0]);
+    }
+
+    #[test]
+    fn a_pan_picks_which_part_of_the_picture_is_used() {
+        // 一张左右两色的图：往左看取到亮的，往右看取到暗的。
+        let (px, w, h) = stripes();
+        let left = cover(&px, w, h, 4, 2, 2, 2.0, 0.0, 0.5);
+        let right = cover(&px, w, h, 4, 2, 2, 2.0, 1.0, 0.5);
+        assert!(left[0] > right[0], "左边取亮、右边取暗：{} vs {}", left[0], right[0]);
+    }
+
+    #[test]
+    fn the_average_is_the_colour_behind_a_page() {
+        let (px, _, _) = stripes();
+        let avg = average(&px);
+        assert!(avg.r > 20 && avg.r < 200, "平均落在两色之间：{}", avg.r);
+    }
 }

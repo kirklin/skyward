@@ -155,6 +155,7 @@ struct Font {
     /// 位图字体（CBDT）：旗帜那一份是这一种，字形是 PNG。
     bitmap: bool,
     /// 每个字号每个字符（或合字字形）画过一次的小图。
+    #[allow(clippy::type_complexity)]
     cache: RefCell<HashMap<(u32, u16), Option<Rc<Art>>>>,
 }
 
@@ -264,6 +265,7 @@ impl Font {
         let scale = ppem as f32 / upem;
         let (fw, fh) = (ppem as f32 * 1.05, ppem as f32 * 1.2);
         let (ox, oy) = (ppem as f32 * 0.02, ppem as f32);
+        #[allow(clippy::type_complexity)]
         let mut parts: Vec<(Vec<Seg>, Rgba, Option<(f32, f32, f32, f32)>)> = Vec::new();
         for shape in &painter.shapes {
             let m = shape.transform;

@@ -131,11 +131,19 @@ mod tests {
 
     /// Read into `texts` what every source file in `folder` writes, those
     /// in the folders under it too.
+    ///
+    /// emoji.rs 与 avatar.rs 除外：它们写的是 emoji 本身，画的人是
+    /// NotoColorEmoji，不是 MiSans，字体测试不该把它们算进来。
     fn read(texts: &mut Texts, folder: &Path) {
         for entry in fs::read_dir(folder).unwrap() {
             let path = entry.unwrap().path();
             if path.is_dir() {
                 read(texts, &path);
+                continue;
+            }
+            if matches!(path.file_name().and_then(|n| n.to_str()),
+                        Some("emoji.rs" | "avatar.rs"))
+            {
                 continue;
             }
             let file = syn::parse_file(&fs::read_to_string(&path).unwrap()).unwrap_or_else(|e| panic!("parse {}: {e}", path.display()));

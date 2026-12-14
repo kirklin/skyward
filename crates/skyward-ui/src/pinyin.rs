@@ -21,8 +21,12 @@ pub struct Pick {
 pub const PER_PAGE: usize = 3;
 
 /// 解码器的上限：一次最多问几个字、几条候选、多长的串（与 C 适配层一致）。
+/// 只用得上解码器时才有意义，所以跟着 feature 一起编。
+#[cfg(all(feature = "pinyin-input", unix))]
 const MAX_SPELLING: usize = 32;
+#[cfg(all(feature = "pinyin-input", unix))]
 const MAX_CHARS: usize = 16;
+#[cfg(all(feature = "pinyin-input", unix))]
 const MAX_CANDIDATES: usize = 24;
 
 /// 一串小写字母能写出的候选，整句、整词在前，单字在后。空表示还看不出要打

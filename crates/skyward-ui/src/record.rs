@@ -30,7 +30,7 @@
 //!   （P 帧整帧 skip，只有几十字节），文件是恒定帧率。
 //!
 //! 文件本身是标准的 MP4：`ftyp` + `mdat`（一帧一个 sample，AVCC 长度前缀）
-//! + 收尾的 `moov`（`stsd` 里 `avc1` + `avcC`，`stss` 记着哪些是 IDR，
+//! 加收尾的 `moov`（`stsd` 里 `avc1` 和 `avcC`，`stss` 记着哪些是 IDR，
 //! sample 表一秒一个 chunk，时基 90 kHz）。ffmpeg、VLC、**手机相册**都放得开。
 
 use anyhow::{Context, Result};
@@ -988,11 +988,12 @@ impl Mp4 {
         let dinf = boxed(b"dinf", boxed(b"dref", dref));
 
         // avcC：profile / level 从前三个字节抄，长度前缀 4 字节，一组 SPS/PPS。
-        let mut c = Vec::new();
-        c.push(1); // configurationVersion
-        c.push(sps.get(1).copied().unwrap_or(0x42)); // AVCProfileIndication
-        c.push(sps.get(2).copied().unwrap_or(0x00)); // profile_compatibility
-        c.push(sps.get(3).copied().unwrap_or(0x1F)); // AVCLevelIndication
+        let mut c = vec![
+            1,                                          // configurationVersion
+            sps.get(1).copied().unwrap_or(0x42),        // AVCProfileIndication
+            sps.get(2).copied().unwrap_or(0x00),        // profile_compatibility
+            sps.get(3).copied().unwrap_or(0x1F),        // AVCLevelIndication
+        ];
         c.push(0xFF); // 6 位保留 + lengthSizeMinusOne = 3
         c.push(0xE1); // 3 位保留 + numOfSequenceParameterSets = 1
         c.extend_from_slice(&(sps.len() as u16).to_be_bytes());
@@ -1261,7 +1262,7 @@ mod tests {
         assert!((yuv.v[0] as i32 - 128).abs() <= 1, "grey V {}", yuv.v[0]);
 
         let mut red = vec![0u8; w * h * 3];
-        for px in red.chunks_exact_mut(3) {
+        for px in red.as_chunks_mut::<3>().0 {
             px[0] = 255;
         }
         to_i420(&red, w, h, &mut yuv);

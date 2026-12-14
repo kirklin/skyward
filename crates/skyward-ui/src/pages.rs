@@ -128,6 +128,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::KernelSuKmi => kernel_su_kmi(cx),
         Screen::Layout => layout(cx),
         Screen::PickPartition => pick_partition(cx),
+        Screen::HomeSectionView => home_section_view(cx),
         // 页面还没接上：给一个空页，别让整个 render 崩。
         _ => Frame::new(cx.t, crate::canvas::Canvas::new(1, 1), Vec::new(), "", 0.0),
     }
@@ -4663,6 +4664,103 @@ pub fn pick_partition(cx: &Ctx) -> Frame {
     ]);
     let bottom = widgets::footnote(&mut c, t, f, bottom, note);
     Frame::new(t, fit(c, t, bottom), out, l.pick3(["写入分区", "寫入分割區", "Write to a partition"]), top)
+}
+
+/// 某一栏自己的页面：这一栏的条目在这里排序；「其他」里的条目点一下收进来；
+/// 最下面能改名、上下挪、删除（删了条目回「其他」）。
+pub fn home_section_view(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let m = &t.m;
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let mut y = m.content_top;
+    let title = l.pick3(["首页分组", "首頁分組", "Home groups"]);
+    let Some(i) = s.section_view.filter(|i| *i < s.home_sections.len()) else {
+        return Frame::new(t, fit(c, t, y), out, title, m.content_top);
+    };
+    let section = &s.home_sections[i];
+    // 栏名画成页面里的小标题：`Frame` 的标题只收静态字。
+    y = widgets::section_first(&mut c, t, f, y, &section.name);
+    let hint = l.pick3([
+        "点一条拎起来，再点一条放到它前面。",
+        "點一條拎起來，再點一條放到它前面。",
+        "Tap an entry to pick it up, then tap where it goes.",
+    ]);
+    let pick = s.home_pick;
+    if section.entries.is_empty() {
+        y = widgets::footnote(
+            &mut c,
+            t,
+            f,
+            y,
+            l.pick3([
+                "这一栏还是空的：下面「其他」里的条目点一下就进来。",
+                "這一欄還是空的：下面「其他」裡的條目點一下就進來。",
+                "This group is empty: tap entries under Others to bring them in.",
+            ]),
+        );
+    } else {
+        let rows: Vec<Row> = section
+            .entries
+            .iter()
+            .map(|entry| {
+                let mut row = Row::new(entry.shown(l, &s.entry_names)).icon(home_color(*entry), entry.icon());
+                if pick == Some(*entry) {
+                    row = row.subtitle(hint);
+                }
+                row
+            })
+            .collect();
+        let list = widgets::list(&mut c, t, f, y, &rows);
+        let actions: Vec<Action> = section
+            .entries
+            .iter()
+            .map(|entry| match pick {
+                Some(picked) if picked == *entry => Action::HomePick(*entry),
+                Some(_) => Action::HomePlace(*entry),
+                None => Action::HomePick(*entry),
+            })
+            .collect();
+        out.extend(hits(&list.rows, &actions));
+        y = list.bottom;
+    }
+    if !s.home_rest.is_empty() {
+        y = widgets::section(&mut c, t, f, y + m.card_gap, l.pick3(["其他里的条目", "其他裡的條目", "Entries in Others"]));
+        let rows: Vec<Row> = s
+            .home_rest
+            .iter()
+            .map(|entry| Row::new(entry.shown(l, &s.entry_names)).icon(home_color(*entry), entry.icon()).trail(Trail::Arrow))
+            .collect();
+        let list = widgets::list(&mut c, t, f, y, &rows);
+        out.extend(hits(&list.rows, &s.home_rest.iter().map(|entry| Action::HomeAdopt(*entry)).collect::<Vec<_>>()));
+        y = list.bottom;
+    }
+    let more = widgets::list(
+        &mut c,
+        t,
+        f,
+        y + m.card_gap,
+        &[
+            Row::new(l.pick3(["改名", "改名", "Rename"])).trail(Trail::Arrow),
+            Row::new(l.pick3(["上移这一栏", "上移這一欄", "Move up"])).trail(Trail::Arrow),
+            Row::new(l.pick3(["下移这一栏", "下移這一欄", "Move down"])).trail(Trail::Arrow),
+            Row::new(l.pick3(["删除这一栏", "刪除這一欄", "Remove this group"])).tint(t.pal.danger),
+        ],
+    );
+    out.extend(hits(&more.rows, &[
+        Action::HomeEditSection(i),
+        Action::HomeShiftSection { at: i, up: true },
+        Action::HomeShiftSection { at: i, up: false },
+        Action::HomeDeleteSection(i),
+    ]));
+    let note = widgets::footnote(
+        &mut c,
+        t,
+        f,
+        more.bottom,
+        l.pick3(["删掉的栏里的条目回到「其他」。", "刪掉的欄裡的條目回到「其他」。", "Entries of a removed group go back to Others."]),
+    );
+    Frame::new(t, fit(c, t, note), out, title, m.content_top)
 }
 
 #[cfg(test)]

@@ -129,6 +129,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::Layout => layout(cx),
         Screen::PickPartition => pick_partition(cx),
         Screen::HomeSectionView => home_section_view(cx),
+        Screen::KernelSu => kernel_su(cx),
         // 页面还没接上：给一个空页，别让整个 render 崩。
         _ => Frame::new(cx.t, crate::canvas::Canvas::new(1, 1), Vec::new(), "", 0.0),
     }
@@ -4761,6 +4762,136 @@ pub fn home_section_view(cx: &Ctx) -> Frame {
         l.pick3(["删掉的栏里的条目回到「其他」。", "刪掉的欄裡的條目回到「其他」。", "Entries of a removed group go back to Others."]),
     );
     Frame::new(t, fit(c, t, note), out, title, m.content_top)
+}
+
+/// KernelSU 的页：现状、要写的 KMI，以及写进当前槽的 boot 镜像。
+pub fn kernel_su(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let mut y = t.m.content_top;
+
+    let status = s.kernel_su.as_ref().and_then(|r| r.as_ref().ok());
+    let why = match s.kernel_su.as_ref() {
+        Some(Err(why)) => Some(why.clone()),
+        _ => None,
+    };
+    let mut rows = Vec::new();
+    let version = status.and_then(|st| st.version.clone()).unwrap_or_else(|| l.pick3(["无", "無", "None"]).into());
+    let (slot_label, lock_label, latest_label) = (
+        tr!(l, "当前槽位", "目前槽位", "Current slot"),
+        tr!(l, "开机锁", "開機鎖", "Bootloader"),
+        tr!(l, "在线最新", "線上最新", "Latest online"),
+    );
+    let latest = online_saying(l, s.latest_kernelsu.as_deref(), status.and_then(|st| st.version.as_deref()), !status.is_some_and(|st| st.installed));
+    match status {
+        Some(st) => {
+            let state_row = if st.installed {
+                l.pick3(["已安装", "已安裝", "Installed"])
+            } else {
+                l.pick3(["未安装", "未安裝", "Not installed"])
+            };
+            rows.push(Row::new(state_row).trail(Trail::Value(&version)));
+            rows.push(Row::new(&latest_label).trail(Trail::Value(&latest)));
+            if let Some(target) = &st.backup_target {
+                rows.push(Row::new(l.pick3(["已写入", "已寫入", "Written to"])).trail(Trail::Value(target)));
+            }
+            if let Some(slot) = &st.slot {
+                rows.push(Row::new(&slot_label).trail(Trail::Value(slot)));
+            }
+            let locked = if st.unlocked {
+                l.pick3(["已解锁", "已解鎖", "Unlocked"])
+            } else {
+                l.pick3(["已锁定", "已鎖定", "Locked"])
+            };
+            rows.push(Row::new(&lock_label).trail(Trail::Value(locked)));
+        }
+        None => rows.push(Row::new(l.pick3(["读取失败", "讀取失敗", "Couldn't read"])).trail(Trail::None)),
+    }
+    let list = widgets::list(&mut c, t, f, y, &rows);
+    y = list.bottom + t.m.card_gap;
+
+    let said = match s.kernel_su_job.as_ref().map(|j| j.stage) {
+        Some(_) if s.kernel_su_job.as_ref().is_some_and(|j| j.outcome.is_none()) => {
+            l.pick3(["正在写入 KernelSU…", "正在寫入 KernelSU…", "Writing KernelSU…"])
+        }
+        _ => l.pick3(["写入 KernelSU", "寫入 KernelSU", "Write KernelSU"]),
+    };
+    let stage_note = widgets::footnote(&mut c, t, f, y, said);
+    y = stage_note + t.m.card_gap;
+    let idle = tr!(l, "滑动以写入 KernelSU", "滑動以寫入 KernelSU", "Slide to write KernelSU");
+    let (progress, write_label) = write_state(s.kernel_su_job.as_ref(), s.root_bytes, l, &idle);
+    let track = widgets::confirm(&mut c, t, f, y, &write_label, false, progress);
+    out.push(Hit { rect: track, action: Action::Confirm(Confirm::KernelSu) });
+    y = track.y + track.h + t.m.card_gap;
+
+    if let Some(st) = status {
+        y = widgets::section(&mut c, t, f, y, l.pick3(["KMI", "KMI", "KMI"]));
+        let kmis: Vec<Row> = st
+            .kmis
+            .iter()
+            .enumerate()
+            .map(|(k, row)| Row::new(&row.id).subtitle(&row.target).trail(Trail::Check(s.kernel_su_kmi == Some(k) || st.default == Some(k))))
+            .collect();
+        let picks: Vec<Action> = (0..kmis.len()).map(Action::KernelSuKmi).collect();
+        let chosen = widgets::list(&mut c, t, f, y, &kmis);
+        out.extend(hits(&chosen.rows, &picks));
+        y = chosen.bottom + t.m.card_gap;
+    }
+    let note = widgets::footnote(
+        &mut c,
+        t,
+        f,
+        y,
+        l.pick3([
+            "默认按内核版本选择 KMI；如果本机需要别的 KMI，可以手动选择。只写入当前槽。",
+            "預設按核心版本選擇 KMI；如果本機需要別的 KMI，可以手動選擇。只寫入目前槽。",
+            "The KMI is picked by the kernel's version; choose another by hand where this phone needs it. Only the current slot is written.",
+        ]),
+    );
+    y = note + t.m.card_gap;
+    let online = widgets::footnote(
+        &mut c,
+        t,
+        f,
+        y,
+        l.pick3([
+            "从 GitHub 下载最新的 ksud、匹配的模块和管理器；需要网络。",
+            "從 GitHub 下載最新的 ksud、符合的模組與管理器；需要網路。",
+            "The newest ksud, the matching module and the manager are downloaded from GitHub; it needs the network.",
+        ]),
+    );
+    y = online + t.m.card_gap;
+    if let Some(why) = &why {
+        let at = widgets::footnote(&mut c, t, f, y, why);
+        y = at + t.m.card_gap;
+    }
+
+    // 只有本恢复模式真备份过原厂 boot，才有东西可恢复；这台机器的
+    // KernelSU 若是别的工具装的（没有 kernelsu.conf），这里就说清楚，
+    // 不摆一行点下去必然失败的「已恢复」（2026-11-26 真机）。
+    let bottom = if status.is_some_and(|st| st.has_backup) {
+        let target = st_target(status.and_then(|st| st.backup_target.clone()));
+        let saved_label = format!("{} {target}", tr!(l, "恢复原厂", "恢復原廠", "Restore stock"));
+        let saved = widgets::section(&mut c, t, f, y, &saved_label);
+        let row = Row::new(l.pick3(["已恢复", "已恢復", "Restored"])).icon(SLATE, Icon::Restore);
+        let saved = widgets::list(&mut c, t, f, saved, &[row]);
+        out.extend(hits(&saved.rows, &[Action::RestoreKernelSu]));
+        saved.bottom
+    } else {
+        widgets::footnote(
+            &mut c,
+            t,
+            f,
+            y,
+            l.pick3([
+                "这台机器的 KernelSU 不是本恢复模式装的，没有原厂 boot 备份可恢复。",
+                "這台機器的 KernelSU 不是本復原模式裝的，沒有原廠 boot 備份可還原。",
+                "KernelSU here was not installed by this recovery, so it has no stock boot backup to restore.",
+            ]),
+        )
+    };
+    Frame::new(t, c.crop_height(fitted(t, bottom)), out, l.pick3(["KernelSU", "KernelSU", "KernelSU"]), t.m.content_top)
 }
 
 #[cfg(test)]

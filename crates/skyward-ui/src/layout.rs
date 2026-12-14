@@ -134,20 +134,22 @@ mod tests {
 
     #[test]
     fn a_layout_survives_the_trip_through_a_file() {
-        let mut before = State::default();
-        before.home_title = "槑的小天地".into();
+        let mut before = State {
+            home_title: "槑的小天地".into(),
+            home_sections: vec![Section {
+                name: "常用".into(),
+                entries: vec![Entry::Files],
+                icon: crate::icons::Icon::Folder,
+                icon_color: None,
+                collapsed: false,
+            }],
+            home_rest_at: Some(0),
+            home_rest_collapsed: true,
+            tiles: vec![crate::app::Tile::Wlan, crate::app::Tile::Decrypt],
+            ..Default::default()
+        };
         before.entry_names.insert("files".into(), "我的文件".into());
-        before.home_sections = vec![Section {
-            name: "常用".into(),
-            entries: vec![Entry::Files],
-            icon: crate::icons::Icon::Folder,
-            icon_color: None,
-            collapsed: false,
-        }];
         before.home_rest.retain(|entry| *entry != Entry::Files);
-        before.home_rest_at = Some(0);
-        before.home_rest_collapsed = true;
-        before.tiles = vec![crate::app::Tile::Wlan, crate::app::Tile::Decrypt];
 
         let text = Layout::of(&before).to_json();
         assert!(text.contains("skyward-layout"), "文件里写着它是什么");

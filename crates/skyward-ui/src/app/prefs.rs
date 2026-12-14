@@ -609,8 +609,6 @@ impl App {
         let value = match which {
             Slider::Brightness => &mut self.state.brightness,
             Slider::Vibration => &mut self.state.vibration,
-            #[allow(unreachable_patterns)]
-            _ => unreachable!(),
             Slider::ThermalLimit => unreachable!("the battery's limit is set above"),
             Slider::AccentRed | Slider::AccentGreen | Slider::AccentBlue => {
                 unreachable!("a colour component is a whole number, set above")

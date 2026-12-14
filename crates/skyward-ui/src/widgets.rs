@@ -1756,8 +1756,9 @@ fn layout(c: &Canvas, t: &Theme, f: &Fonts, r: &Row) -> Layout {
                 (lines, widest, None)
             }
         }
+        Trail::Button | Trail::Network { .. } => (Vec::new(), 0.0, None),
+        // 没有值可摆的几种：箭头、开关、徽标、打勾，都只占住右端的位置。
         _ => (Vec::new(), 0.0, None),
-            Trail::Button | Trail::Network { .. } => (Vec::new(), 0.0, None),
 };
     let text_max = card_w - text_x - (end + value_w);
     let title_lines = if one_line { vec![r.title.to_string()] } else { fitted(c, &f.heading, r.title, m.row_title_px, text_max) };
@@ -3354,6 +3355,7 @@ pub fn one_height(c: &Canvas, t: &Theme, f: &Fonts, r: &Row) -> f32 {
 
 /// One pill at `x`, `y`: the label centred in a rounded rect as tall as the
 /// pills elsewhere on the page. Returns how wide it was drawn.
+#[allow(clippy::too_many_arguments)]
 pub fn pill(c: &mut Canvas, t: &Theme, f: &Fonts, x: f32, y: f32, label: &str, fill: Rgba, ink: Rgba) -> f32 {
     let m = &t.m;
     let (h, pad, px) = (m.dp(PILL_DP), m.dp(PILL_PAD_DP), m.dp(PILL_TEXT_DP));
@@ -3366,6 +3368,7 @@ pub fn pill_width(c: &Canvas, t: &Theme, f: &Fonts, label: &str) -> f32 {
 }
 
 /// The same pill, at a size the caller gives.
+#[allow(clippy::too_many_arguments)]
 pub fn pill_sized(c: &mut Canvas, f: &Fonts, x: f32, y: f32, h: f32, px: f32, pad: f32, label: &str, fill: Rgba, ink: Rgba) -> f32 {
     let w = c.text_width(&f.value, label, px) + pad * 2.0;
     c.fill_round_rect(x, y, w, h, h / 2.0, fill);
@@ -3411,6 +3414,7 @@ pub fn caption_mark(c: &mut Canvas, t: &Theme, caption: Caption, scx: f32, lcy: 
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_text_field_in(c: &mut Canvas, t: &Theme, f: &Fonts, x0: f32, top: f32, w: f32, text: &str, caret: bool) -> Rect {
     let m = &t.m;
     let h = m.dp(56.0);

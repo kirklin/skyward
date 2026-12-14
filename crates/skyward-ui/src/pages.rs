@@ -232,8 +232,6 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::FilesOtg => files_otg(cx),
         Screen::WlanStatic => wlan_static(cx),
         Screen::Partitions => partitions(cx),
-        // 页面还没接上：给一个空页，别让整个 render 崩。
-        _ => Frame::new(cx.t, crate::canvas::Canvas::new(1, 1), Vec::new(), "", 0.0),
     }
 }
 
@@ -5173,10 +5171,10 @@ pub fn root(cx: &Ctx) -> Frame {
     let mut out = Vec::new();
     let mut y = t.m.content_top;
 
-    let (kernel_su, magisk) = (kernel_su_saying(&s), magisk_saying(&s));
+    let (kernel_su, magisk) = (kernel_su_saying(s), magisk_saying(s));
     let rows = [
-        Row::new("KernelSU").icon(BLUE, Icon::Shield).trail(Trail::Value(&kernel_su)),
-        Row::new("Magisk").icon(PURPLE, Icon::Layers).trail(Trail::Value(&magisk)),
+        Row::new("KernelSU").icon(BLUE, Icon::Shield).trail(Trail::Value(kernel_su.as_str())),
+        Row::new("Magisk").icon(PURPLE, Icon::Layers).trail(Trail::Value(magisk.as_str())),
         Row::new(l.pick3(["模块管理", "模組管理", "Modules"])).icon(GREEN, Icon::Layers),
     ];
     let opens = [Action::Open(Screen::KernelSu), Action::Open(Screen::Magisk), Action::Open(Screen::Modules)];
@@ -5647,7 +5645,7 @@ pub fn accent(cx: &Ctx) -> Frame {
         } else {
             let mut ry = y + pad + band + gap;
             for (which, name, value) in parts {
-                c.text(&f.body, &name, m.margin + pad + m.dp(4.0), ry + name_h * 0.72, m.dp(16.0), t.pal.subtitle, None);
+                c.text(&f.body, name, m.margin + pad + m.dp(4.0), ry + name_h * 0.72, m.dp(16.0), t.pal.subtitle, None);
                 // 数值靠右，和名字同一行。
                 let text = format!("{value}");
                 let vw = c.text_width(&f.body, &text, m.dp(16.0));
@@ -6319,8 +6317,9 @@ pub fn fetch(cx: &Ctx) -> Frame {
     // 白底板比码大一圈，最多也就 18dp 一圈；不论门户起没起来、码多长，都按
     // 这一圈占住位置，下面的字一律不动。
     let slot = side + m.dp(36.0);
-    if let Some(at) = s.fetch_portal.clone() {
-        if let Ok(code) = qrcodegen::QrCode::encode_text(&at, qrcodegen::QrCodeEcc::Medium) {
+    if let Some(at) = s.fetch_portal.clone()
+        && let Ok(code) = qrcodegen::QrCode::encode_text(&at, qrcodegen::QrCodeEcc::Medium)
+    {
             let n = code.size();
             let cell = side / (n as f32 + quiet * 2.0);
             let pad = m.dp(12.0).max(quiet * cell);
@@ -6338,7 +6337,6 @@ pub fn fetch(cx: &Ctx) -> Frame {
                 }
             }
         }
-    }
     // 不论门户起来没有，这块高度都算进去：以前只在有门户时才推进 y，于是它
     // 一起来，下面的字整段往下挪一次（2026-11-23，用户录屏里还在跳）。
     y = qr_top + slot + m.dp(8.0);
@@ -7367,11 +7365,6 @@ pub fn wlan_static(cx: &Ctx) -> Frame {
     }
     Frame { caret, ..Frame::new(t, fit(c, t, note), out, l.pick3(["手动 IP", "手動 IP", "Manual IP"]), top) }
 }
-
-/// A network added by hand: its name, how it is protected, its password
-/// where it takes one with the switch that shows it, and the keyboard,
-/// which types into the field touched. The protections open over the page
-/// from their row, which alone then answers a touch.
 
 #[cfg(test)]
 mod tests {

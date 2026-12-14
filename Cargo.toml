@@ -1,5 +1,9 @@
 [workspace]
 resolver = "3"
+# vendor/ 里是随仓库带来的第三方源码（qrcodegen 出二维码），不是本仓库的
+# 代码：它带着自己的年代与写法，不该受 workspace 的 lints 约束，clippy
+# 也不该把它当成员逐个挑错——CI 用 `-D warnings` 跑，任何一个都不放过。
+exclude = ["vendor/qrcodegen"]
 members = [
     "crates/skyward",
     "crates/skyward-config",

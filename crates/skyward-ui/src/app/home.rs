@@ -414,7 +414,7 @@ impl Entry {
 
     /// 这一条在页面上显示的名字：自己起的名字优先，没有就用页面自带的。
     /// 自定义名按 `Entry::id()` 存在设置里。
-    pub fn shown<'a>(self, l: Lang, names: &'a std::collections::BTreeMap<String, String>) -> &'a str {
+    pub fn shown(self, l: Lang, names: &std::collections::BTreeMap<String, String>) -> &str {
         match names.get(self.id()) {
             Some(name) if !name.is_empty() => name.as_str(),
             _ => self.name(l),
@@ -507,7 +507,7 @@ pub fn default_rest() -> Vec<Entry> {
 
 /// 把「分组 + 其他」修成不重不漏：分组里先到的留下，后到的重复丢掉；
 /// 没被任何地方提到的条目按默认顺序补进「其他」。
-pub fn normalize(sections: &mut Vec<Section>, top: &mut Vec<Entry>, rest: &mut Vec<Entry>) {
+pub fn normalize(sections: &mut [Section], top: &mut Vec<Entry>, rest: &mut Vec<Entry>) {
     let mut seen: Vec<Entry> = Vec::new();
     top.retain(|entry| {
         if seen.contains(entry) {
@@ -674,10 +674,12 @@ mod tests {
 
     #[test]
     fn the_0821_four_section_layout_is_upgraded_to_the_screenshot_one() {
-        let mut state = crate::app::State::default();
-        state.home_top = vec![Entry::Wlan];
-        state.home_sections = old_four(Lang::Hans);
-        state.home_rest = vec![Entry::Tasks, Entry::Record, Entry::Mount, Entry::Filesystems, Entry::Shutdown];
+        let mut state = crate::app::State {
+            home_top: vec![Entry::Wlan],
+            home_sections: old_four(Lang::Hans),
+            home_rest: vec![Entry::Tasks, Entry::Record, Entry::Mount, Entry::Filesystems, Entry::Shutdown],
+            ..Default::default()
+        };
         upgrade(&mut state);
         assert_eq!(state.home_top, DEFAULT_TOP.to_vec());
         assert_eq!(state.home_sections.len(), 3);
@@ -705,10 +707,12 @@ mod tests {
 
     #[test]
     fn a_layout_the_user_made_is_left_alone() {
-        let mut state = crate::app::State::default();
-        state.home_top = vec![Entry::Wlan, Entry::Files];
-        state.home_sections = old_four(Lang::Hans);
-        state.home_rest = vec![Entry::Tasks, Entry::Record, Entry::Mount, Entry::Filesystems, Entry::Shutdown];
+        let mut state = crate::app::State {
+            home_top: vec![Entry::Wlan, Entry::Files],
+            home_sections: old_four(Lang::Hans),
+            home_rest: vec![Entry::Tasks, Entry::Record, Entry::Mount, Entry::Filesystems, Entry::Shutdown],
+            ..Default::default()
+        };
         let before = shape(&state.home_sections);
         upgrade(&mut state);
         assert_eq!(shape(&state.home_sections), before, "顶置动过就不算旧形状");

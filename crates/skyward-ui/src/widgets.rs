@@ -2364,7 +2364,7 @@ pub fn keypad_height(t: &Theme) -> f32 {
 /// The keypad a screen lock's code is typed on, its top at `top`: four rows
 /// of three round keys, those `pressed` drawn held down, and the last row
 /// erasing and confirming, in `l`. Returns where each key answers a touch.
-pub fn keypad(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, pressed: &[Cap]) -> Vec<(Rect, Cap)> {
+pub fn keypad(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, pressed: &[Cap], enter: &str) -> Vec<(Rect, Cap)> {
     let m = &t.m;
     let (size, gx, gy) = (m.dp(PAD_KEY_DP), m.dp(PAD_GAP_X_DP), m.dp(PAD_GAP_Y_DP));
     let left = (m.w as f32 - (3.0 * size + 2.0 * gx)) / 2.0;
@@ -2393,7 +2393,7 @@ pub fn keypad(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, pressed: 
             Cap::Backspace => c.text_center_in(&f.body, l.pick(texts::keyboard::DELETE), cx, cy, m.row_title_px, t.pal.accent, r.w),
             _ => {
                 let room = r.w - m.dp(PAD_WORD_INSET_DP) * 2.0;
-                c.text_center_in(&f.heading, l.pick(texts::keyboard::CONFIRM), cx, cy, m.row_title_px, Rgba::rgb(255, 255, 255), room);
+                c.text_center_in(&f.heading, enter, cx, cy, m.row_title_px, Rgba::rgb(255, 255, 255), room);
             }
         }
     }
@@ -2404,10 +2404,11 @@ pub fn keypad(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, pressed: 
 /// for a code not started.
 pub fn code_dots(c: &mut Canvas, t: &Theme, cx: f32, cy: f32, typed: usize) {
     let m = &t.m;
-    let pitch = m.dp(26.0);
-    let left = cx - (typed.saturating_sub(1) as f32) * pitch / 2.0;
+    let gaps = typed.saturating_sub(1) as f32;
+    let pitch = m.dp(26.0).min((m.w as f32 - m.dp(48.0)) / gaps.max(1.0));
+    let left = cx - gaps * pitch / 2.0;
     for i in 0..typed {
-        c.fill_circle(left + i as f32 * pitch, cy, m.dp(7.0), t.pal.accent);
+        c.fill_circle(left + i as f32 * pitch, cy, m.dp(7.0).min(pitch * 0.4), t.pal.accent);
     }
 }
 
@@ -3864,7 +3865,8 @@ mod tests {
             for enter in enters {
                 keyboard(&mut c, &t, &f, l, 1000.0, Layer::Letters, &[], l.pick(enter));
             }
-            keypad(&mut c, &t, &f, l, 1000.0, &[]);
+            keypad(&mut c, &t, &f, l, 1000.0, &[], l.pick(texts::keyboard::CONFIRM));
+            keypad(&mut c, &t, &f, l, 1000.0, &[], l.pick(texts::common::DONE));
             let slides: Vec<&str> = file["confirm"].as_table().unwrap().values().map(|text| text.as_str().unwrap()).collect();
             assert!(slides.len() > 10, "the sliders' words of {l:?} are read");
             for label in slides {

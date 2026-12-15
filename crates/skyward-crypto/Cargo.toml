@@ -14,6 +14,11 @@ aes-gcm = "0.10.3"
 hex = { workspace = true }
 hmac = "0.12.1"
 scrypt = { version = "0.11.0", default-features = false }
+getrandom = "0.4.3"
+serde = { workspace = true }
+serde_json = "1.0.154"
+subtle = "2.6.1"
+zeroize = "1.9.1"
 skyward-binder = { path = "../skyward-binder" }
 skyward-block = { path = "../skyward-block" }
 # The phone's own stores are sqlite databases, read on the phone and in the

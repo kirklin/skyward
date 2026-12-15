@@ -458,7 +458,8 @@ impl App {
         let t = self.pane_theme(pane);
         let keypad = pane == Pane::Detail
             && self.screen() == Screen::Decrypt
-            && matches!(self.state.data, Data::Locked { keys: Keys::Digits, .. });
+            && (matches!(self.state.data, Data::Locked { keys: Keys::Digits, .. })
+                || self.state.access.is_some_and(|a| a.keys == Keys::Digits));
         let (r, radius) = focus::lit(&t, spot.stop, self.place_on(pane, &spot, offset)?, keypad);
         let held = matches!(self.button, Some((_, Press::Power { .. } | Press::Slide { .. })));
         let alpha = if held || self.adjusting { LIGHT_HELD_ALPHA } else { LIGHT_ALPHA };

@@ -38,6 +38,7 @@ pub(super) fn sidebar_section(screen: Screen, of_restore: bool) -> Option<Screen
         | Screen::Logs => Some(Screen::Advanced),
         Screen::Settings
         | Screen::ScreenOff
+        | Screen::RecoveryLock
         | Screen::Language
         | Screen::TimeZone
         | Screen::TimeZones(_)

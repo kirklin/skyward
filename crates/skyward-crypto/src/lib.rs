@@ -1,3 +1,4 @@
+pub mod access;
 pub mod encryption;
 pub mod fscrypt;
 pub mod gatekeeper;

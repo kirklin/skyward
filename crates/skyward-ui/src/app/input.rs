@@ -547,6 +547,9 @@ impl App {
         self.chord = None;
         self.stir(now);
         self.button = Some((key, Press::Spent));
+        if self.state.access.is_some() {
+            return Vec::new();
+        }
         let mut fx = Vec::new();
         if self.state.vibrate {
             fx.push(Effect::Haptic);

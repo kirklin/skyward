@@ -89,6 +89,9 @@ impl App {
     /// In the file manager, back climbs a folder until it reaches the root,
     /// and in a place, until it reaches the place's top.
     pub(super) fn back(&mut self, now: u64) -> Vec<Effect> {
+        if let Some(access) = self.state.access {
+            return if access.at_start() || access.checking { Vec::new() } else { vec![Effect::LeaveAccess] };
+        }
         let mut fx = Vec::new();
         if self.split_active() && self.stack.len() <= 2 {
             if self.screen() == Screen::Search {
@@ -388,7 +391,7 @@ impl App {
                     Vec::new()
                 }
             }
-            Screen::Decrypt if matches!(self.state.data, Data::Closed | Data::Failed(_)) => self.open_data(),
+            Screen::Decrypt if self.state.access.is_none() && matches!(self.state.data, Data::Closed | Data::Failed(_)) => self.open_data(),
             // As the stock updater does, the page asks the update server as
             // it opens, once a network is joined and nothing has been heard.
             Screen::Update => {

@@ -9,6 +9,7 @@ pub mod bcb;
 pub mod clock;
 pub mod control;
 pub mod cpu;
+pub mod off;
 #[cfg(target_os = "android")]
 pub mod sleep;
 #[cfg(target_os = "android")]
@@ -142,6 +143,8 @@ pub enum Power {
     Bootloader,
     /// Qualcomm emergency download mode.
     Edl,
+    /// Samsung's Download mode, the bootloader's own, where Odin writes.
+    Download,
     Off,
 }
 
@@ -153,6 +156,7 @@ impl Power {
             "fastboot" => Power::Fastboot,
             "bootloader" => Power::Bootloader,
             "edl" => Power::Edl,
+            "download" => Power::Download,
             "off" => Power::Off,
             _ => return None,
         })
@@ -166,8 +170,15 @@ impl Power {
             Power::Fastboot => "reboot,fastboot",
             Power::Bootloader => "reboot,bootloader",
             Power::Edl => "reboot,edl",
+            Power::Download => "reboot,download",
             Power::Off => "shutdown,",
         }
+    }
+
+    /// Where "the bootloader" is: Samsung's Download mode on a phone whose
+    /// bootloader's own mode it is, the bootloader elsewhere.
+    pub fn bootloader(download_mode: bool) -> Power {
+        if download_mode { Power::Download } else { Power::Bootloader }
     }
 }
 
@@ -429,11 +440,18 @@ mod tests {
             ("fastboot", "reboot,fastboot"),
             ("bootloader", "reboot,bootloader"),
             ("edl", "reboot,edl"),
+            ("download", "reboot,download"),
             ("off", "shutdown,"),
         ] {
             assert_eq!(Power::parse(name).unwrap().command(), cmd);
         }
-        assert_eq!(Power::parse("download"), None);
+        assert_eq!(Power::parse("odin"), None);
+    }
+
+    #[test]
+    fn the_bootloader_is_download_mode_on_a_phone_whose_own_mode_it_is() {
+        assert_eq!(Power::bootloader(false), Power::Bootloader);
+        assert_eq!(Power::bootloader(true).command(), "reboot,download");
     }
 
     #[test]

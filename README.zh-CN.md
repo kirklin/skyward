@@ -92,6 +92,9 @@ Skyward 是使用 Rust 编写的 recovery，从零开始编写。
 | 小米 13 Ultra | `ishtar` | OS3.0.308.0.WMACNXM（Android 16） |
 | REDMI K60 Pro | `socrates` | OS4.0.0.24.XMKCNXM（Android 17） |
 | 小米 15 Pro | `haotian` | OS3.0.309.0.WOBCNXM（Android 16） |
+| 三星 Galaxy S20 FE（SM-G780G、SM-G781B） | `r8q` | One UI 9 移植版（Android 17），固件 G780GXXSHEYJ1 |
+
+Galaxy S20 FE 没有 A/B 分区：Skyward 在这台手机上按各分区自己的名字安装、刷入镜像和备份；它在 Download 模式下用 Odin 或 Heimdall 刷入（`scripts/pack-odin.sh`）。它的 data 分区暂时还不能解密。
 
 ### 🚧 施工中
 

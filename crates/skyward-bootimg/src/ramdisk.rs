@@ -48,12 +48,44 @@ pub struct Ramdisk {
     pub entries: Vec<Entry>,
 }
 
+/// How a boot image's ramdisk is compressed: LZ4, as AOSP packs them, or
+/// gzip, as phones that launched with older Android, such as Samsung's,
+/// keep it in their recovery. A ramdisk is written again the way it came,
+/// so the phone's own kernel, which unpacks it, reads it as it read it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Compression {
+    Lz4,
+    Gzip,
+}
+
+const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
+
+impl Compression {
+    /// How the ramdisk `compressed` is compressed, by what it opens with.
+    /// Anything that is not gzip is taken for LZ4, which reads either of
+    /// its framings and tells what it cannot read.
+    pub fn of(compressed: &[u8]) -> Self {
+        if compressed.starts_with(&GZIP_MAGIC) {
+            Compression::Gzip
+        } else {
+            Compression::Lz4
+        }
+    }
+}
+
 impl Ramdisk {
-    /// Unpack an LZ4 (legacy framing) compressed newc archive, as Android
-    /// boot images carry.
+    /// Unpack a compressed newc archive, as Android boot images carry: LZ4
+    /// in either framing, or gzip, one or more members of it read on as one.
     pub fn decode(compressed: &[u8]) -> Result<Self> {
         let mut cpio = Vec::new();
-        lz4_flex::frame::FrameDecoder::new(compressed).read_to_end(&mut cpio).context("lz4 decode")?;
+        match Compression::of(compressed) {
+            Compression::Lz4 => {
+                lz4_flex::frame::FrameDecoder::new(compressed).read_to_end(&mut cpio).context("lz4 decode")?;
+            }
+            Compression::Gzip => {
+                flate2::read::MultiGzDecoder::new(compressed).read_to_end(&mut cpio).context("gzip decode")?;
+            }
+        }
         let mut entries = Vec::new();
         let mut rest = Cursor::new(cpio.as_slice());
         loop {
@@ -85,6 +117,22 @@ impl Ramdisk {
     /// unpacker reads no other LZ4 framing) at its highest compression.
     pub fn encode(&self) -> Result<Vec<u8>> {
         lz4_tool(&self.archive()?)
+    }
+
+    /// Pack as a newc archive compressed as `compression` says: LZ4 as
+    /// [`Ramdisk::encode`] packs it, or gzip at its highest compression with
+    /// no time or name in its header, so the same entries pack the same.
+    pub fn encode_as(&self, compression: Compression) -> Result<Vec<u8>> {
+        match compression {
+            Compression::Lz4 => self.encode(),
+            Compression::Gzip => {
+                let mut gz = flate2::GzBuilder::new()
+                    .mtime(0)
+                    .write(Vec::new(), flate2::Compression::best());
+                gz.write_all(&self.archive()?).context("gzip")?;
+                gz.finish().context("gzip")
+            }
+        }
     }
 
     /// Pack as a newc archive, uncompressed.
@@ -319,6 +367,51 @@ mod tests {
         assert_eq!((bin.mode, bin.data.as_slice()), (S_IFREG | 0o750, b"binary".as_slice()));
         assert_eq!(back.find("dev/console").unwrap().rdev, (5, 1));
         assert!(rd.add("system/bin/recovery", 0o644, Vec::new()).is_err());
+    }
+
+    #[test]
+    fn a_gzip_ramdisk_is_read_and_packed_again_as_gzip() {
+        let mut rd = Ramdisk { entries: Vec::new() };
+        rd.add("system/bin/recovery", 0o750, b"binary".repeat(1000)).unwrap();
+        rd.add("prop.default", 0o644, b"ro.secure=1\n".to_vec()).unwrap();
+        let packed = rd.encode_as(Compression::Gzip).unwrap();
+        assert_eq!(Compression::of(&packed), Compression::Gzip);
+        assert_eq!(packed, rd.encode_as(Compression::Gzip).unwrap(), "the same entries pack the same");
+        // What the reference gzip tool unpacks it to is the archive itself.
+        let mut child = Command::new("gzip").args(["-d", "-c"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let input = packed.clone();
+        let writer = std::thread::spawn(move || stdin.write_all(&input));
+        let out = child.wait_with_output().unwrap();
+        writer.join().unwrap().unwrap();
+        assert_eq!(out.stdout, rd.archive().unwrap());
+        let back = Ramdisk::decode(&packed).unwrap();
+        let bin = back.find("system/bin/recovery").unwrap();
+        assert_eq!((bin.mode, bin.data.len()), (S_IFREG | 0o750, 6000));
+    }
+
+    #[test]
+    fn a_ramdisk_is_told_by_what_it_opens_with() {
+        let rd = Ramdisk { entries: Vec::new() };
+        assert_eq!(Compression::of(&rd.encode_as(Compression::Gzip).unwrap()), Compression::Gzip);
+        assert_eq!(Compression::of(&lz4_legacy(&rd.archive().unwrap())), Compression::Lz4);
+        assert_eq!(Compression::of(&[]), Compression::Lz4);
+        let err = Ramdisk::decode(b"neither of them").err().expect("refused");
+        assert!(format!("{err:#}").contains("lz4 decode"), "{err:#}");
+    }
+
+    #[test]
+    fn gzip_members_one_after_another_are_read_on_as_one_archive() {
+        let mut first = Ramdisk { entries: Vec::new() };
+        first.add("a", 0o644, b"one".to_vec()).unwrap();
+        let mut second = Ramdisk { entries: Vec::new() };
+        second.add("b", 0o644, b"two".to_vec()).unwrap();
+        // Each archive ends in its own trailer, so only what comes before the
+        // first trailer is read: the members are one stream, as the kernel
+        // reads them, and the first archive is all of what that stream holds.
+        let joined = [first.encode_as(Compression::Gzip).unwrap(), second.encode_as(Compression::Gzip).unwrap()].concat();
+        let back = Ramdisk::decode(&joined).unwrap();
+        assert_eq!(back.find("a").unwrap().data, b"one");
     }
 
     /// What the reference `lz4` tool unpacks `packed` to.

@@ -4,10 +4,10 @@
 //! handed back to adb after; a file on the phone is read where it is, and
 //! a package the system left on a partition through the map of its blocks.
 
-use crate::adb::{self, Connection, Offer, Service};
+use crate::adb::{self, Connection, Link, Offer, Service};
 use crate::asked::Asked;
 use crate::blockmap::BlockMap;
-use crate::ffs::{Endpoints, Shared, Usb};
+use crate::ffs::{Shared, Usb};
 use crate::fuse::{self, Fault, LocalFile, Mount};
 use crate::image::{self, Image, ImageKind, Layout, Place, Target};
 use crate::keep::Kept;
@@ -15,6 +15,7 @@ use crate::ota::{self, Log, Status};
 use crate::package::{self, Build, Package, Phone, Update};
 use crate::script::{self, Bar, Request};
 use crate::signature::{self, Verdict};
+use crate::timeline;
 use crate::{Command, Event, Failure, Options, Outcome, Reflash, Refusal, Stage, ENGINE_LOG, SCRIPT_LOG};
 use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use skyward_sys::worker::{Teller, Worker};
@@ -29,7 +30,8 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -64,6 +66,10 @@ const PROGRESS_EVERY: Duration = Duration::from_millis(100);
 pub struct Installer {
     commands: Sender<Command>,
     shared: Arc<Shared>,
+    /// Stops waiting for a computer on the WLAN.
+    stop: Arc<AtomicBool>,
+    /// How the screen answers a computer asking to be let in.
+    pairs: Sender<bool>,
     /// The screen lets it go once it has finished.
     worker: Worker<Event>,
 }
@@ -94,6 +100,19 @@ impl Installer {
         })
     }
 
+    /// Listen at `address` on the WLAN for `adb sideload`, from a thread of
+    /// its own, for at most [`NETWORK_WAIT`]: a computer is let in only
+    /// with a key the screen allowed, which [`Event::Pair`] asks about.
+    /// Packages it sends install as for [`Installer::start`].
+    pub fn listen(address: std::net::SocketAddr, detach: Detach, options: Options) -> Result<Installer> {
+        Installer::spawn(Origin::Computer, detach, options, move |ctx| run_network(ctx, address))
+    }
+
+    /// Whether the computer [`Event::Pair`] asked about is let in.
+    pub fn pair(&self, allow: bool) {
+        let _ = self.pairs.send(allow);
+    }
+
     /// Take USB over and wait for `adb rescue`, from a thread of its own:
     /// packages it sends are installed as for [`Installer::start`], what
     /// the phone is is answered, and erasing all user data is asked of the
@@ -110,15 +129,29 @@ impl Installer {
         work: impl FnOnce(&mut Context) -> Outcome + Send + 'static,
     ) -> Result<Installer> {
         let (commands, command_rx) = mpsc::channel();
+        let (pairs, pairs_rx) = mpsc::channel();
         let shared = Arc::new(Shared::default());
         let theirs = shared.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopping = stop.clone();
         let worker = Worker::start("installer", move |events| {
-            let mut ctx = Context { events, commands: command_rx, shared: theirs, detach: Some(detach), options, origin };
+            let mut ctx = Context {
+                events,
+                commands: command_rx,
+                shared: theirs,
+                detach: Some(detach),
+                options,
+                origin,
+                pace: Pace::Off,
+                link: Vec::new(),
+                stop: stopping,
+                pairs: Some(pairs_rx),
+            };
             let outcome = work(&mut ctx);
             let _ = kmsg(&format!("install: {outcome:?}"));
             ctx.send(Event::Finished(outcome));
         })?;
-        Ok(Installer { commands, shared, worker })
+        Ok(Installer { commands, shared, stop, pairs, worker })
     }
 
     /// Readable while events wait.
@@ -158,6 +191,7 @@ impl Installer {
     /// update to be agreed to.
     pub fn cancel(&self) -> Result<()> {
         let _ = self.commands.send(Command::Cancel);
+        self.stop.store(true, Ordering::SeqCst);
         if self.shared.cancel() {
             // A read the computer never answers ends when the function goes
             // away.
@@ -187,11 +221,49 @@ struct Context {
     detach: Option<Detach>,
     options: Options,
     origin: Origin,
+    pace: Pace,
+    /// How the package comes over the cable, for the timeline.
+    link: Vec<String>,
+    /// Set as the screen cancels: stops waiting for a computer on the WLAN.
+    stop: Arc<AtomicBool>,
+    /// How the screen answers a computer asking to be let in, taken by the
+    /// gate of a connection over the WLAN.
+    pairs: Option<Receiver<bool>>,
+}
+
+/// The CPUs and the timeline of an install: ready once a package is
+/// served, running once installing it is agreed to. A package waiting on
+/// the screen to be agreed to leaves the CPUs at the system's own speeds.
+#[derive(Default)]
+enum Pace {
+    #[default]
+    Off,
+    Ready { fetched: fuse::Fetched, size: u64 },
+    Running { boost: Box<skyward_sys::cpu::Boost>, recorder: Option<timeline::Recorder> },
 }
 
 impl Context {
     fn send(&self, event: Event) {
         self.events.tell(event);
+    }
+
+    /// Installing begins, agreed to: run the CPUs flat out until it ends,
+    /// and take its timeline.
+    fn underway(&mut self) {
+        let Pace::Ready { fetched, size } = std::mem::take(&mut self.pace) else { return };
+        // Installing waits on the cable or the storage in turns, a few times
+        // for each block of the package; at the system's own speeds the
+        // CPUs stay slow through each short burst of work between waits.
+        let boost = skyward_sys::cpu::Boost::start();
+        let _ = kmsg(&format!("install: CPUs for the install: {}", if boost.done.is_empty() { "as they were".into() } else { boost.done.join(", ") }));
+        let origin = match self.origin {
+            Origin::Computer => "computer",
+            Origin::File => "file",
+            Origin::Asked { .. } => "asked",
+        };
+        let recorder = timeline::Recorder::start(fetched, size, origin, boost.done.clone(), self.link.clone());
+        let recorder = recorder.map_err(|e| kmsg(&format!("install: no timeline: {e:#}"))).ok();
+        self.pace = Pace::Running { boost: Box::new(boost), recorder };
     }
 }
 
@@ -226,6 +298,68 @@ fn run(ctx: &mut Context) -> Outcome {
     outcome
 }
 
+/// How long the phone listens on the WLAN for a computer to connect, once
+/// the screen asked it to: it stops by itself then.
+pub const NETWORK_WAIT: Duration = Duration::from_secs(10 * 60);
+
+/// The keys of the computers the screen let in over the WLAN since the
+/// recovery started: kept only in memory, so that each start asks again.
+static ALLOWED: Mutex<Vec<crate::auth::Key>> = Mutex::new(Vec::new());
+
+/// Serve `adb sideload` to a computer on the WLAN, as [`run`] serves one
+/// on the cable, letting in only a computer whose key the screen allowed.
+fn run_network(ctx: &mut Context, address: std::net::SocketAddr) -> Outcome {
+    let net = match crate::net::Network::listen(address, NETWORK_WAIT, ctx.stop.clone()) {
+        Ok(net) => net,
+        Err(e) => return failed(anyhow!(e).context(format!("listen at {address}"))),
+    };
+    let shown = address.to_string();
+    let listening = Event::Listening { address: shown.clone(), seconds: NETWORK_WAIT.as_secs() };
+    ctx.send(listening);
+    let _ = kmsg(&format!("install: listening for adb sideload at {shown}"));
+    let allowed = ALLOWED.lock().map(|keys| keys.clone()).unwrap_or_default();
+    let events = ctx.events.clone();
+    let answers = ctx.pairs.take().expect("a connection is served once");
+    let stop = ctx.stop.clone();
+    let started = Instant::now();
+    let gate = adb::Gate::new(allowed, move |key| {
+        let _ = kmsg(&format!("install: a computer asks to be let in with key {}", key.fingerprint()));
+        events.tell(Event::Pair { fingerprint: key.fingerprint(), name: key.name.clone() });
+        let allow = crate::net::answer(&answers, &stop, started + NETWORK_WAIT);
+        let left = NETWORK_WAIT.saturating_sub(started.elapsed()).as_secs();
+        events.tell(Event::Listening { address: shown.clone(), seconds: left });
+        let _ = kmsg(&format!("install: key {} {}", key.fingerprint(), if allow { "allowed" } else { "refused" }));
+        allow
+    });
+    let mut conn = Connection::new(net, banner(adb::SIDELOAD)).guarded(gate);
+    conn.try_asking(adb::NETWORK_AHEAD, false);
+    let accepted = conn.accept();
+    if let (Some(gate), Ok(mut keys)) = (conn.gate(), ALLOWED.lock()) {
+        *keys = gate.allowed.clone();
+    }
+    let (outcome, conn) = match accepted {
+        Ok(_) if ctx.stop.load(Ordering::SeqCst) => {
+            finish(&mut conn, adb::DONE);
+            (Outcome::Cancelled, conn)
+        }
+        Ok(offer) => {
+            let _ = kmsg(&format!("install: the computer at {} sends a package over the WLAN", conn.link().peer.map_or_else(String::new, |p| p.to_string())));
+            receive(ctx, conn, offer, false)
+        }
+        Err(adb::Error::Interrupted) => (Outcome::Cancelled, conn),
+        Err(adb::Error::Io(e)) if e.kind() == ErrorKind::TimedOut => {
+            (failed(anyhow!("no computer sent a package in {} minutes", NETWORK_WAIT.as_secs() / 60)), conn)
+        }
+        Err(adb::Error::OldHost) => (Outcome::Refused(Refusal::OldHost), conn),
+        Err(e) => (failed(anyhow!(e).context("wait for adb sideload on the WLAN")), conn),
+    };
+    drop(conn);
+    if ctx.stop.load(Ordering::SeqCst) && matches!(outcome, Outcome::Failed(_)) {
+        return Outcome::Cancelled;
+    }
+    outcome
+}
+
 /// What installing came to while the package was still served.
 enum Done {
     Decided(Outcome),
@@ -240,8 +374,11 @@ enum Done {
 /// Install the package the computer offers. `rescue` tells the computer
 /// how the install went, as rescue does, where sideload only says the
 /// package was read.
-fn receive(ctx: &mut Context, mut conn: Connection<Endpoints>, offer: Offer, rescue: bool) -> (Outcome, Connection<Endpoints>) {
+fn receive<L: Link + Send + 'static>(ctx: &mut Context, mut conn: Connection<L>, offer: Offer, rescue: bool) -> (Outcome, Connection<L>) {
     let _ = kmsg(&format!("install: {} bytes offered in blocks of {}", offer.size, offer.block_size));
+    let acks = format!("adb acknowledgements {}", if conn.delayed() { "delayed" } else { "one at a time" });
+    let _ = kmsg(&format!("install: {acks}"));
+    ctx.link = vec![acks];
     let ending = |outcome: &Outcome| match (rescue, outcome) {
         (true, Outcome::Installed { .. } | Outcome::Flashed { .. } | Outcome::Ran { .. } | Outcome::SystemInstalled { .. }) | (false, _) => adb::DONE,
         (true, _) => adb::FAILED,
@@ -260,9 +397,36 @@ fn receive(ctx: &mut Context, mut conn: Connection<Endpoints>, offer: Offer, res
             return (outcome, conn);
         }
     };
-    let mount = mounted.serve(conn);
-    let done = install(ctx, &mount, offer.size, None).unwrap_or_else(Done::Error);
-    let (mut conn, served) = mount.unmount();
+    // How the blocks are asked for, tried otherwise for a measurement.
+    let ahead = skyward_sys::off::tried("ahead").and_then(|n| n.parse().ok());
+    let batch = skyward_sys::off::tried("batch").is_some();
+    if ahead.is_some() || batch {
+        let ahead = ahead.unwrap_or(conn.ahead());
+        conn.try_asking(ahead, batch);
+        let _ = kmsg(&format!("install: blocks asked for {ahead} ahead{}", if batch { ", together" } else { "" }));
+    }
+    // The package comes in on a thread of its own, ahead of the reads,
+    // unless that is switched off for a measurement.
+    let (done, mut conn, served) = if skyward_sys::off::switched_off("pump") {
+        let _ = kmsg("install: the pump switched off");
+        let mount = mounted.serve(conn);
+        let done = install(ctx, &mount, offer.size, None).unwrap_or_else(Done::Error);
+        let (conn, served) = mount.unmount();
+        (done, conn, served)
+    } else {
+        // How many blocks wait to be read, tried otherwise for a measurement.
+        let mut pumped = crate::pump::Pumped::new(conn, offer);
+        if let Some(room) = skyward_sys::off::tried("ready").and_then(|n| n.parse().ok()) {
+            pumped = pumped.holding(room);
+            let _ = kmsg(&format!("install: the pump keeps {} blocks ready, as tried", pumped.room()));
+        }
+        let mount = mounted.serve(pumped);
+        let done = install(ctx, &mount, offer.size, None).unwrap_or_else(Done::Error);
+        let (pumped, served) = mount.unmount();
+        let _ = kmsg(&format!("install: pump: {}", pumped.summary()));
+        (done, pumped.into_connection(), served)
+    };
+    let _ = kmsg(&format!("install: cable: {}", conn.wire().summary()));
     let outcome = conclude(done, served, ctx.origin);
     finish(&mut conn, ending(&outcome));
     (outcome, conn)
@@ -311,7 +475,7 @@ fn serve_local<S: fuse::Source + Send + 'static>(ctx: &mut Context, source: S, o
 
 /// Tell the computer the package has been read, so `adb sideload` ends; in
 /// rescue, how installing it went.
-fn finish(conn: &mut Connection<Endpoints>, message: &[u8; 8]) {
+fn finish<L: Link>(conn: &mut Connection<L>, message: &[u8; 8]) {
     if let Err(e) = conn.finish_with(message) {
         let _ = kmsg(&format!("install: the computer did not take the end of the transfer: {e}"));
     }
@@ -373,7 +537,7 @@ fn rescue(ctx: &mut Context) -> Outcome {
                 break Ok(());
             }
             // What rescue does not serve is refused, as minadbd refuses it.
-            _ => conn.send(&adb::Packet::new(adb::CLSE, 0, remote, [])),
+            _ => conn.refuse(remote),
         };
         if let Err(e) = served {
             let _ = kmsg(&format!("rescue: the computer went away mid-command: {e}"));
@@ -430,6 +594,48 @@ fn conclude(done: Done, served: Result<Option<Fault>>, origin: Origin) -> Outcom
 /// Install the package being served, `size` bytes; `file_name` is the name
 /// of its file, where it is one on the phone.
 fn install<S>(ctx: &mut Context, mount: &Mount<S>, size: u64, file_name: Option<&str>) -> Result<Done> {
+    let served = Instant::now();
+    ctx.pace = Pace::Ready { fetched: mount.fetched(), size };
+    let done = install_served(ctx, mount, size, file_name);
+    // The CPUs go back to as they were once the timeline is kept.
+    let (boost, recorder) = match std::mem::take(&mut ctx.pace) {
+        Pace::Running { boost, recorder } => (boost, recorder),
+        // Over before installing began: no timeline, but what looking at
+        // the package took, which may be much.
+        Pace::Ready { fetched, .. } => {
+            let now = fetched.now();
+            let _ = kmsg(&format!(
+                "install: over before installing began, {:.1} s after the package came, {} MB of it read",
+                served.elapsed().as_secs_f64(),
+                now.bytes / 1_000_000
+            ));
+            return done;
+        }
+        Pace::Off => return done,
+    };
+    if let Some(recorder) = recorder {
+        let outcome = match &done {
+            Ok(Done::Decided(o)) => format!("{o:?}"),
+            Ok(Done::Engine(code)) => format!("update_engine failed with {code}"),
+            Ok(Done::Script { code, .. }) => format!("script ended with {code}"),
+            Ok(Done::Error(e)) | Err(e) => format!("error: {e:#}"),
+        };
+        match recorder.finish(&outcome) {
+            Ok((path, summary)) => {
+                let _ = kmsg(&format!("install: {summary}; timeline in {}", path.display()));
+            }
+            Err(e) => {
+                let _ = kmsg(&format!("install: {e:#}"));
+            }
+        }
+    }
+    drop(boost);
+    done
+}
+
+/// Install the package being served; where installing it begins, agreed
+/// to, [`Context::underway`] sets the CPUs and the timeline up for it.
+fn install_served<S>(ctx: &mut Context, mount: &Mount<S>, size: u64, file_name: Option<&str>) -> Result<Done> {
     let file = File::open(fuse::PACKAGE).context("open the package")?;
     let package = package::identify(BufReader::with_capacity(1 << 16, file))?;
     let _ = kmsg(&format!("install: {}", describe(&package)));
@@ -453,7 +659,7 @@ fn install<S>(ctx: &mut Context, mount: &Mount<S>, size: u64, file_name: Option<
 /// user has picked how much room its root takes: its root goes into the
 /// data partition, which has to be open, and nothing of the installed
 /// system is written.
-fn install_system(ctx: &Context, contents: &skyward_systems::package::Contents) -> Result<Done> {
+fn install_system(ctx: &mut Context, contents: &skyward_systems::package::Contents) -> Result<Done> {
     let refused = |r| Ok(Done::Decided(Outcome::Refused(r)));
     if matches!(ctx.origin, Origin::Asked { .. }) {
         return refused(Refusal::SystemAsked);
@@ -489,6 +695,7 @@ fn install_system(ctx: &Context, contents: &skyward_systems::package::Contents) 
         Ok(other) => bail!("a system waiting for its size was told {other:?}"),
     };
     ensure!(sizes.contains(&size), "{size} bytes is not among the sizes offered, {sizes:?}");
+    ctx.underway();
     let program = Path::new("/").join(skyward_config::ramdisk::SYSTEM_INIT);
     let program = fs::read(&program).with_context(|| format!("read {}", program.display()))?;
     let mut zip = zip::ZipArchive::new(BufReader::with_capacity(1 << 20, File::open(fuse::PACKAGE).context("open the package")?)).context("read the package")?;
@@ -545,6 +752,7 @@ fn installed_boot_set() -> Result<()> {
 /// Move off the installed system before the first write, where nothing has
 /// yet: rescue may install one package after another.
 fn detach_once(ctx: &mut Context) -> Result<()> {
+    skyward_block::guard::writes_allowed("installing")?;
     match ctx.detach.take() {
         Some(detach) => detach().context("move off the installed system"),
         None => Ok(()),
@@ -588,6 +796,7 @@ fn update_system<S>(ctx: &mut Context, mount: &Mount<S>, update: &Update) -> Res
             Ok(other) => bail!("an update waiting to be agreed to was told {other:?}"),
         }
     }
+    ctx.underway();
     ctx.send(Event::Installing { version });
     let kept = hold(ctx, slot)?;
     installed_boot_set()?;
@@ -820,15 +1029,21 @@ fn flash_image(ctx: &mut Context, image: &Image, file_name: Option<&str>) -> Res
         }
     }
     let dir = Path::new(skyward_block::BY_NAME);
-    let slot = skyward_vab::current_slot()?.context("not an A/B phone")?;
-    // A super that does not read lists no partition to write into.
-    let rooms = skyward_vab::slot_rooms(slot).unwrap_or_else(|e| {
-        let _ = kmsg(&format!("install: super lists no logical partitions: {e:#}"));
-        Vec::new()
-    });
-    let logical: Vec<String> = rooms.iter().map(|(name, _)| name.clone()).collect();
-    let all = image::targets(image.kind, file_name.map(image::named), dir, &logical)?;
-    let state = skyward_vab::snapshot_state()?;
+    let slot = skyward_vab::current_slot()?;
+    let (all, state, rooms) = match slot {
+        Some(slot) => {
+            // A super that does not read lists no partition to write into.
+            let rooms = skyward_vab::slot_rooms(slot).unwrap_or_else(|e| {
+                let _ = kmsg(&format!("install: super lists no logical partitions: {e:#}"));
+                Vec::new()
+            });
+            let logical: Vec<String> = rooms.iter().map(|(name, _)| name.clone()).collect();
+            (image::targets(image.kind, file_name.map(image::named), dir, &logical)?, skyward_vab::snapshot_state()?, rooms)
+        }
+        // A phone without A/B slots has no update in flight to wait for, and
+        // takes an image only into a partition a kernel or a recovery goes.
+        None => (image::targets_without_slots(image.kind, file_name.map(image::named), dir)?, SnapshotState::None, Vec::new()),
+    };
     let offered: Vec<Target> = all.iter().filter(|t| state == SnapshotState::None || t.place == Place::Slotted).cloned().collect();
     if offered.is_empty() {
         let refusal = match image.kind {
@@ -848,6 +1063,7 @@ fn flash_image(ctx: &mut Context, image: &Image, file_name: Option<&str>) -> Res
         Ok(Command::Cancel) | Err(_) => return Ok(Done::Decided(Outcome::Cancelled)),
         Ok(other) => bail!("an image waiting for its partition was told {other:?}"),
     };
+    ctx.underway();
     let target = &partitions.iter().find(|c| c.target.name == partition).with_context(|| format!("{partition} is not among {partitions:?}"))?.target;
     match target.place {
         Place::Slotted => {
@@ -858,14 +1074,22 @@ fn flash_image(ctx: &mut Context, image: &Image, file_name: Option<&str>) -> Res
             let devices: Vec<_> = slots.iter().map(|&slot| image::device(dir, &partition, slot)).collect();
             write_unmounted(ctx, &mut file, layout, &devices)?;
         }
-        Place::Single => {
+        Place::Single if partition == image::SUPER => {
             ensure!(slots.is_empty(), "{partition} is in no slot, and was sent to {slots:?}");
             let device = dir.join(&partition);
             image::check_super(&mut image::Expanded::new(&mut file, layout), skyward_block::size_bytes(&device)?)?;
             detach_once(ctx)?;
             write_image(ctx, &mut file, layout, &[device], false)?;
         }
+        // A kernel, its overlays or a recovery on a phone without slots.
+        Place::Single => {
+            ensure!(slots.is_empty(), "{partition} is in no slot, and was sent to {slots:?}");
+            ensure!(image::WITHOUT_SLOTS.contains(&partition.as_str()), "{partition} is not a partition an image goes to on this phone");
+            detach_once(ctx)?;
+            write_unmounted(ctx, &mut file, layout, &[dir.join(&partition)])?;
+        }
         Place::Logical => {
+            let slot = slot.context("a logical partition of a slot, on a phone without slots")?;
             ensure!(slots == [slot], "{partition} is a logical partition of slot {slot:?}, and was sent to {slots:?}");
             skyward_vab::can_remake(slot, &partition, layout.size)?;
             detach_once(ctx)?;
@@ -901,6 +1125,11 @@ fn write_image<R: Read + io::Seek>(ctx: &Context, file: &mut R, layout: &Layout,
 /// update_engine takes it off the partitions it writes, and on again
 /// after.
 fn write_unmounted<R: Read + io::Seek>(ctx: &Context, file: &mut R, layout: &Layout, devices: &[PathBuf]) -> Result<()> {
+    // A partition the device holds keeps its read-only mark: it is refused
+    // before the mark could come off.
+    for device in devices {
+        skyward_block::guard::check(device)?;
+    }
     let mut released = Vec::new();
     let mut unmarked = Vec::new();
     let readied = (|| -> Result<()> {
@@ -965,18 +1194,53 @@ fn run_script(ctx: &mut Context, size: u64) -> Result<Done> {
             Ok(other) => bail!("a script waiting to be agreed to was told {other:?}"),
         }
     }
-    let slot = skyward_vab::current_slot()?.context("not an A/B phone")?;
+    ctx.underway();
+    // A phone without A/B slots has one recovery partition, which the
+    // script does not write over for a second slot, no second system, and
+    // a script that maps the partitions in super itself, as Android's own
+    // updater does with update_dynamic_partitions and map_partition: they
+    // are left unmapped for it.
+    let slot = skyward_vab::current_slot()?;
     extract_script()?;
     shell_at_sbin()?;
-    let kept = hold(ctx, slot)?;
-    installed_boot_set()?;
+    let kept = match slot {
+        Some(slot) => hold(ctx, slot)?,
+        None => None,
+    };
+    if slot.is_some() {
+        installed_boot_set()?;
+    }
+    // A phone without A/B slots keeps what its scripts save in its cache
+    // partition, as a kernel update keeps the kernel it replaces: the
+    // partition is mounted writable first, while the phone's table still
+    // shows, and only where writing is allowed at all.
+    if slot.is_none() {
+        skyward_block::guard::writes_allowed("installing")?;
+        cache_writable().context("mount the cache partition writable for the script")?;
+        // One copy of each partition: a script cut off leaves them half
+        // written, which the recovery tells at its next start by this mark.
+        // A mark that cannot be made does not stop the install.
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let what = match ctx.origin {
+            Origin::Computer => "sideload",
+            Origin::File => "file",
+            Origin::Asked { .. } => "asked by the system",
+        };
+        if let Err(e) = crate::unfinished::begin(Path::new(CACHE_POINT), what, size, now) {
+            let _ = kmsg(&format!("install: the mark of an install under way was not made: {e:#}"));
+        }
+    }
     detach_once(ctx)?;
     // While an update is in flight, the slot's partitions in super are its
     // and stay unmapped.
-    let mapped = match skyward_vab::snapshot_state()? {
-        SnapshotState::None => skyward_vab::map_slot(slot)?,
-        state => {
+    let mapped = match (slot, slot.map(|_| skyward_vab::snapshot_state()).transpose()?) {
+        (Some(slot), Some(SnapshotState::None)) => skyward_vab::map_slot(slot)?,
+        (Some(_), Some(state)) => {
             let _ = kmsg(&format!("install: the slot's partitions stay unmapped while an update is in flight ({state:?})"));
+            SlotMaps::default()
+        }
+        _ => {
+            let _ = kmsg("install: no A/B slots, so the script maps the partitions in super itself");
             SlotMaps::default()
         }
     };
@@ -990,6 +1254,14 @@ fn run_script(ctx: &mut Context, size: u64) -> Result<Done> {
     // installs to the other slot switches to.
     if let Some(kept) = &kept {
         reflash(ctx, kept, skyward_vab::boot::next_slot().context("ask which slot starts next"));
+    }
+    // Only a script that ended well takes the mark away: one that failed
+    // may have written part of what it writes.
+    if slot.is_none()
+        && matches!(ran, Ok((0, _)))
+        && let Err(e) = crate::unfinished::end(Path::new(CACHE_POINT))
+    {
+        let _ = kmsg(&format!("install: the mark of an install under way was not taken away: {e:#}"));
     }
     let (code, wipe_cache) = ran?;
     Ok(Done::Script { code, wipe_cache })
@@ -1013,6 +1285,31 @@ fn verify_signature(ctx: &Context, size: u64) -> Result<Verdict> {
     let _ = kmsg(&format!("install: the zip's signature: {verdict:?}"));
     Ok(verdict)
 }
+
+/// Have the phone's cache partition mounted writable at /cache, where its
+/// table names one: mounted as the table says, or a read-only mount of it
+/// made writable. A phone with none is left as it is.
+fn cache_writable() -> Result<()> {
+    use skyward_block::{fstab, mount};
+    let Some(entry) = fstab::read(CACHE_POINT)?.into_iter().next() else {
+        let _ = kmsg("install: the phone's table names no cache partition");
+        return Ok(());
+    };
+    let at = Path::new(CACHE_POINT);
+    let device = PathBuf::from(fstab::device(&entry)?);
+    skyward_block::guard::check(&device)?;
+    if mount::is_mount_point(at)? {
+        mount::remount_writable(at, true)?;
+    } else {
+        fs::create_dir_all(at).with_context(|| format!("make {}", at.display()))?;
+        mount::mount(&device, at, &entry.filesystem, &entry.options)?;
+    }
+    let _ = kmsg(&format!("install: {} mounted writable on {CACHE_POINT} for the script", device.display()));
+    Ok(())
+}
+
+/// Where a phone's cache partition is mounted.
+const CACHE_POINT: &str = "/cache";
 
 /// Put the zip's install script where it runs from, for anyone to run.
 fn extract_script() -> Result<()> {
@@ -1086,17 +1383,36 @@ fn run_binary(ctx: &Context) -> Result<(i32, bool)> {
     // The script keeps its end of the request pipe across exec, makes files
     // as Android's recovery has it make them, and leads a process group of
     // its own, for what it leaves running to be ended with it.
+    //
+    // Its threads unpack the system's images one stream at a time, each on
+    // one core, so they run on the fast clusters, where each step is done
+    // soonest; the kernel still picks which of those cores.
+    let fast = skyward_sys::cpu::fast_cpus();
+    let pin = !fast.is_empty();
+    let mut cores: libc::cpu_set_t = unsafe { std::mem::zeroed() };
+    for &cpu in &fast {
+        unsafe { libc::CPU_SET(cpu, &mut cores) };
+    }
     unsafe {
         command.pre_exec(move || {
             libc::umask(0o022);
             if libc::setpgid(0, 0) == -1 || libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
                 return Err(io::Error::last_os_error());
             }
+            // Only a choice of cores: where it is refused, the script
+            // runs where the kernel puts it.
+            if pin {
+                libc::sched_setaffinity(0, size_of::<libc::cpu_set_t>(), &cores);
+            }
             Ok(())
         });
     }
     let mut child = command.spawn().with_context(|| format!("start {BINARY}"))?;
     let group = Group(child.id() as libc::pid_t);
+    let _ = kmsg(&format!("install: the script runs on CPUs {fast:?}"));
+    if let Pace::Running { recorder: Some(recorder), .. } = &ctx.pace {
+        recorder.watch(child.id());
+    }
     ctx.send(Event::Running);
     // The outputs close once only the script and what it runs hold them.
     drop(command);
@@ -1197,7 +1513,11 @@ fn clean_up(before: &[(i32, PathBuf)], mapped: &SlotMaps) -> Result<()> {
 /// What the phone tells the computer it is.
 fn banner(mode: &str) -> Vec<u8> {
     let p = |name| prop(name).unwrap_or_default();
-    adb::banner(mode, &p("ro.product.name"), &p("ro.product.model"), &p("ro.product.device"))
+    // A Samsung bootloader names the model it runs on; the recovery's own
+    // properties name the one its ramdisk was taken from, the same on every
+    // model that shares it.
+    let model = prop("ro.boot.em.model").filter(|m| !m.is_empty()).unwrap_or_else(|| p("ro.product.model"));
+    adb::banner(mode, &p("ro.product.name"), &model, &p("ro.product.device"))
 }
 
 fn failed(e: anyhow::Error) -> Outcome {

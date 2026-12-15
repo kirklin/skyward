@@ -17,9 +17,19 @@ const DEV_BLOCK: &str = "/dev/block";
 /// The filesystems a USB drive may hold, in the order they are tried, with
 /// what each is mounted with to give names as the drive keeps them: FAT
 /// and exFAT keep long names in UTF-16, which the kernel otherwise turns
-/// into a code page without Chinese.
-const FILESYSTEMS: [(&str, &str); 5] =
-    [("vfat", "utf8"), ("exfat", "iocharset=utf8"), ("ntfs3", "iocharset=utf8"), ("ext4", ""), ("f2fs", "")];
+/// into a code page without Chinese. Samsung's kernels of the 4.19 era read
+/// exFAT (and FAT) with their own sdfat driver, under its own name, and
+/// NTFS only with the old read-only driver, `ntfs`, whose option for the
+/// names is nls.
+const FILESYSTEMS: [(&str, &str); 7] = [
+    ("vfat", "utf8"),
+    ("exfat", "iocharset=utf8"),
+    ("sdfat", "iocharset=utf8"),
+    ("ntfs3", "iocharset=utf8"),
+    ("ntfs", "nls=utf8"),
+    ("ext4", ""),
+    ("f2fs", ""),
+];
 
 /// A USB drive as the kernel lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,8 +60,9 @@ impl Drive {
     }
 }
 
-/// The USB drives plugged in that hold anything, by the names of their
-/// disks. A drive pulled out while it is looked at is left out.
+/// The USB drives plugged in and the microSD card put in that hold
+/// anything, by the names of their disks, the USB drives first. A drive
+/// pulled out while it is looked at is left out.
 pub fn drives() -> Result<Vec<Drive>> {
     drives_in(Path::new(SYS_BLOCK))
 }
@@ -61,7 +72,7 @@ fn drives_in(listed: &Path) -> Result<Vec<Drive>> {
     for entry in fs::read_dir(listed).with_context(|| format!("read {}", listed.display()))? {
         let link = entry.with_context(|| format!("read {}", listed.display()))?.path();
         let Some(device) = present(fs::canonicalize(&link)).with_context(|| format!("follow {}", link.display()))? else { continue };
-        if !on_usb(&device) {
+        if !on_usb(&device) && !sd_card(&device) {
             continue;
         }
         // A card reader with no card in it is a disk of no size.
@@ -82,8 +93,25 @@ fn drives_in(listed: &Path) -> Result<Vec<Drive>> {
         parts.sort();
         found.push(Drive { disk: name(&link)?, parts });
     }
-    found.sort_by(|a, b| a.disk.cmp(&b.disk));
+    // A USB drive plugged in for the purpose comes before a card that may
+    // have sat in the phone all along.
+    found.sort_by(|a, b| (is_card(&a.disk), &a.disk).cmp(&(is_card(&b.disk), &b.disk)));
     Ok(found)
+}
+
+/// Whether a disk's name is the kernel's for a card on an MMC host.
+fn is_card(disk: &str) -> bool {
+    disk.starts_with("mmcblk")
+}
+
+/// Whether a disk's device is a microSD card: a disk on an MMC host whose
+/// card says it is SD. The card's own folder holds the disk's `block`
+/// folder; eMMC storage, which some phones keep their own data on, says
+/// MMC there and is left out.
+fn sd_card(device: &Path) -> bool {
+    let Some(card) = device.parent().filter(|p| p.ends_with("block")).and_then(Path::parent) else { return false };
+    let on_mmc = device.components().any(|c| c.as_os_str() == "mmc_host");
+    on_mmc && fs::read_to_string(card.join("type")).is_ok_and(|t| t.trim() == "SD")
 }
 
 /// Whether a disk's device hangs from a USB bus, `usb1` and the like, as a
@@ -173,6 +201,25 @@ mod tests {
         let found = drives_in(&root.join("block")).unwrap();
         let sdg = Drive { disk: "sdg".into(), parts: vec![("sdg1".into(), 409_600 * 512), ("sdg2".into(), 60_000_000 * 512)] };
         assert_eq!(found, [sdg], "the phone's storage, a loop device and an empty card reader are left out");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_microsd_card_is_a_drive_after_any_usb_drive_and_emmc_storage_is_not() {
+        let root = std::env::temp_dir().join(format!("skyward-sd-{}", std::process::id()));
+        let sd = "platform/soc/8804000.sdhci/mmc_host/mmc0/mmc0:aaaa";
+        disk(&root, &format!("{sd}/block/mmcblk0"), 62_333_952, &[("mmcblk0p1", 62_325_760)]);
+        fs::write(root.join("devices").join(sd).join("type"), "SD\n").unwrap();
+        let emmc = "platform/soc/7c4000.sdhci/mmc_host/mmc1/mmc1:0001";
+        disk(&root, &format!("{emmc}/block/mmcblk1"), 122_142_720, &[("mmcblk1p1", 8_192)]);
+        fs::write(root.join("devices").join(emmc).join("type"), "MMC\n").unwrap();
+        let found = drives_in(&root.join("block")).unwrap();
+        let card = Drive { disk: "mmcblk0".into(), parts: vec![("mmcblk0p1".into(), 62_325_760 * 512)] };
+        assert_eq!(found, std::slice::from_ref(&card), "the card, not the phone's own eMMC storage");
+        let usb = "platform/soc/a600000.ssusb/a600000.dwc3/xhci-hcd.0.auto/usb1";
+        disk(&root, &format!("{usb}/1-1/1-1:1.0/host1/target1:0:0/1:0:0:0/block/sdg"), 2_048, &[]);
+        let found = drives_in(&root.join("block")).unwrap();
+        assert_eq!(found.iter().map(|d| d.disk.as_str()).collect::<Vec<_>>(), ["sdg", "mmcblk0"], "a USB drive first");
         fs::remove_dir_all(&root).unwrap();
     }
 

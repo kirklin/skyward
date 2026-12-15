@@ -75,6 +75,27 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_samsung_phone_offers_download_mode_for_the_bootloader_and_no_edl() {
+        let (f, i) = (fonts(), info());
+        let mut app = opened(Screen::Reboot, &f, &i);
+        let drawn = |app: &mut App| {
+            crate::canvas::watch_texts();
+            app.frame(&f, &i);
+            crate::canvas::take_watched().drawn.into_iter().map(|d| d.text).collect::<Vec<String>>()
+        };
+        let titles = drawn(&mut app);
+        assert!(["Bootloader", "EDL"].iter().all(|t| titles.iter().any(|d| d == t)) && !titles.iter().any(|t| t == "Download"), "elsewhere, as before: {titles:?}");
+        app.state.download_mode = true;
+        app.refresh();
+        let titles = drawn(&mut app);
+        assert!(titles.iter().any(|t| t == "Download"), "{titles:?}");
+        assert!(!titles.iter().any(|t| t == "Bootloader" || t == "EDL"), "{titles:?}");
+        let bootloader = TARGETS.iter().position(|t| *t == Target::Bootloader).unwrap();
+        tap(&mut app, &f, &i, Action::RebootTarget(bootloader));
+        assert_eq!(app.state.reboot, bootloader, "the place it has in TARGETS, as elsewhere");
+    }
     use crate::app::testing::*;
 
     #[test]

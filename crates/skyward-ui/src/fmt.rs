@@ -299,6 +299,7 @@ pub fn backup_refusal(l: Lang, r: &BackupRefusal, restore: bool) -> String {
             .into(),
         BackupRefusal::OtherPhone(device) => refused::other_phone(l, device),
         BackupRefusal::Resized(name) => refused::resized(l, name),
+        BackupRefusal::Held(name) => refused::held(l, name),
         BackupRefusal::OlderAndroid { was, now } => refused::older_android(l, was, now),
         BackupRefusal::LowCharge { level, charging } => low_charge(l, *level, *charging),
     }
@@ -871,7 +872,7 @@ pub fn mount_failure(l: Lang, m: &MountFailure) -> String {
 /// before or of a package the system named.
 fn sent(source: Source) -> bool {
     match source {
-        Source::Computer | Source::Rescue => true,
+        Source::Computer | Source::Rescue | Source::Network => true,
         Source::File(_) | Source::Opened { .. } | Source::Asked { .. } => false,
     }
 }
@@ -942,6 +943,7 @@ pub fn failure(l: Lang, f: &Failure, source: Source) -> (String, Option<String>)
                 (Trouble::Older, _) => failed::OLDER,
                 (Trouble::NoSpace, _) => failed::NO_SPACE,
                 (Trouble::Transfer, Source::Computer | Source::Rescue) => failed::TRANSFER_CABLE,
+                (Trouble::Transfer, Source::Network) => failed::TRANSFER_WLAN,
                 (Trouble::Transfer, Source::File(Place::Storage) | Source::Opened { drive: false } | Source::Asked { .. }) => failed::TRANSFER,
                 (Trouble::Transfer, Source::File(Place::UsbDrive) | Source::Opened { drive: true }) => failed::TRANSFER_DRIVE,
                 (Trouble::Write, _) => failed::WRITE,

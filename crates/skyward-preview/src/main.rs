@@ -1953,6 +1953,7 @@ fn main() -> Result<()> {
         app.state.lang = lang;
         app.state.dark = dark;
         app.set_boot_slots(Ok(BootSlots { active: Slot::A, bootable: [true, true], successful: [true, true] }));
+        app.set_kernel_way_back(Some(skyward_ui::app::KernelWayBack { panicked: true, path: "/cache/kupdate/boot.bak".into(), size: 64 << 20 }));
         let path = out.join(format!("{name}.png"));
         write_png(&path, &whole_page(&mut app, &fonts, &wanting))?;
         println!("wrote {}", path.display());

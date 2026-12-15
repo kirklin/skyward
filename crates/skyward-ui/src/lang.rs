@@ -68,6 +68,16 @@ impl Lang {
     /// language the pages speak wherever it is spoken, as Brazil's
     /// Portuguese is read in Portugal too; and every other language in
     /// English.
+    /// The languages a typeface that `draws` a character draws the name
+    /// of, each named in itself: all of them with a typeface that has
+    /// Chinese and Japanese, and the others with one that has the Latin,
+    /// Cyrillic and Vietnamese letters alone. A language whose name is
+    /// drawn is drawn in each of its texts as well, as the tests hold for
+    /// the typefaces Skyward is packed with.
+    pub fn drawn_by(draws: impl Fn(char) -> bool) -> Vec<Lang> {
+        Lang::ALL.into_iter().filter(|l| l.name().chars().filter(|c| !c.is_whitespace()).all(&draws)).collect()
+    }
+
     pub fn for_locale(tag: &str) -> Result<Lang> {
         // ICU takes a hyphen alone between the parts of a locale.
         let locale = Locale::try_from_str(&tag.replace('_', "-")).with_context(|| format!("read the locale {tag:?}"))?;
@@ -172,6 +182,38 @@ mod tests {
             assert!(texts.len() > 1000, "the texts of {lang:?} are read");
             assert!(unwritten(&texts).is_empty(), "MiSans draws none of {:?}, which {lang:?} writes", unwritten(&texts));
         }
+    }
+
+    /// The texts of `lang`'s file.
+    fn texts_of(lang: Lang) -> Vec<String> {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("locales").join(format!("{}.toml", lang.tag()));
+        let table: toml::Table = fs::read_to_string(&file).unwrap().parse().unwrap();
+        let mut texts = Vec::new();
+        written(&table, &mut texts);
+        texts
+    }
+
+    #[test]
+    fn misans_draws_every_language_s_name_so_none_is_left_out() {
+        let f = crate::font::bundled();
+        assert_eq!(Lang::drawn_by(|ch| f.body.has(ch)), Lang::ALL.to_vec());
+    }
+
+    #[test]
+    fn open_sans_leaves_out_chinese_and_japanese_and_draws_every_text_of_the_rest() {
+        let f = crate::font::open_sans();
+        let drawn = Lang::drawn_by(|ch| f.body.has(ch));
+        let left_out: Vec<Lang> = Lang::ALL.into_iter().filter(|l| !drawn.contains(l)).collect();
+        assert_eq!(left_out, [Lang::Hans, Lang::Hant, Lang::Ja]);
+        assert!(drawn.contains(&Lang::En) && drawn.contains(&Lang::Tr));
+        for lang in drawn {
+            let texts = texts_of(lang);
+            assert!(texts.len() > 1000, "the texts of {lang:?} are read");
+            let unwritten: BTreeSet<char> = texts.iter().flat_map(|t| t.chars()).filter(|&ch| !ch.is_control() && !f.body.has(ch)).collect();
+            assert!(unwritten.is_empty(), "Open Sans draws none of {unwritten:?}, which {lang:?} writes");
+        }
+        assert!(f.info.open_font_license(), "Open Sans says it is under the OFL");
+        assert!(!crate::font::bundled().info.open_font_license(), "and MiSans that it is not");
     }
 
     #[test]

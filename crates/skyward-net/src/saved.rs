@@ -1,6 +1,8 @@
 //! The networks the recovery has joined, kept from one start to the next so
 //! that it joins them again by itself: each with its name, how it is
-//! protected and its password, the one joined last first. They are kept as
+//! protected and its password, the one joined last first. One that takes a
+//! password is kept only where that was asked for as it was joined, and a
+//! WPA2 network by the key its password makes, not the password. They are kept as
 //! JSON, a name in hex, since it need not be UTF-8, and a protection by its
 //! name, so a later version that lists them otherwise reads them the same.
 
@@ -33,7 +35,8 @@ pub struct Saved {
     /// Its name as the access point sends it, which need not be UTF-8.
     pub ssid: Vec<u8>,
     pub security: Security,
-    /// Empty for a network joined with none.
+    /// Empty for a network joined with none; for a WPA2 network kept, the
+    /// key its password made, in hex ([`supplicant::is_key`]).
     pub password: Secret,
     /// No scan saw the network as it was joined: it hides its name, and
     /// answers only a scan that names it.
@@ -50,7 +53,38 @@ impl Saved {
     /// is this one: joined with a password as it was, or with none as it
     /// was, and with a password such a protection takes.
     pub fn fits(&self, security: Security) -> bool {
+        if self.is_key() {
+            return matches!(security, Security::Psk | Security::PskSae);
+        }
         security.password() == self.security.password() && supplicant::network_commands(0, &self.ssid, security, &self.password.0, self.hidden).is_ok()
+    }
+
+    /// Whether it is kept by its key, which joins only as WPA2.
+    pub fn is_key(&self) -> bool {
+        self.security == Security::Psk && supplicant::is_key(&self.password.0)
+    }
+
+    /// What of `self`, a network just joined, is kept: one joined with no
+    /// password, or with what was `kept` for it, as it is; one joined with a
+    /// password typed only where `remember` asked for it, and then one that
+    /// takes WPA2 by the key the password makes, as WPA2, and one that takes
+    /// only WPA3 by its password, which WPA3 takes itself.
+    pub fn to_keep(self, kept: bool, remember: bool) -> Option<Saved> {
+        let password = &self.password.0;
+        if password.is_empty() || kept {
+            return Some(self);
+        }
+        if !remember {
+            return None;
+        }
+        let wpa2 = matches!(self.security, Security::Psk | Security::PskSae)
+            && supplicant::network_commands(0, &self.ssid, Security::Psk, password, self.hidden).is_ok()
+            && !supplicant::is_key(password);
+        if !wpa2 {
+            return Some(self);
+        }
+        let key = hex::encode(supplicant::psk(&self.ssid, password));
+        Some(Saved { security: Security::Psk, password: Secret(key), ..self })
     }
 }
 
@@ -267,6 +301,31 @@ mod tests {
         let all = kept(&[Saved { hidden: true, ..saved(b"Attic", Security::Psk, "12345678") }, saved(b"Home", Security::Psk, "87654321")]);
         assert_eq!(all.hidden(), [b"Attic".to_vec()]);
         assert!(SavedNetworks::default().hidden().is_empty());
+    }
+
+    #[test]
+    fn a_password_typed_is_kept_only_where_asked_and_a_wpa2_one_by_its_key() {
+        let home = saved(b"Home", Security::Psk, "12345678");
+        assert_eq!(home.clone().to_keep(false, false), None, "not asked to");
+        let key = hex::encode(supplicant::psk(b"Home", "12345678"));
+        let kept = home.clone().to_keep(false, true).unwrap();
+        assert_eq!(kept, saved(b"Home", Security::Psk, &key), "the key, not the password");
+        assert!(kept.is_key() && !home.is_key());
+        assert!(kept.fits(Security::Psk) && kept.fits(Security::PskSae), "the key joins WPA2, and WPA3's networks that take WPA2 too");
+        assert!(!kept.fits(Security::Sae) && !kept.fits(Security::Open), "but not one that takes WPA3 alone");
+        let both = saved(b"Both", Security::PskSae, "12345678").to_keep(false, true).unwrap();
+        assert_eq!(both, saved(b"Both", Security::Psk, &hex::encode(supplicant::psk(b"Both", "12345678"))), "kept as WPA2");
+        let hidden = Saved { hidden: true, ..saved(b"Attic", Security::Psk, "12345678") }.to_keep(false, true).unwrap();
+        assert!(hidden.hidden && hidden.is_key());
+        let wpa3 = saved(b"Wpa3", Security::Sae, "short");
+        assert_eq!(wpa3.clone().to_keep(false, true), Some(wpa3.clone()), "WPA3 takes the password itself");
+        assert_eq!(saved(b"Both", Security::PskSae, "short").to_keep(false, true), Some(saved(b"Both", Security::PskSae, "short")), "one WPA2 cannot take");
+        assert_eq!(wpa3.clone().to_keep(false, false), None);
+        let open = saved(b"Cafe", Security::Open, "");
+        assert_eq!(open.clone().to_keep(false, false), Some(open), "a network with no password keeps no secret");
+        assert_eq!(kept.clone().to_keep(true, false), Some(kept.clone()), "joined with what was kept, it is kept as it was");
+        let back = SavedNetworks::read(&self::kept(std::slice::from_ref(&kept)).text()).unwrap();
+        assert_eq!(back.all(), [kept], "the key goes round through the file");
     }
 
     #[test]

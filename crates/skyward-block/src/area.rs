@@ -314,6 +314,7 @@ mod sys {
             let node = area.map(NEW)?;
             let header = (|| -> Result<()> {
                 use std::os::unix::fs::FileExt;
+                crate::guard::check(&node)?;
                 let out = OpenOptions::new().write(true).open(&node)?;
                 out.write_all_at(&area.header()?, 0)?;
                 out.sync_all()?;

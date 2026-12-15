@@ -15,7 +15,9 @@ use std::fs::File;
 use std::mem::size_of;
 use std::os::unix::fs::FileExt;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Instant;
 use zerocopy::{FromBytes, IntoBytes};
 
 pub const MOUNT_POINT: &str = "/sideload";
@@ -64,12 +66,28 @@ pub trait Source {
     /// Block `index` into `out`, which is as long as the block; the error
     /// says why it could not be read.
     fn read_block(&mut self, index: u64, out: &mut [u8]) -> Result<(), String>;
+
+    /// Count into `fetched` the blocks it brings and nobody reads.
+    fn count_into(&mut self, _fetched: Fetched) {}
+
+    /// Bring in what the next read will most likely want, while the reader
+    /// is busy with what it was just given. What goes wrong meanwhile is
+    /// for the next read to say.
+    fn ahead(&mut self) {}
 }
 
 /// The computer, sending the package with `adb sideload`.
 impl<L: Link> Source for Connection<L> {
     fn read_block(&mut self, index: u64, out: &mut [u8]) -> Result<(), String> {
         self.fetch(index, out).map_err(|e| e.to_string())
+    }
+
+    fn count_into(&mut self, fetched: Fetched) {
+        self.count_dropped(fetched);
+    }
+
+    fn ahead(&mut self) {
+        self.bring_next();
     }
 }
 
@@ -166,6 +184,98 @@ impl Followed {
     }
 }
 
+/// How fetching the package's blocks has gone so far, kept where another
+/// thread can read it while the package is served: how many blocks came,
+/// how many bytes they held, and how long the fetches took all told, the
+/// time reads waited on where the package is.
+#[derive(Clone, Default)]
+pub struct Fetched(Arc<FetchedCounts>);
+
+#[derive(Default)]
+struct FetchedCounts {
+    blocks: AtomicU64,
+    bytes: AtomicU64,
+    nanos: AtomicU64,
+    dropped_blocks: AtomicU64,
+    dropped_bytes: AtomicU64,
+    brought_nanos: AtomicU64,
+    requests: AtomicU64,
+    idle_nanos: AtomicU64,
+}
+
+/// What [`Fetched`] holds at one moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FetchedNow {
+    pub blocks: u64,
+    pub bytes: u64,
+    pub waited_ms: u64,
+    /// Blocks brought ahead of the reads and then not read: what asking
+    /// ahead cost.
+    pub dropped_blocks: u64,
+    pub dropped_bytes: u64,
+    /// How long blocks took to come in between reads, while the reader
+    /// worked: time the cable took that reads did not wait for.
+    pub brought_ms: u64,
+    /// The requests the kernel made of the filesystem, and how long it
+    /// waited for each next one, all told: the time what reads the package
+    /// spent on what it had been given.
+    pub requests: u64,
+    pub idle_ms: u64,
+}
+
+impl Fetched {
+    fn add(&self, bytes: usize, nanos: u64) {
+        self.0.blocks.fetch_add(1, Ordering::Relaxed);
+        self.0.bytes.fetch_add(bytes as u64, Ordering::Relaxed);
+        self.0.nanos.fetch_add(nanos, Ordering::Relaxed);
+    }
+
+    /// Count a block of `bytes` brought and not read.
+    pub fn dropped(&self, bytes: usize) {
+        self.0.dropped_blocks.fetch_add(1, Ordering::Relaxed);
+        self.0.dropped_bytes.fetch_add(bytes as u64, Ordering::Relaxed);
+    }
+
+    /// Count a request that came after the filesystem waited `nanos` for it.
+    pub fn request(&self, nanos: u64) {
+        self.0.requests.fetch_add(1, Ordering::Relaxed);
+        self.0.idle_nanos.fetch_add(nanos, Ordering::Relaxed);
+    }
+
+    /// Count `nanos` spent bringing a block in between reads.
+    pub fn brought(&self, nanos: u64) {
+        self.0.brought_nanos.fetch_add(nanos, Ordering::Relaxed);
+    }
+
+    pub fn now(&self) -> FetchedNow {
+        FetchedNow {
+            blocks: self.0.blocks.load(Ordering::Relaxed),
+            bytes: self.0.bytes.load(Ordering::Relaxed),
+            waited_ms: self.0.nanos.load(Ordering::Relaxed) / 1_000_000,
+            dropped_blocks: self.0.dropped_blocks.load(Ordering::Relaxed),
+            dropped_bytes: self.0.dropped_bytes.load(Ordering::Relaxed),
+            brought_ms: self.0.brought_nanos.load(Ordering::Relaxed) / 1_000_000,
+            requests: self.0.requests.load(Ordering::Relaxed),
+            idle_ms: self.0.idle_nanos.load(Ordering::Relaxed) / 1_000_000,
+        }
+    }
+
+    /// What has been counted since `before`.
+    pub fn since(&self, before: FetchedNow) -> FetchedNow {
+        let now = self.now();
+        FetchedNow {
+            blocks: now.blocks - before.blocks,
+            bytes: now.bytes - before.bytes,
+            waited_ms: now.waited_ms.saturating_sub(before.waited_ms),
+            dropped_blocks: now.dropped_blocks - before.dropped_blocks,
+            dropped_bytes: now.dropped_bytes - before.dropped_bytes,
+            brought_ms: now.brought_ms.saturating_sub(before.brought_ms),
+            requests: now.requests - before.requests,
+            idle_ms: now.idle_ms.saturating_sub(before.idle_ms),
+        }
+    }
+}
+
 /// The filesystem's state: the package's blocks as served so far.
 pub struct Server {
     offer: Offer,
@@ -177,9 +287,25 @@ pub struct Server {
     /// Every read after a fault fails too.
     fault: Option<Fault>,
     followed: Followed,
+    fetched: Fetched,
+    /// How far ahead the kernel may read the package, at the least, in
+    /// bytes; 0 to take what the kernel offers.
+    readahead: u32,
 }
 
+/// How far ahead the kernel is let read the package: four blocks of an
+/// `adb sideload`. Without it the kernel of the S20 FE asked for the package
+/// a page of 4 KiB at a time, 55 000 requests for 225 MB, each a turn of
+/// the FUSE thread; Android's own vold sets its FUSE mounts so too.
+pub const READAHEAD: u32 = 256 * 1024;
+
 impl Server {
+    /// Let the kernel read at least `bytes` ahead, where it asks for less
+    /// as the filesystem starts.
+    pub fn read_ahead(&mut self, bytes: u32) {
+        self.readahead = bytes;
+    }
+
     pub fn new(offer: Offer) -> Server {
         Server {
             offer,
@@ -188,7 +314,14 @@ impl Server {
             block: vec![0; offer.block_size as usize],
             fault: None,
             followed: Followed::new(offer),
+            fetched: Fetched::default(),
+            readahead: 0,
         }
+    }
+
+    /// How fetching has gone, for another thread to ask after.
+    pub fn fetched(&self) -> Fetched {
+        self.fetched.clone()
     }
 
     /// The part of the package whose reading is followed, for another
@@ -256,7 +389,9 @@ impl Server {
         }
         let out = fuse_init_out {
             minor: init.minor.min(FUSE_KERNEL_MINOR_VERSION),
-            max_readahead: init.max_readahead,
+            // The kernel keeps the smaller of this and how far its device
+            // reads ahead, which is set before this answer.
+            max_readahead: init.max_readahead.max(self.readahead),
             max_background: 32,
             congestion_threshold: 32,
             max_write: 4096,
@@ -288,9 +423,13 @@ impl Server {
             return error(unique, libc::EIO);
         }
         let block_size = u64::from(self.offer.block_size);
-        let mut data = Vec::with_capacity(size);
+        // The answer is made in place behind room for its header, so the
+        // bytes are copied out of the block once.
+        let head = size_of::<fuse_out_header>();
+        let mut out = Vec::with_capacity(head + size);
+        out.resize(head, 0);
         let mut at = offset;
-        while data.len() < size {
+        while out.len() - head < size {
             let index = at / block_size;
             let within = (at % block_size) as usize;
             if let Err(e) = self.load(index, fetch) {
@@ -298,11 +437,13 @@ impl Server {
                 return error(unique, libc::EIO);
             }
             self.followed.reach(index);
-            let take = (block_size as usize - within).min(size - data.len());
-            data.extend_from_slice(&self.block[within..within + take]);
+            let take = (block_size as usize - within).min(size - (out.len() - head));
+            out.extend_from_slice(&self.block[within..within + take]);
             at += take as u64;
         }
-        reply(unique, &data)
+        let header = fuse_out_header { len: out.len() as u32, error: 0, unique };
+        out[..head].copy_from_slice(header.as_bytes());
+        out
     }
 
     /// Bring block `index` into `block`. The last block is padded with
@@ -315,7 +456,9 @@ impl Server {
         let len = self.offer.block_len(index);
         self.block[len..].fill(0);
         if len > 0 {
+            let started = Instant::now();
             fetch(index, &mut self.block[..len]).map_err(Fault::Transfer)?;
+            self.fetched.add(len, started.elapsed().as_nanos() as u64);
             let hash: [u8; 32] = Sha256::digest(&self.block).into();
             let seen = &mut self.hashes[index as usize];
             if seen.is_some_and(|h| h != hash) {
@@ -341,12 +484,39 @@ fn error(unique: u64, errno: i32) -> Vec<u8> {
     fuse_out_header { len: size_of::<fuse_out_header>() as u32, error: -errno, unique }.as_bytes().to_vec()
 }
 
+/// The device the kernel made for filesystem `major`:`minor` among those it
+/// lists: named by the numbers, after which some kernels put a word, as the
+/// S20 FE's does (`0:57-fuse`).
+/// The device of the filesystem mounted last at `point`, as `mountinfo`
+/// lists it: `36 35 0:57 / /sideload rw,... - fuse ...`, the third field
+/// the device and the fifth where it is mounted.
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn device_of(mountinfo: &str, point: &str) -> Option<(u64, u64)> {
+    mountinfo
+        .lines()
+        .rev()
+        .find_map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            (fields.get(4) == Some(&point)).then_some(*fields.get(2)?)
+        })
+        .and_then(|dev| {
+            let (major, minor) = dev.split_once(':')?;
+            Some((major.parse().ok()?, minor.parse().ok()?))
+        })
+}
+
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn bdi_of(names: &[String], major: u64, minor: u64) -> Option<&str> {
+    let numbers = format!("{major}:{minor}");
+    names.iter().map(String::as_str).find(|n| *n == numbers || n.strip_prefix(&numbers).is_some_and(|rest| rest.starts_with('-')))
+}
+
 #[cfg(target_os = "android")]
 pub use device::{mount, Mount, Mounted};
 
 #[cfg(target_os = "android")]
 mod device {
-    use super::{Fault, Followed, Handled, Server, Source, EXIT, MOUNT_POINT};
+    use super::{Fault, Fetched, Followed, Handled, Server, Source, EXIT, MOUNT_POINT, READAHEAD};
     use crate::adb::Offer;
     use anyhow::{Context, Result};
     use std::ffi::CString;
@@ -365,12 +535,16 @@ mod device {
     pub struct Mounted {
         dev: File,
         offer: Offer,
+        /// Whether the kernel's device for the mount reads ahead as far as
+        /// [`READAHEAD`], so the first answer may ask it to as well.
+        readahead: bool,
     }
 
     /// The filesystem, served from a thread of its own out of `S`.
     pub struct Mount<S> {
         thread: JoinHandle<(S, Result<Option<Fault>>)>,
         followed: Followed,
+        fetched: Fetched,
     }
 
     /// Mount the package `offer` describes at /sideload, read-only.
@@ -400,31 +574,89 @@ mod device {
         if unsafe { libc::mount(source.as_ptr(), target.as_ptr(), kind.as_ptr(), flags, data.as_ptr().cast()) } != 0 {
             return Err(std::io::Error::last_os_error()).context("mount the package at /sideload");
         }
-        Ok(Mounted { dev, offer })
+        // The kernel reads the package ahead only as far as both the device
+        // it made for the mount and the answer to its first request say.
+        let readahead = match if skyward_sys::off::switched_off("readahead") { Err(anyhow::anyhow!("switched off")) } else { read_ahead(point, READAHEAD / 1024) } {
+            Ok((was, now)) => {
+                let _ = skyward_sys::kmsg(&format!("install: the package is read ahead {now} KiB (the kernel had {was} KiB)"));
+                now >= u64::from(READAHEAD / 1024)
+            }
+            Err(e) => {
+                let _ = skyward_sys::kmsg(&format!("install: the package is read ahead as the kernel has it: {e:#}"));
+                false
+            }
+        };
+        Ok(Mounted { dev, offer, readahead })
     }
+
+    /// Have the kernel read the filesystem at `point` ahead by `kb` KiB at
+    /// least: how far it did, and does now.
+    fn read_ahead(point: &Path, kb: u32) -> Result<(u64, u64)> {
+        // Not by looking at the mount point: anything asked of the new
+        // filesystem waits for its server, which starts only once this is
+        // done, so a stat there never comes back. The kernel's list of
+        // mounts tells its device without asking it.
+        let mounts = fs::read_to_string(MOUNTINFO).with_context(|| format!("read {MOUNTINFO}"))?;
+        let point = point.to_str().context("a mount point named in UTF-8")?;
+        let (major, minor) = super::device_of(&mounts, point).with_context(|| format!("{point} is not in {MOUNTINFO}"))?;
+        let names: Vec<String> = fs::read_dir(BDI)
+            .with_context(|| format!("list {BDI}"))?
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .collect();
+        let name = super::bdi_of(&names, major, minor).with_context(|| format!("no device {major}:{minor} in {BDI}"))?;
+        let file = Path::new(BDI).join(name).join("read_ahead_kb");
+        let read = || -> Result<u64> { fs::read_to_string(&file).with_context(|| format!("read {}", file.display()))?.trim().parse().context("a number of KiB") };
+        let was = read()?;
+        if was < u64::from(kb) {
+            // Samsung's kernels take a number only after "temporary ", and
+            // say a bare one was written while they drop it
+            // (mm/backing-dev.c, read_ahead_kb_store); others take the
+            // bare number, and refuse the word.
+            if fs::write(&file, format!("temporary {kb}")).is_err() || read()? < u64::from(kb) {
+                fs::write(&file, kb.to_string()).with_context(|| format!("write {}", file.display()))?;
+            }
+        }
+        Ok((was, read()?))
+    }
+
+    /// Where the kernel lists the devices filesystems read through.
+    const BDI: &str = "/sys/class/bdi";
+
+    /// Where the kernel lists this process's mounts, each with its device.
+    const MOUNTINFO: &str = "/proc/self/mountinfo";
 
     impl Mounted {
         /// Serve the package from `source`.
         pub fn serve<S: Source + Send + 'static>(self, source: S) -> Mount<S> {
             let mut server = Server::new(self.offer);
+            if self.readahead {
+                server.read_ahead(READAHEAD);
+            }
             let followed = server.followed();
+            let fetched = server.fetched();
             let thread = thread::Builder::new()
                 .name("sideload-fuse".into())
                 .spawn(move || {
                     let mut source = source;
+                    source.count_into(server.fetched());
                     let result = serve(&self.dev, &mut server, &mut source);
                     (source, result.map(|()| server.fault().cloned()))
                 })
                 .expect("the FUSE thread starts");
-            Mount { thread, followed }
+            Mount { thread, followed, fetched }
         }
     }
 
     fn serve(dev: &File, server: &mut Server, source: &mut impl Source) -> Result<()> {
         let mut buf = vec![0u8; REQUEST_BUFFER];
+        let counts = server.fetched();
         loop {
+            let waited = std::time::Instant::now();
             let n = match { dev }.read(&mut buf) {
-                Ok(n) => n,
+                Ok(n) => {
+                    counts.request(waited.elapsed().as_nanos() as u64);
+                    n
+                }
                 Err(e) if e.kind() == ErrorKind::Interrupted => continue,
                 // The filesystem was unmounted under it.
                 Err(e) if e.raw_os_error() == Some(libc::ENODEV) => return Ok(()),
@@ -433,7 +665,12 @@ mod device {
             let mut fetch = |index: u64, out: &mut [u8]| source.read_block(index, out);
             let handled = server.handle(&buf[..n], &mut fetch)?;
             match handled {
-                Handled::Reply(r) => answer(dev, &r)?,
+                Handled::Reply(r) => {
+                    answer(dev, &r)?;
+                    // The reader has what it asked for and works on it; the
+                    // next block comes in meanwhile.
+                    source.ahead();
+                }
                 Handled::Silent => {}
                 Handled::Exit(r) => return answer(dev, &r),
             }
@@ -461,6 +698,11 @@ mod device {
         /// How many bytes of the part followed reads have reached.
         pub fn followed(&self) -> u64 {
             self.followed.read()
+        }
+
+        /// How fetching the package's blocks has gone so far.
+        pub fn fetched(&self) -> Fetched {
+            self.fetched.clone()
         }
 
         /// Stop serving and unmount. The source always comes back; the
@@ -560,6 +802,43 @@ mod tests {
         assert!(matches!(exit, Handled::Exit(_)));
         let forget = server.handle(&request_raw(fuse_opcode::FUSE_FORGET, PACKAGE_ID, &[0; 8]), &mut fetch).unwrap();
         assert_eq!(forget, Handled::Silent);
+    }
+
+    #[test]
+    fn the_device_of_a_mount_is_found_by_its_numbers_with_or_without_a_word_after() {
+        let names: Vec<String> = ["0:5", "0:57-fuse", "0:570", "253:0", "0:58"].map(String::from).to_vec();
+        assert_eq!(bdi_of(&names, 0, 57), Some("0:57-fuse"));
+        assert_eq!(bdi_of(&names, 0, 5), Some("0:5"));
+        assert_eq!(bdi_of(&names, 0, 59), None);
+    }
+
+    #[test]
+    fn the_device_of_a_mount_is_read_off_the_kernel_s_list_the_last_mount_there_counting() {
+        let mountinfo = "\
+22 1 253:0 / / ro,relatime shared:1 - erofs /dev/block/dm-0 ro
+40 22 0:44 / /sideload rw,nosuid shared:20 - fuse /dev/fuse rw,user_id=0,group_id=0
+41 22 0:45 / /sideloading rw shared:21 - tmpfs tmpfs rw
+52 22 0:57 / /sideload rw,nosuid,nodev shared:30 - fuse /dev/fuse rw,user_id=0,group_id=0,allow_other
+";
+        assert_eq!(device_of(mountinfo, "/sideload"), Some((0, 57)), "the one mounted over the other");
+        assert_eq!(device_of(mountinfo, "/"), Some((253, 0)));
+        assert_eq!(device_of(mountinfo, "/side"), None);
+        assert_eq!(device_of("garbage\n1 2 x:y / /sideload - fuse", "/sideload"), None);
+    }
+
+    #[test]
+    fn the_first_answer_lets_the_kernel_read_ahead_at_least_as_far_as_asked() {
+        let mut server = Server::new(Offer { size: 1 << 20, block_size: 65536 });
+        let mut fetch = |_: u64, _: &mut [u8]| -> Result<(), String> { unreachable!() };
+        let init = fuse_init_in { major: 7, minor: 31, max_readahead: 4096, flags: 0 };
+        let (_, body) = split(server.handle(&request(fuse_opcode::FUSE_INIT, 0, &init), &mut fetch).unwrap());
+        assert_eq!(fuse_init_out::read_from_prefix(&body).unwrap().0.max_readahead, 4096, "as the kernel has it, unless asked");
+        server.read_ahead(READAHEAD);
+        let (_, body) = split(server.handle(&request(fuse_opcode::FUSE_INIT, 0, &init), &mut fetch).unwrap());
+        assert_eq!(fuse_init_out::read_from_prefix(&body).unwrap().0.max_readahead, READAHEAD);
+        let more = fuse_init_in { max_readahead: 1 << 20, ..init };
+        let (_, body) = split(server.handle(&request(fuse_opcode::FUSE_INIT, 0, &more), &mut fetch).unwrap());
+        assert_eq!(fuse_init_out::read_from_prefix(&body).unwrap().0.max_readahead, 1 << 20, "never less than the kernel offers");
     }
 
     #[test]
@@ -714,6 +993,25 @@ mod tests {
         through.seek(SeekFrom::End(-64)).unwrap();
         through.read_exact(&mut chunk[..64]).unwrap();
         assert_eq!(followed.read(), update.payload_size);
+    }
+
+    #[test]
+    fn each_block_fetched_is_counted_once_with_its_bytes() {
+        let package = package();
+        let mut server = server_for(&package);
+        let fetched = server.fetched();
+        let block = u64::from(server.offer.block_size);
+        let mut fetch = |index: u64, out: &mut [u8]| {
+            let start = (index * block) as usize;
+            out.copy_from_slice(&package[start..start + out.len()]);
+            Ok(())
+        };
+        server.handle(&read_request(0, 100), &mut fetch).unwrap();
+        server.handle(&read_request(100, 100), &mut fetch).unwrap();
+        assert_eq!(fetched.now().blocks, 1, "a read of the block held fetches nothing");
+        server.handle(&read_request(block, 10), &mut fetch).unwrap();
+        let now = fetched.now();
+        assert_eq!((now.blocks, now.bytes), (2, block + server.offer.block_len(1) as u64));
     }
 
     #[test]

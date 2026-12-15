@@ -312,7 +312,15 @@ pub fn collect_with(cfg: &DeviceConfig, battery: Option<Battery>) -> Result<Devi
     Ok(DeviceInfo {
         // The system names the exact edition; the configured model covers a
         // system whose partitions are not mounted.
-        model: system.get("ro.product.marketname").unwrap_or_else(|| cfg.device.model.clone()),
+        // A codename that covers several models adds which one this is.
+        model: {
+            let name = system.get("ro.product.marketname").unwrap_or_else(|| cfg.device.model.clone());
+            let read = |p: &str| skyward_sys::prop(p).filter(|v| !v.is_empty());
+            match cfg.device.model_of(read("ro.boot.bootloader").as_deref(), read("ro.boot.em.model").as_deref()) {
+                Some(number) => format!("{name} ({number})"),
+                None => name,
+            }
+        },
         codename: cfg.device.codename.clone(),
         soc: cfg.device.soc.clone(),
         cpu: Some(cpu(Path::new(CPU))?),
@@ -398,7 +406,7 @@ impl SystemProps {
         }
         let read = match skyward_vab::current_slot()? {
             Some(slot) => installed_props(slot),
-            None => Ok(HashMap::new()),
+            None => installed_props_without_slots(),
         };
         let why = read.as_ref().err().map(|e| format!("{e:#}"));
         if PROPS_UNREAD.lock().expect("nothing panics while it is held").untold(why.as_deref()) {
@@ -436,23 +444,43 @@ pub fn installed_props(slot: Slot) -> Result<HashMap<String, String>> {
     parts.sort_by_key(|m| PROP_ORDER.iter().position(|b| *b == base(m)).unwrap_or(PROP_ORDER.len()));
     let mut props: HashMap<String, String> = skyward_sys::props(BOOT_PROPS).into_iter().collect();
     for m in &parts {
-        let files: &[&str] = match base(m).as_str() {
-            "system" => &["system/build.prop"],
-            "vendor" => &["default.prop", "build.prop"],
-            _ => &["etc/build.prop"],
-        };
-        for f in files {
-            let path = m.mount_point.join(f);
-            match fs::metadata(&path) {
-                Err(e) if e.kind() == ErrorKind::NotFound => continue,
-                Err(e) => return Err(e).with_context(|| format!("stat {}", path.display())),
-                Ok(_) => {}
-            }
-            rsproperties::load_properties_from_file(&path, None, "u:r:init:s0", &mut props)
-                .with_context(|| format!("read {}", path.display()))?;
+        load_partition_props(&base(m), &m.mount_point, &mut props)?;
+    }
+    Ok(props)
+}
+
+/// The installed system's build properties on a phone without A/B slots,
+/// from the partitions in super the recovery mounted by their own names, in
+/// init's order.
+pub fn installed_props_without_slots() -> Result<HashMap<String, String>> {
+    let mut props: HashMap<String, String> = skyward_sys::props(BOOT_PROPS).into_iter().collect();
+    for base in PROP_ORDER {
+        let point = skyward_vab::mount_point(base);
+        if skyward_block::mount::is_mount_point(&point)? {
+            load_partition_props(base, &point, &mut props)?;
         }
     }
     Ok(props)
+}
+
+/// Load the build property files of the partition `base`, mounted at
+/// `point`, over `props`.
+fn load_partition_props(base: &str, point: &Path, props: &mut HashMap<String, String>) -> Result<()> {
+    let files: &[&str] = match base {
+        "system" => &["system/build.prop"],
+        "vendor" => &["default.prop", "build.prop"],
+        _ => &["etc/build.prop"],
+    };
+    for f in files {
+        let path = point.join(f);
+        match fs::metadata(&path) {
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Err(e) => return Err(e).with_context(|| format!("stat {}", path.display())),
+            Ok(_) => {}
+        }
+        rsproperties::load_properties_from_file(&path, None, "u:r:init:s0", props).with_context(|| format!("read {}", path.display()))?;
+    }
+    Ok(())
 }
 
 fn read(path: impl AsRef<Path>) -> Result<String> {
@@ -576,6 +604,12 @@ fn battery(root: &Path) -> Result<Option<Battery>> {
             Some("Battery") => {
                 first.get_or_insert(dir);
             }
+            // A supply of no type is a part of the charging circuit, not a
+            // source of power: Samsung's MAX77705 charger and fuel gauge,
+            // its wireless and direct chargers. Their drivers answer from
+            // the chip, the fuel gauge logging an error each time; the
+            // sources (Mains, USB, Wireless) say what is plugged in.
+            Some("Unknown") => {}
             Some(_) => plugged |= online(&dir)?,
             None => {}
         }
@@ -613,13 +647,15 @@ fn online(dir: &Path) -> Result<bool> {
 }
 
 /// What a power supply's `online` file says, as reading it went. A supply
-/// without one has no say, and one whose driver cannot tell yet, as
-/// Qualcomm's USB-C connector cannot early in a boot, answers "try again":
-/// either is taken as offline, and the next reading asks again.
+/// without one has no say; one whose driver cannot tell yet, as Qualcomm's
+/// USB-C connector cannot early in a boot, answers "try again"; and one
+/// whose driver keeps the file but answers none, as the fuel gauge of
+/// Samsung's MAX77705 does, answers "invalid argument". Each is taken as
+/// offline, and the next reading asks again.
 fn said_online(read: std::io::Result<String>) -> std::io::Result<bool> {
     match read {
         Ok(s) => Ok(s.trim() == "1"),
-        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::WouldBlock) => Ok(false),
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::WouldBlock | ErrorKind::InvalidInput) => Ok(false),
         Err(e) => Err(e),
     }
 }
@@ -785,12 +821,38 @@ mod tests {
     }
 
     #[test]
+    fn the_parts_of_the_charging_circuit_are_not_asked_whether_power_is_plugged_in() {
+        // The S20 FE's power supplies in the recovery, its USB cable in.
+        let class = tempfile::tempdir().unwrap();
+        let supplies = class.path().join("power_supply");
+        let supply = |name: &str, files: &[(&str, &str)]| {
+            let dir = supplies.join(name);
+            fs::create_dir_all(&dir).unwrap();
+            for (file, value) in files {
+                fs::write(dir.join(file), format!("{value}\n")).unwrap();
+            }
+        };
+        supply("battery", &[("type", "Battery"), ("status", "Charging"), ("capacity", "80"), ("online", "4")]);
+        supply("ac", &[("type", "Mains"), ("online", "0")]);
+        supply("usb", &[("type", "USB"), ("online", "0")]);
+        supply("max77705-charger", &[("type", "Unknown"), ("online", "1")]);
+        // A folder where the online file would be: reading it fails, as
+        // the fuel gauge's does, and must not be tried.
+        fs::create_dir_all(supplies.join("max77705-fuelgauge/online")).unwrap();
+        supply("max77705-fuelgauge", &[("type", "Unknown")]);
+        assert!(!battery(&supplies).unwrap().expect("a battery").plugged, "the charger chip's own say is not taken");
+        supply("usb", &[("online", "1")]);
+        assert!(battery(&supplies).unwrap().expect("a battery").plugged, "on the USB cable");
+    }
+
+    #[test]
     fn a_power_supply_that_cannot_tell_yet_is_taken_as_offline() {
         use std::io::Error;
         assert!(said_online(Ok("1\n".into())).unwrap());
         assert!(!said_online(Ok("0\n".into())).unwrap());
         assert!(!said_online(Err(Error::from(ErrorKind::WouldBlock))).unwrap(), "Qualcomm's USB-C connector early in a boot");
         assert!(!said_online(Err(Error::from(ErrorKind::NotFound))).unwrap(), "a supply without the file");
+        assert!(!said_online(Err(Error::from_raw_os_error(libc::EINVAL))).unwrap(), "Samsung's MAX77705 fuel gauge, Galaxy S20 FE");
         assert!(said_online(Err(Error::from(ErrorKind::PermissionDenied))).is_err(), "anything else is an error");
     }
 }

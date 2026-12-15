@@ -97,3 +97,52 @@ fn a_file_that_is_no_program_is_refused() {
     let refused = loaded::beyond(&file, &[], &[], root.path()).unwrap_err();
     assert!(format!("{refused:#}").contains(&file.display().to_string()), "{refused:#}");
 }
+
+/// A program copied to run from a folder of its own takes each library
+/// from the first folder that has it with all it asks for: libshared from
+/// the vendor's with what it asks for from the bundle's; not the bundle's
+/// libown, which asks for a library no folder has, but the recovery's own,
+/// as it does libgone, which only the recovery has.
+#[test]
+fn a_copied_program_takes_each_library_from_the_first_folder_that_has_all_it_asks_for() {
+    let root = tempfile::tempdir().unwrap();
+    let (vendor, bundle, own) = (root.path().join("vendor/lib64"), root.path().join("apex/lib64"), root.path().join("system/lib64"));
+    put(&root.path().join("vendor/bin"), "program");
+    put(&vendor, "libshared.so");
+    for name in ["libbootstrap.so", "libextra.so", "libown.so", "libmore.so"] {
+        put(&bundle, name);
+    }
+    put(&own, "libown.so");
+    std::fs::copy(linked("libmore.so"), own.join("libgone.so")).unwrap();
+    let program = root.path().join("vendor/bin/program");
+    let mut taken = loaded::taken(&program, &[vendor.clone(), bundle.clone()], &own).unwrap();
+    taken.sort();
+    let mut wanted = vec![vendor.join("libshared.so"), bundle.join("libbootstrap.so"), bundle.join("libextra.so")];
+    wanted.sort();
+    assert_eq!(taken, wanted, "libmore, looked at for the bundle's libown, is not copied");
+    std::fs::remove_file(own.join("libgone.so")).unwrap();
+    let refused = loaded::taken(&program, &[vendor, bundle], &own).unwrap_err();
+    assert!(format!("{refused:#}").contains("libgone.so"), "{refused:#}");
+}
+
+/// A library a program opens by name while it runs, which no list in the
+/// program names, is copied with what it asks for, from where it would be
+/// were the program to ask for it; one only the recovery has is left to it.
+#[test]
+fn a_library_opened_by_name_is_copied_with_what_it_asks_for() {
+    let root = tempfile::tempdir().unwrap();
+    let (vendor, bundle, own) = (root.path().join("vendor/lib64"), root.path().join("apex/lib64"), root.path().join("system/lib64"));
+    put(&vendor, "libshared.so");
+    for name in ["libbootstrap.so", "libextra.so"] {
+        put(&bundle, name);
+    }
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::copy(linked("libmore.so"), own.join("libmore.so")).unwrap();
+    let mut taken = loaded::taken_for(&["libshared.so".into(), "libmore.so".into()], &[vendor.clone(), bundle.clone()], &own).unwrap();
+    taken.sort();
+    let mut wanted = vec![vendor.join("libshared.so"), bundle.join("libbootstrap.so"), bundle.join("libextra.so")];
+    wanted.sort();
+    assert_eq!(taken, wanted, "libmore is the recovery's own");
+    let refused = loaded::taken_for(&["libnowhere.so".into()], &[vendor, bundle], &own).unwrap_err();
+    assert!(format!("{refused:#}").contains("libnowhere.so"), "{refused:#}");
+}

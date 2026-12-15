@@ -28,6 +28,8 @@ pub fn discard(device: &Path) -> Result<()> {
     // _IO(0x12, 125) and _IO(0x12, 119); each takes the start and length.
     const BLKSECDISCARD: libc::c_int = 0x127d;
     const BLKDISCARD: libc::c_int = 0x1277;
+    // The kernel's read-only mark does not hold a discard back.
+    crate::guard::check(device)?;
     let size = crate::size_bytes(device)?;
     let f = OpenOptions::new().write(true).open(device).with_context(|| format!("open {}", device.display()))?;
     let range = [0u64, size];
@@ -60,7 +62,9 @@ const BLOCK: u64 = 4096;
 /// case, as Android has a data partition made whose shared storage works
 /// so.
 pub fn make(device: &Path, filesystem: &str, extras: &[String], casefold: bool) -> Result<()> {
-    let (program, mut args) = command(device, filesystem, extras, casefold, page_size())?;
+    crate::guard::check(device)?;
+    let kernel = kernel_f2fs_features();
+    let (program, mut args) = command(device, filesystem, extras, casefold, page_size(), kernel.as_deref())?;
     args.push(tools::path(device)?);
     if let Some(length) = length(extras, || crate::size_bytes(device))? {
         // mke2fs counts it in its blocks, Android's make_f2fs in sectors it
@@ -73,15 +77,32 @@ pub fn make(device: &Path, filesystem: &str, extras: &[String], casefold: bool) 
     Ok(())
 }
 
+/// Where the kernel lists what its f2fs supports, one file a feature.
+const F2FS_FEATURES: &str = "/sys/fs/f2fs/features";
+
+/// What the running kernel's f2fs supports, by the names it lists them
+/// under; none where it lists none, as an older kernel does not.
+fn kernel_f2fs_features() -> Option<Vec<String>> {
+    let entries = std::fs::read_dir(F2FS_FEATURES).ok()?;
+    Some(entries.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+}
+
 /// The program that makes a filesystem and its options, as a phone's own
 /// recovery runs it: f2fs with Android's defaults and quota by project,
-/// case folded where asked, compression where the table asks for it, and
-/// blocks as large as the kernel's pages; ext4 with 4 KiB blocks, inodes
+/// case folded where asked, quota where the table mounts it with quota,
+/// encryption where it encrypts files one by one, and fs-verity and
+/// compression for such a data partition and where the table asks for
+/// compression, each only where `kernel`, the features the kernel's f2fs
+/// lists, has it: a filesystem with a feature the kernel lacks does not
+/// mount, and the phone does not start. Blocks are as large as the
+/// kernel's pages. ext4 with 4 KiB blocks, inodes
 /// wide enough for project quota, checksums over its metadata where the
 /// table asks for them, and laid along the storage's own blocks where the
 /// table gives their sizes.
-fn command(device: &Path, filesystem: &str, extras: &[String], casefold: bool, page: u64) -> Result<(&'static str, Vec<String>)> {
+fn command(device: &Path, filesystem: &str, extras: &[String], casefold: bool, page: u64, kernel: Option<&[String]>) -> Result<(&'static str, Vec<String>)> {
     let has = |flag: &str| extras.iter().any(|e| e == flag);
+    let supports = |feature: &str| kernel.is_some_and(|k| k.iter().any(|f| f == feature));
+    let files_encrypted = extras.iter().any(|e| e.starts_with("fileencryption="));
     let mut args = Vec::new();
     match filesystem {
         "f2fs" => {
@@ -89,7 +110,19 @@ fn command(device: &Path, filesystem: &str, extras: &[String], casefold: bool, p
             if casefold {
                 args.extend(["-O", "casefold", "-C", "utf8"].map(String::from));
             }
-            if has("fscompress") {
+            // Quota and encryption as the phone's table asks for them, which
+            // the kernel's of that table has; Android's data partition, its
+            // files encrypted, carries fs-verity too where the kernel can.
+            if has("quota") {
+                args.extend(["-O", "quota"].map(String::from));
+            }
+            if files_encrypted {
+                args.extend(["-O", "encrypt"].map(String::from));
+                if supports("verity") {
+                    args.extend(["-O", "verity"].map(String::from));
+                }
+            }
+            if has("fscompress") && supports("compression") {
                 args.extend(["-O", "compression", "-O", "extra_attr"].map(String::from));
             }
             // f2fs's blocks are the size of the kernel's pages. The older
@@ -164,34 +197,55 @@ mod tests {
 
     #[test]
     fn f2fs_is_made_with_androids_defaults_and_project_quota() {
-        let c = command(Path::new("/dev/block/by-name/metadata"), "f2fs", &[], false, 4096).unwrap();
+        let c = command(Path::new("/dev/block/by-name/metadata"), "f2fs", &[], false, 4096, None).unwrap();
         assert_eq!(c, ("make_f2fs", extras(&["-g", "android", "-O", "project_quota,extra_attr"])));
     }
 
     #[test]
-    fn f2fs_folds_case_where_asked_and_compresses_where_the_table_asks() {
-        let data = command(Path::new("/dev/x"), "f2fs", &extras(&["check", "fscompress"]), true, 4096).unwrap();
+    fn f2fs_folds_case_where_asked_and_compresses_where_the_table_asks_and_the_kernel_can() {
+        let kernel = extras(&["compression", "verity", "encryption"]);
+        let data = command(Path::new("/dev/x"), "f2fs", &extras(&["check", "fscompress"]), true, 4096, Some(&kernel)).unwrap();
         let wanted = ["-O", "casefold", "-C", "utf8", "-O", "compression", "-O", "extra_attr"];
         assert_eq!(&data.1[4..], extras(&wanted));
+        for kernel in [None, Some(extras(&["verity", "encryption"]))] {
+            let data = command(Path::new("/dev/x"), "f2fs", &extras(&["fscompress"]), false, 4096, kernel.as_deref()).unwrap();
+            assert_eq!(data.1, extras(&["-g", "android", "-O", "project_quota,extra_attr"]), "a kernel without f2fs compression: {kernel:?}");
+        }
+    }
+
+    /// The Galaxy S20 FE's data partition, as its table describes it and its
+    /// kernel (4.19, no f2fs compression) takes it, comes out with what the
+    /// partition the ROM runs on was measured to have: encrypt, extra_attr,
+    /// project_quota, quota, verity and casefold, and no compression, which
+    /// that kernel would not mount.
+    #[test]
+    fn the_s20_fe_data_partition_is_made_as_the_one_its_rom_runs_on() {
+        let line = "latemount,wait,check,fileencryption=aes-256-xts:aes-256-cts:v2+inlinecrypt_optimized,fscompress,keydirectory=/metadata/vold/metadata_encryption,sysfs_path=/sys/devices/platform/soc/1d84000.ufshc,quota,reservedsize=128M,checkpoint=fs";
+        let table: Vec<String> = line.split(',').map(String::from).collect();
+        let kernel = extras(&["encryption", "block_zoned", "extra_attr", "project_quota", "inode_checksum", "flexible_inline_xattr", "quota_ino", "inode_crtime", "lost_found", "verity", "sb_checksum", "casefold"]);
+        let (program, args) = command(Path::new("/dev/block/bootdevice/by-name/userdata"), "f2fs", &table, true, 4096, Some(&kernel)).unwrap();
+        assert_eq!(program, "make_f2fs");
+        let wanted = ["-g", "android", "-O", "project_quota,extra_attr", "-O", "casefold", "-C", "utf8", "-O", "quota", "-O", "encrypt", "-O", "verity"];
+        assert_eq!(args, extras(&wanted));
     }
 
     #[test]
     fn f2fs_blocks_are_as_large_as_the_kernels_pages() {
-        let big = command(Path::new("/dev/x"), "f2fs", &[], false, 16384).unwrap();
+        let big = command(Path::new("/dev/x"), "f2fs", &[], false, 16384, None).unwrap();
         assert_eq!(&big.1[4..], extras(&["-b", "16384"]));
     }
 
     #[test]
     fn ext4_takes_metadata_checksums_where_the_table_asks() {
-        let plain = command(Path::new("/dev/x"), "ext4", &extras(&["check"]), true, 4096).unwrap();
+        let plain = command(Path::new("/dev/x"), "ext4", &extras(&["check"]), true, 4096, None).unwrap();
         assert_eq!(plain, ("mke2fs", extras(&["-F", "-t", "ext4", "-b", "4096", "-I", "512"])), "case folding is f2fs's");
-        let summed = command(Path::new("/dev/x"), "ext4", &extras(&["metadata_csum"]), false, 4096).unwrap();
+        let summed = command(Path::new("/dev/x"), "ext4", &extras(&["metadata_csum"]), false, 4096, None).unwrap();
         assert_eq!(&summed.1[7..], extras(&["-O", "metadata_csum", "-O", "64bit", "-O", "extent"]));
     }
 
     #[test]
     fn ext4_is_laid_along_the_storages_blocks_where_the_table_gives_both_sizes() {
-        let laid = command(Path::new("/dev/x"), "ext4", &extras(&["logicalblk=4096", "eraseblk=524288"]), false, 4096).unwrap();
+        let laid = command(Path::new("/dev/x"), "ext4", &extras(&["logicalblk=4096", "eraseblk=524288"]), false, 4096, None).unwrap();
         assert_eq!(&laid.1[7..], extras(&["-E", "stride=2,stripe-width=128"]), "a stride of 8 KiB at least");
         let wide = layout(&extras(&["logicalblk=16384", "eraseblk=4194304"])).unwrap();
         assert_eq!(wide.as_deref(), Some("stride=4,stripe-width=1024"));
@@ -213,7 +267,7 @@ mod tests {
 
     #[test]
     fn a_filesystem_the_recovery_cannot_make_is_refused() {
-        assert!(command(Path::new("/dev/x"), "erofs", &[], false, 4096).is_err());
+        assert!(command(Path::new("/dev/x"), "erofs", &[], false, 4096, None).is_err());
     }
 
     /// A file of `mib` MiB in the temporary folder, as a block device the

@@ -225,6 +225,8 @@ not_rebuilt = "Das System dieses Telefons legt eine geleerte data-Partition beim
 no_cache = "Dieses Telefon hat keine cache-Partition."
 erased = "Die data-Partition ist leer und wird beim nächsten Start des Telefons neu angelegt. Es gibt nichts zu löschen."
 closed = "Die data-Partition konnte nicht geöffnet werden, deshalb wurde nichts gelöscht."
+unready = "Nichts wurde gelöscht: Der Werksreset konnte nicht vorbereitet werden."
+unfinished = "Der Werksreset ist mittendrin stehen geblieben ({name}). So startet das Telefon möglicherweise nicht: Führe den Werksreset noch einmal aus, bevor du es startest."
 locked = "Die Daten {who} sind nicht entschlüsselt, deshalb wurde nichts gelöscht. Gib die Displaysperre unter „Entschlüsseln“ ein und versuche es dann noch einmal."
 
 [users]

@@ -4130,7 +4130,7 @@ pub fn erase(cx: &Ctx) -> Frame {
     let failed = matches!(e.outcome, Some(Err(_)));
     // Only a part that went wrong was under way; whatever else stopped
     // erasing stopped it before any part began.
-    let begun = !failed || matches!(e.outcome, Some(Err(EraseStop::Failed(..))));
+    let begun = !failed || matches!(e.outcome, Some(Err(EraseStop::Failed(..) | EraseStop::Unfinished(..))));
     let heading = l.pick(match &e.outcome {
         None => texts::wipe::WIPING,
         Some(Ok(())) => texts::wipe::WIPED,

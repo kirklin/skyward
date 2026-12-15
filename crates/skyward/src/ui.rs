@@ -891,9 +891,12 @@ fn erase_stop(stop: wipe::Stop) -> EraseStop {
         wipe::Stop::Refused(wipe::Refusal::Update(hold)) => EraseStop::Update(hold),
         wipe::Stop::Refused(wipe::Refusal::NotRebuilt) => EraseStop::NotRebuilt,
         wipe::Stop::Refused(wipe::Refusal::NoCache) => EraseStop::NoCache,
+        wipe::Stop::Refused(wipe::Refusal::Battery { level, charging }) => EraseStop::Battery { level, charging },
         wipe::Stop::Closed(why) => EraseStop::Closed(why),
         wipe::Stop::Locked(users) => EraseStop::Locked(users),
         wipe::Stop::Failed(step, e) => EraseStop::Failed(part(step), format!("{e:#}")),
+        wipe::Stop::Unready(e) => EraseStop::Unready(format!("{e:#}")),
+        wipe::Stop::Unfinished(step, e) => EraseStop::Unfinished(part(step), format!("{e:#}")),
     }
 }
 

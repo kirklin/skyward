@@ -288,6 +288,22 @@ pub struct Wipe {
     /// `external_storage.casefold.enabled`, as its vendor partition sets it.
     #[serde(default)]
     pub data_casefold: Option<bool>,
+    /// Whether a factory reset makes here a data partition the system
+    /// encrypts whole and does not make afresh itself, its key kept under
+    /// /metadata, which the reset makes afresh after it: the system then
+    /// encrypts the plain filesystem in place under a new key as it first
+    /// starts. Off, as for a phone this has not been worked out for, such a
+    /// partition is refused, as before.
+    #[serde(default)]
+    pub data_made_here: bool,
+    /// Whether a factory reset makes sure of all it needs before it erases
+    /// anything: the programs and partitions, /metadata let go, and charge
+    /// enough; says the phone is left part erased where it fails after it
+    /// began; and making the cache partition afresh keeps a kernel update's
+    /// way back and the mark of an install cut off, besides the logs. Off,
+    /// a reset goes as it always has.
+    #[serde(default)]
+    pub careful_reset: bool,
 }
 
 /// The data partition, which the folders erasing takes in are in.
@@ -1159,6 +1175,18 @@ mod tests {
         assert_eq!(d.model_of(None, None), None);
         let open = DeviceConfig::parse("[device]\ncodename = \"x\"\n").unwrap();
         assert_eq!(open.device.model_of(Some("anything"), None), None, "no models named, none matched (and none held)");
+    }
+
+    #[test]
+    fn only_a_phone_that_says_so_has_its_data_partition_made_here_and_its_reset_made_careful() {
+        let cfg = DeviceConfig::parse(include_str!("../../../devices/r8q.toml")).unwrap();
+        assert!(cfg.wipe.data_made_here && cfg.wipe.careful_reset, "the S20 FE says both");
+        let other = DeviceConfig::parse("[device]\ncodename = \"x\"\n").unwrap();
+        assert!(!other.wipe.data_made_here && !other.wipe.careful_reset, "a phone that says nothing resets as it always has");
+        for xiaomi in [include_str!("../../../devices/houji.toml"), include_str!("../../../devices/shennong.toml")] {
+            let cfg = DeviceConfig::parse(xiaomi).unwrap();
+            assert!(!cfg.wipe.data_made_here && !cfg.wipe.careful_reset);
+        }
     }
 
     #[test]

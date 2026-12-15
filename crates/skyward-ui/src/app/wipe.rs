@@ -149,6 +149,9 @@ pub enum EraseStop {
     NotRebuilt,
     /// The phone has no cache partition.
     NoCache,
+    /// The battery is at `level`, too low to reset on, with a charger in
+    /// where `charging`.
+    Battery { level: u8, charging: bool },
     /// The data partition is erased already, and holds nothing until the
     /// system makes it afresh.
     Erased,
@@ -159,6 +162,13 @@ pub enum EraseStop {
     Locked(Vec<u32>),
     /// Erasing this part went wrong: what the system said.
     Failed(Part, String),
+    /// A factory reset found before erasing anything that what it needs is
+    /// not all here: what the system said. Nothing was erased.
+    Unready(String),
+    /// A factory reset went wrong at this part once it had begun to erase:
+    /// what the system said. The phone may not start until it is reset
+    /// again.
+    Unfinished(Part, String),
 }
 
 impl App {

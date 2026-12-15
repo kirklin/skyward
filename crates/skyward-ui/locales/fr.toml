@@ -225,6 +225,8 @@ not_rebuilt = "Le système de ce téléphone ne recrée pas une partition data v
 no_cache = "Ce téléphone n’a pas de partition cache."
 erased = "La partition data est vide et sera recréée au prochain démarrage du téléphone. Il n’y a rien à effacer."
 closed = "Impossible d’ouvrir la partition data\u00A0; rien n’a été effacé."
+unready = "Rien n’a été effacé : la réinitialisation d’usine n’a pas pu se préparer."
+unfinished = "La réinitialisation d’usine s’est arrêtée en cours de route ({name}). Le téléphone risque de ne pas démarrer ainsi : relancez la réinitialisation avant de le démarrer."
 locked = "Les données ne sont pas déchiffrées pour {who}\u00A0; rien n’a été effacé. Saisissez le code de verrouillage dans «\u00A0Déchiffrement\u00A0», puis réessayez."
 
 [users]

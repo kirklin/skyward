@@ -77,6 +77,15 @@ pub fn make(device: &Path, filesystem: &str, extras: &[String], casefold: bool) 
     Ok(())
 }
 
+/// Find that the recovery has the program that makes `filesystem`, before
+/// anything is erased: a reset that found it missing only once the data
+/// partition was gone would leave the phone part erased.
+pub fn ready(filesystem: &str) -> Result<()> {
+    let (program, _) = command(Path::new("the partition"), filesystem, &[], false, BLOCK, None)?;
+    tools::find(program).with_context(|| format!("the recovery has no {program} to make {filesystem} with"))?;
+    Ok(())
+}
+
 /// Where the kernel lists what its f2fs supports, one file a feature.
 const F2FS_FEATURES: &str = "/sys/fs/f2fs/features";
 
@@ -193,6 +202,15 @@ mod tests {
 
     fn extras(list: &[&str]) -> Vec<String> {
         list.iter().map(|e| e.to_string()).collect()
+    }
+
+    #[test]
+    fn a_filesystem_the_recovery_has_no_program_for_is_found_before_anything_is_erased() {
+        assert!(ready("ntfs").is_err(), "no program here makes ntfs");
+        if !Path::new("/system/bin/make_f2fs").exists() && !Path::new("/mnt/system/system/bin/make_f2fs").exists() {
+            let e = format!("{:#}", ready("f2fs").unwrap_err());
+            assert!(e.contains("make_f2fs"), "{e}");
+        }
     }
 
     #[test]

@@ -225,6 +225,8 @@ not_rebuilt = "Il sistema di questo telefono non ricrea all'avvio una partizione
 no_cache = "Questo telefono non ha una partizione cache."
 erased = "La partizione data è vuota e verrà ricreata al prossimo avvio del telefono. Non c'è nulla da cancellare."
 closed = "Impossibile aprire la partizione data, quindi non è stato cancellato nulla."
+unready = "Non è stato cancellato nulla: impossibile preparare il ripristino di fabbrica."
+unfinished = "Il ripristino di fabbrica si è interrotto a metà ({name}). Così il telefono potrebbe non avviarsi: esegui di nuovo il ripristino prima di avviarlo."
 locked = "I dati {who} non sono decriptati, quindi non è stato cancellato nulla. Inserisci il blocco schermo in “Decripta”, quindi riprova."
 
 [users]

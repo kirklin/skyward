@@ -17,7 +17,7 @@ use std::path::Path;
 
 /// The folder the kernel update keeps its way back in, under the cache
 /// partition's mount point.
-const FOLDER: &str = "kupdate";
+pub const FOLDER: &str = "kupdate";
 /// The boot image the update wrote over.
 pub const BACKUP: &str = "boot.bak";
 /// What the update wrote, and over what.

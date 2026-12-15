@@ -225,6 +225,8 @@ not_rebuilt = "Sistem ponsel ini tidak membuat ulang partisi data yang dikosongk
 no_cache = "Ponsel ini tidak memiliki partisi cache."
 erased = "Partisi data kosong dan akan dibuat ulang saat ponsel booting berikutnya. Tidak ada yang perlu dihapus."
 closed = "Tidak dapat membuka partisi data, jadi tidak ada yang dihapus."
+unready = "Tidak ada yang dihapus: reset pabrik tidak dapat dipersiapkan."
+unfinished = "Reset pabrik berhenti di tengah jalan ({name}). Ponsel mungkin tidak dapat dinyalakan dalam keadaan ini: jalankan reset pabrik lagi sebelum menyalakannya."
 locked = "Data {who} belum didekripsi, jadi tidak ada yang dihapus. Masukkan kunci layar di Dekripsi, lalu coba lagi."
 
 [users]

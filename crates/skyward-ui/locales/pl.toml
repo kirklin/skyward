@@ -225,6 +225,8 @@ not_rebuilt = "System tego telefonu nie tworzy na nowo opróżnionej partycji da
 no_cache = "Ten telefon nie ma partycji cache."
 erased = "Partycja data jest pusta i zostanie utworzona na nowo przy następnym uruchomieniu telefonu. Nie ma czego czyścić."
 closed = "Nie udało się otworzyć partycji data, więc niczego nie wyczyszczono."
+unready = "Niczego nie wyczyszczono: nie udało się przygotować przywracania ustawień fabrycznych."
+unfinished = "Przywracanie ustawień fabrycznych zatrzymało się w połowie ({name}). Telefon może się tak nie uruchomić: przed uruchomieniem przywróć ustawienia fabryczne jeszcze raz."
 locked = "Dane {who} nie są odszyfrowane, więc niczego nie wyczyszczono. Podaj blokadę ekranu na stronie „Odszyfrowanie” i spróbuj ponownie."
 
 [users]

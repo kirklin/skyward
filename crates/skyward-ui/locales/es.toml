@@ -225,6 +225,8 @@ not_rebuilt = "El sistema de este teléfono no crea de nuevo una partición data
 no_cache = "Este teléfono no tiene partición cache."
 erased = "La partición data está vacía y se creará de nuevo en el próximo arranque del teléfono. No hay nada que borrar."
 closed = "No se pudo abrir la partición data, así que no se borró nada."
+unready = "No se borró nada: no se pudo preparar el restablecimiento de fábrica."
+unfinished = "El restablecimiento de fábrica se detuvo a medias ({name}). Es posible que el teléfono no arranque así: vuelve a hacer el restablecimiento antes de iniciarlo."
 locked = "Siguen sin descifrar los datos de estos usuarios: {who}. No se borró nada. Escribe el bloqueo de pantalla en Descifrar y vuelve a intentarlo."
 
 [users]

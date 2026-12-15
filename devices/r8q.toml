@@ -99,6 +99,15 @@ writable = ["super", "boot", "dtbo", "prism", "recovery", "cache", "userdata", "
 # left out for that reason, by what the kernel lists in /sys/fs/f2fs/features.
 [wipe]
 data_casefold = true
+# Format Data / factory reset (docs/r8q-port.md K27). The vendor's /data line is not formattable and keeps its key in
+# /metadata/vold/metadata_encryption: the reset makes /data a plain f2fs here and then makes /metadata afresh, which takes
+# the key (and Samsung's sec_backup copy) with it; the ROM then encrypts the plain filesystem in place on its first start,
+# as it did after OrangeFox's Format Data at the first install. Not yet tried on the phone.
+data_made_here = true
+# Before erasing: find make_f2fs, mke2fs and the partitions, let go of /data and /metadata, and check the charge; a failure
+# after erasing has begun says the phone may not start until the reset is run again. The cache partition made afresh keeps
+# the kernel update's way back (/cache/kupdate) and the mark of an install cut off, besides the logs.
+careful_reset = true
 
 # measured: all present under /dev/block/by-name. mdm1m9kefs1/2/3/c exist as well; whether they
 # belong in the backup is an open question in docs/r8q-port.md.

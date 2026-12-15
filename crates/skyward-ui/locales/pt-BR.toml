@@ -225,6 +225,8 @@ not_rebuilt = "O sistema deste telefone não recria uma partição data vazia ao
 no_cache = "Este telefone não tem partição cache."
 erased = "A partição data está vazia e será recriada na próxima inicialização do telefone. Não há nada para limpar."
 closed = "Não foi possível abrir a partição data, então nada foi limpo."
+unready = "Nada foi limpo: não foi possível preparar a redefinição de fábrica."
+unfinished = "A redefinição de fábrica parou no meio ({name}). O telefone pode não iniciar assim: faça a redefinição de novo antes de iniciá-lo."
 locked = "Há dados ainda não descriptografados ({who}), então nada foi limpo. Digite o bloqueio de tela em “Descriptografar” e tente novamente."
 
 [users]

@@ -225,6 +225,8 @@ not_rebuilt = "Bu telefonun sistemi, boşaltılmış data bölümünü açılı�
 no_cache = "Bu telefonda cache bölümü yok."
 erased = "data bölümü boş ve telefonun sonraki açılışında yeniden oluşturulacak. Temizlenecek bir şey yok."
 closed = "data bölümü açılamadığı için hiçbir şey temizlenmedi."
+unready = "Hiçbir şey temizlenmedi: fabrika ayarlarına sıfırlama hazırlanamadı."
+unfinished = "Fabrika ayarlarına sıfırlama yarıda kaldı ({name}). Telefon bu hâliyle açılmayabilir; başlatmadan önce sıfırlamayı tekrar çalıştırın."
 locked = "Verilerinin şifresi çözülmemiş kullanıcılar var ({who}); bu nedenle hiçbir şey temizlenmedi. “Şifreyi çöz” sayfasında ekran kilidini girip tekrar deneyin."
 
 [users]

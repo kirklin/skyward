@@ -225,6 +225,8 @@ not_rebuilt = "Hệ thống của điện thoại này không tạo lại phân 
 no_cache = "Điện thoại này không có phân vùng cache."
 erased = "Phân vùng data đang trống và sẽ được tạo lại khi điện thoại khởi động lần tới. Không có gì để xóa."
 closed = "Không mở được phân vùng data nên chưa xóa gì."
+unready = "Chưa xóa gì: không chuẩn bị được việc đặt lại dữ liệu gốc."
+unfinished = "Việc đặt lại dữ liệu gốc dừng giữa chừng ({name}). Điện thoại có thể không khởi động được: hãy đặt lại dữ liệu gốc lần nữa trước khi khởi động."
 locked = "Dữ liệu của {who} chưa được giải mã nên chưa xóa gì. Hãy nhập mã khóa màn hình trong mục Giải mã rồi thử lại."
 
 [users]

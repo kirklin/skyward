@@ -267,6 +267,8 @@ not_rebuilt = "This phone's system doesn't make an emptied data partition anew w
 no_cache = "This phone has no cache partition."
 erased = "The data partition is empty and will be made anew when the phone next starts. There's nothing to wipe."
 closed = "Couldn't open the data partition, so nothing was wiped."
+unready = "Nothing was wiped: the factory reset couldn't get ready."
+unfinished = "The factory reset stopped partway ({name}). The phone may not start like this: run the factory reset again before you start it."
 # `who` are the users whose data is still locked, as `users` names them.
 locked = "The data of {who} isn't decrypted, so nothing was wiped. Enter the screen lock in Decrypt, then try again."
 

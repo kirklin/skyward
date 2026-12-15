@@ -51,15 +51,34 @@ pub fn entries(text: &str) -> Vec<Entry> {
     out
 }
 
-/// Every entry of the phone's own table, read from wherever the table is.
+/// The recovery's own table, which a phone whose vendor partition the
+/// recovery cannot mount still has.
+pub const RECOVERY_TABLE: &str = "/system/etc/recovery.fstab";
+
+/// Every entry of the phone's own table, read from wherever the table is;
+/// where none of [`FILES`] is there, as while the vendor partition is not
+/// mounted, the recovery's own table.
 fn table() -> Result<Vec<Entry>> {
+    table_from(&FILES, RECOVERY_TABLE)
+}
+
+fn table_from(files: &[&str], fallback: &str) -> Result<Vec<Entry>> {
+    let read = |file: &str| -> Result<Option<String>> {
+        match std::fs::read_to_string(file) {
+            Ok(text) => Ok(Some(text)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e).with_context(|| format!("read {file}")),
+        }
+    };
     let mut out = Vec::new();
-    for file in FILES {
-        let text = match std::fs::read_to_string(file) {
-            Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(e).with_context(|| format!("read {file}")),
-        };
+    let mut found = false;
+    for file in files {
+        if let Some(text) = read(file)? {
+            found = true;
+            out.extend(entries(&text));
+        }
+    }
+    if !found && let Some(text) = read(fallback)? {
         out.extend(entries(&text));
     }
     Ok(out)
@@ -117,6 +136,20 @@ pub fn mount(name: &str) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_recovery_table_stands_in_only_where_the_phone_s_is_not_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let (vendor, recovery) = (dir.path().join("fstab.qcom"), dir.path().join("recovery.fstab"));
+        std::fs::write(&recovery, "/dev/block/bootdevice/by-name/cache /cache ext4 defaults recoveryonly\n").unwrap();
+        let (v, r) = (vendor.to_str().unwrap(), recovery.to_str().unwrap());
+        let cache = table_from(&[v], r).unwrap();
+        assert_eq!(cache.len(), 1, "the recovery's own, with the phone's not mounted");
+        assert_eq!((cache[0].mount_point.as_str(), cache[0].filesystem.as_str()), ("/cache", "ext4"));
+        std::fs::write(&vendor, "/dev/block/bootdevice/by-name/userdata /data f2fs noatime wait\n").unwrap();
+        let data = table_from(&[v], r).unwrap();
+        assert_eq!(data.iter().map(|e| e.mount_point.as_str()).collect::<Vec<_>>(), ["/data"], "the phone's own, where it is there");
+    }
 
     const TABLE: &str = "\
 # a comment

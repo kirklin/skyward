@@ -102,12 +102,20 @@ impl Face {
 
     /// Vertical ink extent of the reference ideograph 「中」 relative to the
     /// baseline (negative is above). Rows centre text on this, as the stock
-    /// settings do.
+    /// settings do. A typeface that has no 中, such as one with Latin,
+    /// Cyrillic and Vietnamese letters alone, takes the box 中 has in MiSans
+    /// in proportion to its own capital height, so its text sits in a row
+    /// where MiSans's Latin text does.
     pub fn ink(&self, em_px: f32) -> (f32, f32) {
         if let Some(&ink) = self.known.borrow().inks.get(&em_px.to_bits()) {
             return ink;
         }
-        let ink = self.bounds('中', em_px);
+        let ink = if self.has('中') {
+            self.bounds('中', em_px)
+        } else {
+            let cap = self.cap(em_px);
+            (-cap * IDEOGRAPH_TOP_PER_CAP, cap * IDEOGRAPH_BOTTOM_PER_CAP)
+        };
         self.known.borrow_mut().inks.insert(em_px.to_bits(), ink);
         ink
     }
@@ -177,6 +185,11 @@ impl Face {
     }
 }
 
+/// How far 中 reaches above the baseline and below it in MiSans, each a
+/// share of its capital height: 85, 7 and 75 px at 100 px.
+const IDEOGRAPH_TOP_PER_CAP: f32 = 85.0 / 75.0;
+const IDEOGRAPH_BOTTOM_PER_CAP: f32 = 7.0 / 75.0;
+
 /// `wght` per text role, fitted on Xiaomi 17 Ultra screenshots:
 /// for each string, the size and weight whose rendering matches the ink
 /// width, height and colour-normalised coverage (`skyward-preview --match`).
@@ -243,6 +256,15 @@ pub struct FontInfo {
     /// The copyright notice, when the font carries one; some leave it to the
     /// licence file that comes with them.
     pub copyright: Option<String>,
+    /// What the font says of the terms it is used under, when it says.
+    pub license: Option<String>,
+}
+
+impl FontInfo {
+    /// Whether the font is under the SIL Open Font License, as it says.
+    pub fn open_font_license(&self) -> bool {
+        self.license.as_deref().is_some_and(|l| l.contains("Open Font License"))
+    }
 }
 
 impl FontInfo {
@@ -258,6 +280,7 @@ impl FontInfo {
             // "Version 4.009" names the version twice in a row labelled 版本.
             version: version.trim_prefix("Version ").to_string(),
             copyright: name(ttf_parser::name_id::COPYRIGHT_NOTICE),
+            license: name(ttf_parser::name_id::LICENSE),
         })
     }
 }
@@ -332,9 +355,33 @@ pub(crate) fn bundled() -> Fonts {
     Fonts::from_bytes(data, 0, mono, &STOCK_WEIGHTS).unwrap()
 }
 
+/// The typefaces of an image packed with Open Sans in MiSans's place, as
+/// the Galaxy S20 FE's is, from the repository.
+#[cfg(test)]
+pub(crate) fn open_sans() -> Fonts {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../resources/fonts");
+    Fonts::load(format!("{dir}/OpenSansVF.ttf"), 0, format!("{dir}/KirkMono-Regular.ttf")).unwrap()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_typeface_with_no_ideograph_centres_text_as_misans_does() {
+        let (misans, open) = (bundled(), open_sans());
+        assert!(!open.heading.has('中'));
+        let em = 100.0;
+        assert_eq!(misans.heading.ink(em), misans.heading.bounds('中', em), "MiSans measures 中 itself, as before");
+        let (top, bottom) = open.heading.ink(em);
+        let cap = open.heading.cap(em);
+        // Open Sans's capitals are 72 px at 100 px: the box is 中's in MiSans,
+        // 85 over 7 against capitals of 75, made as much smaller.
+        assert!((top + cap * 85.0 / 75.0).abs() < 0.01 && (bottom - cap * 7.0 / 75.0).abs() < 0.01, "{top} {bottom} {cap}");
+        let centre = |(t, b): (f32, f32), cap: f32| ((t + b) / 2.0) / cap;
+        let (m, o) = (centre(misans.heading.ink(em), misans.heading.cap(em)), centre((top, bottom), cap));
+        assert!((m - o).abs() < 0.02, "capitals sit alike in a row: {m} {o}");
+    }
 
     #[test]
     fn a_line_is_as_tall_as_the_stock_search_fields_cursor() {
@@ -348,3 +395,4 @@ mod tests {
         assert!((bottom - top - 69.0).abs() <= 2.0, "line {top}..{bottom}");
     }
 }
+

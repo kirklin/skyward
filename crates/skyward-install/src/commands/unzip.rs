@@ -254,7 +254,11 @@ fn unzip(request: &Request, io: &mut Io) -> Result<i32, String> {
     }
     let (mut totals, mut bad, mut overwrite) = (Totals::default(), 0, request.overwrite);
     for index in 0..zip.len() {
-        let name = zip.name_for_index(index).ok_or_else(|| format!("couldn't read file {index} of {shown}"))?.to_string();
+        let name = zip
+            .name_for_index(index)
+            .ok_or_else(|| format!("couldn't read file {index} of {shown}"))?
+            .map_err(|e| format!("couldn't read the name of file {index} of {shown}: {e}"))?
+            .to_string();
         if !request.takes(&name) {
             continue;
         }
@@ -578,6 +582,17 @@ mod tests {
         let mut crc = Crc::new();
         crc.update(data);
         crc.sum()
+    }
+
+    /// The S20 FE's kernel update script unpacks its own zip so.
+    #[test]
+    fn a_folder_before_the_archive_and_names_after_it_are_read() {
+        let r = request(&["-o", "-q", "-d", "/tmp/kupdate", "/sideload/package.zip", "kupdate.prop", "SHA256SUMS", "boot.img", "kernel", "dtb", "tools/magiskboot"]);
+        assert_eq!(r.archive, PathBuf::from("/sideload/package.zip"));
+        assert_eq!(r.folder, Some("/tmp/kupdate/".into()));
+        assert_eq!(r.includes, patterns(&["kupdate.prop", "SHA256SUMS", "boot.img", "kernel", "dtb", "tools/magiskboot"]));
+        assert!(r.quiet && !r.pipe);
+        assert_eq!(r.overwrite, Overwrite::Always);
     }
 
     #[test]

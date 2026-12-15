@@ -37,7 +37,7 @@ const F2FS_MAGIC: (usize, &[u8]) = (1024, &[0x10, 0x20, 0xf5, 0xf2]);
 const EXT4_MAGIC: (usize, &[u8]) = (1080, &[0x53, 0xef]);
 
 /// The partition that holds the logical ones.
-const SUPER: &str = "super";
+pub const SUPER: &str = "super";
 
 /// How a ramdisk is packed, by its first bytes: LZ4 in the legacy framing
 /// Android uses or the standard one, gzip, or a bare newc archive.
@@ -418,7 +418,8 @@ pub fn device(dir: &Path, name: &str, slot: Slot) -> PathBuf {
 pub enum Place {
     /// One of a pair, a partition in each slot.
     Slotted,
-    /// A partition the phone has once: super.
+    /// A partition the phone has once: super, or on a phone without A/B
+    /// slots one of [`WITHOUT_SLOTS`].
     Single,
     /// A logical partition in super, of the slot the phone runs from.
     Logical,
@@ -534,6 +535,35 @@ pub fn targets(kind: ImageKind, named: Option<&str>, dir: &Path, logical: &[Stri
     Ok(found)
 }
 
+/// The partitions an image may go to on a phone without A/B slots: those a
+/// kernel or a recovery is written to, and nothing else, whatever the
+/// image's file is named.
+pub const WITHOUT_SLOTS: [&str; 3] = ["boot", "dtbo", "recovery"];
+
+/// Where an image of `kind`, its file `named` so, can go on a phone without
+/// A/B slots whose partitions `dir` holds: the partitions of
+/// [`WITHOUT_SLOTS`] the phone has that such an image is, the one it is
+/// named for first.
+pub fn targets_without_slots(kind: ImageKind, named: Option<&str>, dir: &Path) -> Result<Vec<Target>> {
+    let fits: Vec<&str> = match kind {
+        ImageKind::Boot { .. } | ImageKind::Dtbo => kind.partitions().to_vec(),
+        // An image the phone cannot tell goes only where its name says.
+        ImageKind::Filesystem(_) | ImageKind::Other => named.into_iter().collect(),
+        ImageKind::VendorBoot | ImageKind::Vbmeta | ImageKind::Super => Vec::new(),
+    };
+    let mut found = Vec::new();
+    for name in fits.into_iter().filter(|name| WITHOUT_SLOTS.contains(name)) {
+        let path = dir.join(name);
+        if path.try_exists().with_context(|| format!("look for {}", path.display()))? {
+            found.push(Target { name: name.to_string(), place: Place::Single, likely: true });
+        }
+    }
+    if let Some(first) = named.and_then(|named| found.iter().position(|t| t.name == named)) {
+        found[..=first].rotate_right(1);
+    }
+    Ok(found)
+}
+
 /// The room each of `targets` has for an image that needs `needs` bytes of
 /// its partition, in their order. `dir` holds the links to the phone's
 /// partitions, `held` gives the bytes the block device at a path holds,
@@ -602,6 +632,9 @@ pub fn flash<R: Read + Seek>(image: &mut R, len: u64, devices: &[PathBuf], progr
 /// `progress` hears the bytes written and read back so far, of all.
 pub fn write<R: Read + Seek>(image: &mut R, layout: &Layout, devices: &[PathBuf], footer: bool, progress: &mut dyn FnMut(u64, u64)) -> Result<()> {
     ensure!(!devices.is_empty(), "no partition to write");
+    for path in devices {
+        skyward_block::guard::check(path)?;
+    }
     let mut outs = Vec::with_capacity(devices.len());
     for path in devices {
         let mut f = OpenOptions::new().read(true).write(true).open(path).with_context(|| format!("open {}", path.display()))?;
@@ -973,6 +1006,30 @@ mod tests {
         targets.iter().map(|t| (t.name.as_str(), t.place)).collect()
     }
 
+    /// The Galaxy S20 FE: no slots, and an image goes only to boot, dtbo or
+    /// recovery, whatever its file is named.
+    #[test]
+    fn a_phone_without_slots_takes_an_image_only_into_boot_dtbo_or_recovery() {
+        let dir = phone(&["boot", "dtbo", "recovery", "vbmeta", "efs", "xbl", "super", "modem"]);
+        let kernel = ImageKind::Boot { kernel: true, ramdisk: Ramdisk::Generic };
+        assert_eq!(names(&targets_without_slots(kernel, None, dir.path()).unwrap()), [("boot", Place::Single)]);
+        let both = ImageKind::Boot { kernel: true, ramdisk: Ramdisk::Recovery };
+        assert_eq!(names(&targets_without_slots(both, Some("boot"), dir.path()).unwrap()), [("boot", Place::Single), ("recovery", Place::Single)], "the one it is named for first");
+        assert_eq!(names(&targets_without_slots(ImageKind::Dtbo, None, dir.path()).unwrap()), [("dtbo", Place::Single)]);
+        for (kind, named) in [
+            (ImageKind::Vbmeta, None),
+            (ImageKind::Super, Some("super")),
+            (ImageKind::Other, Some("efs")),
+            (ImageKind::Other, Some("xbl")),
+            (ImageKind::Other, Some("modem")),
+            (ImageKind::Other, None),
+        ] {
+            assert!(targets_without_slots(kind, named, dir.path()).unwrap().is_empty(), "{kind:?} named {named:?}");
+        }
+        let no_dtbo = phone(&["boot"]);
+        assert!(targets_without_slots(ImageKind::Dtbo, None, no_dtbo.path()).unwrap().is_empty(), "a partition the phone has not");
+    }
+
     #[test]
     fn only_partitions_the_phone_has_in_both_slots_are_offered() {
         let dir = phone(&["boot_a", "boot_b", "recovery_a", "recovery_b", "init_boot_a", "init_boot_b", "vbmeta_a", "vbmeta_b", "vbmeta_system_a"]);
@@ -1154,6 +1211,38 @@ mod tests {
         let mut seen = Vec::new();
         flash(&mut Cursor::new(image), image.len() as u64, devices, &mut |done, total| seen.push((done, total)))?;
         Ok(seen)
+    }
+
+    #[test]
+    fn a_partition_the_device_holds_is_not_written_by_any_name() {
+        // As /dev/block/by-name: a link to the partition, held by the guard
+        // the device's configuration asks for, beside one it does not hold.
+        let dir = tempfile::tempdir().unwrap();
+        let by_name = dir.path().join("by-name");
+        std::fs::create_dir(&by_name).unwrap();
+        let held = partition(dir.path(), "sda5", 1 << 20);
+        let free = partition(dir.path(), "sda6", 1 << 20);
+        std::os::unix::fs::symlink(&held, by_name.join("xbl")).unwrap();
+        std::os::unix::fs::symlink(&free, by_name.join("dtbo")).unwrap();
+        // The guard is the process's: the other tests find none once this
+        // one ends, however it ends.
+        struct Restore;
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                skyward_block::guard::put(skyward_block::guard::Guard::default());
+            }
+        }
+        let _restore = Restore;
+        skyward_block::guard::put(skyward_block::guard::Guard::new(&by_name, &["xbl".to_string()]));
+        let image = vec![0x11u8; 4096];
+        for target in [by_name.join("xbl"), held.clone()] {
+            let err = flash_all(&image, &[free.clone(), target]).unwrap_err();
+            assert!(format!("{err:#}").contains("the xbl partition, which this recovery does not write"), "{err:#}");
+        }
+        assert!(std::fs::read(&held).unwrap().iter().all(|&b| b == 0xaa), "not a byte of it written");
+        assert!(std::fs::read(&free).unwrap().iter().all(|&b| b == 0xaa), "nor of the other, written together with it");
+        flash_all(&image, &[by_name.join("dtbo")]).unwrap();
+        assert_eq!(&std::fs::read(&free).unwrap()[..4096], &image[..], "one not held is written");
     }
 
     #[test]

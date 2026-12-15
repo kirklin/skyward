@@ -17,7 +17,7 @@ skyward-block = { path = "../skyward-block" }
 skyward-bootimg = { path = "../skyward-bootimg" }
 skyward-vab = { path = "../skyward-vab" }
 toml = { workspace = true }
-zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+zip = { version = "9.1.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 skyward-config = { path = "../skyward-config" }

@@ -18,7 +18,8 @@ pub fn unzip(path: &Path) -> Result<Vec<u8>> {
     let mut zip = zip::ZipArchive::new(file).with_context(|| format!("read {} as a zip", path.display()))?;
     ensure!(zip.len() == 1, "{} holds {} entries, and a release's zip holds its image alone", path.display(), zip.len());
     let mut entry = zip.by_index(0).context("open the image in the zip")?;
-    ensure!(entry.name().ends_with(".img"), "the zip holds {}, which is not an image", entry.name());
+    let name = entry.name().context("read the name of the image in the zip")?.to_string();
+    ensure!(name.ends_with(".img"), "the zip holds {name}, which is not an image");
     let mut image = Vec::with_capacity(entry.size() as usize);
     entry.read_to_end(&mut image).context("unzip the image")?;
     Ok(image)

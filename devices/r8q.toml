@@ -1,0 +1,171 @@
+# Galaxy S20 FE (Snapdragon), SM-G780G. Tried on the phone: read-only bring-up, and a kernel update installed
+# (docs/r8q-port.md). Measurements below are from the phone.
+#
+# Sources:
+#   measured = read-only adb queries on the phone, 2026-12-09/10 (vendor G780GXXSHEYJ1,
+#              kernel 4.19.325-cip137 d4f3e5d1e72c)
+#   TeamWin  = TeamWin/android_device_samsung_r8q, android-12.1 (Apache-2.0)
+#
+# This device has no A/B slots but has super (dynamic partitions, one metadata slot); the code that
+# handles that is described in docs/r8q-port.md.
+
+# measured (A1b, A2): Samsung's dsmsd (device security monitoring, which reports to Samsung) exits at once in the
+# recovery and init starts it again every 5 s. Nothing in the recovery needs it.
+stopped = ["dsmsd"]
+
+[device]
+codename = "r8q"
+brand = "Samsung"
+model = "Galaxy S20 FE"
+# The two models with the r8q board this recovery is made for: the same PIT (84 entries), the same stock
+# recovery ramdisk but for model strings and the NFC chip's name, and the same set of boards in the
+# recovery's DTBO (the SM-G781B's are board-id 04 and 05). Any other r8q phone (SM-G781N/U/U1/W/V/0,
+# SM-G7810) starts the recovery in read-only mode. Told by the bootloader's version (G780G..., G781B...).
+models = ["SM-G780G", "SM-G781B"]
+ab = false
+# Samsung: the bootloader's own mode is Download mode (`reboot,download`, the kernel's sec_debug table);
+# the reboot page offers it in the bootloader's place and leaves out EDL.
+download_mode = true
+# measured (A2, 2026-12-11): `adb reboot` in recovery ran /system/bin/reboot, which said `reboot,shell`;
+# Samsung's kernel leaves the recovery restart reason standing for a reason it does not know, and the
+# phone came back to the recovery. Skyward's `reboot` gives no reason for no target, as its own
+# "System" does. The kernel's other protections (a crash in recovery, the kupdate panic net) are
+# untouched: neither goes through a userspace reboot.
+reboot_command = true
+soc = { hans = "高通骁龙 865", hant = "高通驍龍 865", en = "Qualcomm Snapdragon 865" }
+# measured: G780GXXSHEYJ1. ro.build.* is spoofed as S911B, so the vendor version is shown.
+os_version_prop = "ro.vendor.build.version.incremental"
+
+[display]
+# measured: 1080 x 2400, density 480, corner radius 96 px (dumpsys display RoundedCorners)
+width = 1080
+height = 2400
+density = 480
+diagonal = 6.5
+corner_radius = 96
+# measured: panel0-backlight max_brightness is 486, as TeamWin's r8q tree has it; Samsung panels keep
+# the top of the range for high brightness mode. 255 until measured on the phone in recovery.
+backlight_normal_max = 255
+# measured (2026-12-11): the slider's own start lit the panel at raw 42 of 486, which is hard to read;
+# OrangeFox starts at TW_DEFAULT_BRIGHTNESS 128 (TeamWin). Half the normal maximum is that same 128.
+start_brightness = 0.5
+
+[modules]
+# measured: no /vendor/lib/modules, /proc/modules is empty. Touch (sec_touchscreen), display and keys
+# (gpio_keys, qpnp_pon) are built into the kernel; there is nothing to load.
+sources = []
+load = []
+
+# measured: /vendor/etc/fstab.qcom mounts apnhlos at /vendor/firmware_mnt as vfat, read-only.
+[firmware]
+partition = "apnhlos"
+
+[partitions]
+# Not mounted yet: persist (/mnt/vendor/persist), which the secure world (qseecomd) uses, is only
+# needed for decryption, and it is held below. Decryption will have to mount it read-only.
+mounted = []
+# Never written from the recovery (docs/r8q-port.md, "Safety"). Each is marked read-only in the
+# kernel as the recovery starts, and Skyward's own writes to it are refused. All are partitions
+# measured in /dev/block/by-name. Left writable: what a ROM or kernel zip writes (super, boot, dtbo,
+# prism) and what the recovery itself needs (recovery, cache, userdata, metadata, misc).
+protected = [
+    # The whole storage devices: a write to one of these overwrites partition tables.
+    "sda", "sdb", "sdc", "sdd",
+    # Boot chain, secure world and firmware.
+    "xbl", "xbl_config", "abl", "aop", "tz", "hyp", "devcfg", "keymaster", "cmnlib", "cmnlib64",
+    "qupfw", "uefisecapp", "uefivarstore", "storsec", "apdp", "msadp", "dsp", "modem", "apnhlos",
+    "bluetooth", "multiimgoem", "multiimgqti", "limits", "limits-cdsp", "tziccc", "spunvm", "secdata",
+    "ddr", "mdmddr", "bksecapp", "devinfo",
+    # The phone's identity, radio calibration and Samsung's own keys.
+    "efs", "sec_efs", "persist", "modemst1", "modemst2", "fsg", "fsc",
+    "mdm1m9kefs1", "mdm1m9kefs2", "mdm1m9kefs3", "mdm1m9kefsc",
+    "param", "steady", "keydata", "keyrefuge", "keystore", "ssd",
+    # Samsung's own verified boot data, which no ROM or kernel zip of this phone writes.
+    "vbmeta_samsung",
+]
+# The only partitions the recovery writes. Every other one /dev/block/by-name holds is held as the
+# protected ones are, so the partitions of the PIT (R8Q_EUR_OPEN, the same 84 entries on the SM-G780G and
+# the SM-G781B) that no list above names are held too: spu (the secure processor's firmware), bota, dpo,
+# vk, hdm, btd, toolsfv, debug, dqmdbg, logfs, optics, omr, persistent (factory reset protection),
+# up_param. What a ROM zip writes: super (system, vendor, product, odm), boot, dtbo, prism (measured in
+# the 2026.12.14 updater-script); a kernel zip: boot; the recovery itself: recovery, cache, userdata,
+# metadata, misc; an image flashed from the install page may be vbmeta.
+writable = ["super", "boot", "dtbo", "prism", "recovery", "cache", "userdata", "metadata", "misc", "vbmeta"]
+
+# measured (2026-11-14 boot log, fsck.f2fs): the data partition this ROM runs on, made by OrangeFox's
+# make_f2fs, has "encrypt extra_attr project_quota quota verity casefold" and no compression; the vendor
+# sets external_storage.casefold.enabled=1, which the recovery's own ramdisk does not carry. The kernel
+# (4.19) has no f2fs compression: a data partition made with it would not mount. The table's fscompress is
+# left out for that reason, by what the kernel lists in /sys/fs/f2fs/features.
+[wipe]
+data_casefold = true
+# Format Data / factory reset (docs/r8q-port.md K27). The vendor's /data line is not formattable and keeps its key in
+# /metadata/vold/metadata_encryption: the reset makes /data a plain f2fs here and then makes /metadata afresh, which takes
+# the key (and Samsung's sec_backup copy) with it; the ROM then encrypts the plain filesystem in place on its first start,
+# as it did after OrangeFox's Format Data at the first install. Not yet tried on the phone.
+data_made_here = true
+# Before erasing: find make_f2fs, mke2fs and the partitions, let go of /data and /metadata, and check the charge; a failure
+# after erasing has begun says the phone may not start until the reset is run again. The cache partition made afresh keeps
+# the kernel update's way back (/cache/kupdate) and the mark of an install cut off, besides the logs.
+careful_reset = true
+
+# measured: all present under /dev/block/by-name. mdm1m9kefs1/2/3/c exist as well; whether they
+# belong in the backup is an open question in docs/r8q-port.md.
+[backup]
+# The SM-G781B's 5G modem keeps its own settings in the mdm1m9kefs partitions, which the SM-G780G has too.
+# Backed up only: the guard holds every one of these, and a restore refuses them before writing anything.
+efs = ["efs", "sec_efs", "persist", "modemst1", "modemst2", "fsg", "fsc", "mdm1m9kefs1", "mdm1m9kefs2", "mdm1m9kefs3", "mdm1m9kefsc"]
+
+# measured (2026-12-10, first boot of the A1 image): Samsung's stock recovery loads /sepolicy with no
+# permissive domain, and the recovery domain may not make a file in the ramdisk. Skyward stopped at its
+# first step ("open /skyward/run/recovery.log: Permission denied"), init restarted it every 5 s, and the
+# phone stayed on its logo. The kernel logs no denials. The packer makes only the recovery domain
+# permissive, as OrangeFox and TWRP run.
+[selinux]
+# measured (A1b): adbd aborted (signal 6) within 30 ms of every start, so USB never came up. It starts as
+# root and moves its shell to su (--root_seclabel=u:r:su:s0), a transition a user build's policy grants
+# adbd only in userdebug; the check is adbd's own. su: the domain of adbd's root shell.
+# measured (2026-12-13): a loop device read nothing (I/O error at sector 2) with the kernel enforcing,
+# and read with it permissive: the kernel's loop thread uses the descriptor of whoever set the device
+# up, which the policy lets it do for apexd and vold only. kernel: what opens the bundle of the vendor
+# interface's libraries, which the WLAN's helpers take theirs from.
+permissive = ["recovery", "adbd", "su", "kernel"]
+
+# Not written yet:
+#   [haptics]: Samsung vibration is /sys/class/timed_output/vibrator (timed_output). Skyward only
+#              uses kernel force-feedback events; needs a code change (K10).
+#   [stock]:   skyward-pack stock only reads Xiaomi payload.bin; the Samsung recovery.img is given by hand.
+
+# measured (2026-12-13, by hand in the recovery, all in memory). The driver (qca_cld, QCA6390 on PCIe) is built into the kernel, so there is nothing to load.
+# Its firmware (qca6390/amss20.bin, regdb.bin, bdwlan.elf, m3.bin) the kernel hands to ueventd, which
+# reads it from /vendor/firmware/, so nothing is placed. In order:
+# - apnhlos, where the phone's table mounts it (/vendor/firmware_mnt), and "1" to /dev/ipa: the network
+#   accelerator loads its firmware from there and comes up. Without it the driver finds the accelerator
+#   and its memory protection out of step with its own and stops at once ("Failed to probe host
+#   driver, err = -14"); and it tries only once a start.
+# - qrtr-ns before fs_ready: in 4.19 the name service the driver finds the chip's firmware through runs
+#   outside the kernel; started after, the driver never hears of it. cnss-daemon: without it the
+#   firmware never asks for its memory. Both run from copies in memory, so that a ROM installed over the
+#   WLAN can take /vendor apart; cnss-daemon's libbinder and libnl are taken from the VNDK v30 bundle.
+#   rmt_storage is never started: it writes the modem's partitions.
+# - fs_ready: the chip calibrates for about 4 s; then ON to /dev/wlan, which returns once wlan0 is made.
+# The phone's own wpa_supplicant registers with hwservicemanager, which the recovery has not, and ends
+# without /dev/hwbinder or waits forever for it; the recovery carries its own (2.11, linked statically).
+# The MAC address is the driver's default: nothing is read from efs.
+[wlan]
+modules = []
+firmware_partition = "apnhlos"
+helpers = [
+    { path = "/vendor/bin/qrtr-ns", args = ["-f"] },
+    # opens: the library ro.vendor.extension_library names, which cnss-daemon opens by name as it starts.
+    # Found on /vendor, it kept /vendor busy for as long as the WLAN ran (measured, 2026-12-13).
+    { path = "/vendor/bin/cnss-daemon", args = ["-n", "-l"], opens = ["libqti-perfd-client.so"] },
+]
+writes = [
+    { path = "/dev/ipa", value = "1", wait_ms = 1000 },
+    { path = "/sys/kernel/cnss/fs_ready", value = "1", wait_ms = 8000 },
+    { path = "/dev/wlan", value = "ON" },
+]
+interface = "wlan0"
+supplicant = "/skyward/bin/wpa_supplicant"
+probe = "http://connectivitycheck.gstatic.com/generate_204"

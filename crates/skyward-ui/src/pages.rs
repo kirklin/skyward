@@ -173,6 +173,22 @@ const REBOOT_TARGETS: [(Text, Option<Text>); 6] = [
     (texts::reboot::target::POWER_OFF, None),
 ];
 
+/// The place in [`TARGETS`] of each target the reboot page lists: on a
+/// phone whose bootloader's own mode is Samsung's Download mode, all but
+/// EDL, which Samsung keeps closed.
+fn reboot_listed(s: &State) -> Vec<usize> {
+    (0..TARGETS.len()).filter(|&k| !(s.download_mode && TARGETS[k] == Target::Edl)).collect()
+}
+
+/// The name of the target in place `k` of [`TARGETS`] and what is said
+/// under it: Samsung's Download mode in the bootloader's place.
+fn reboot_label(s: &State, k: usize) -> (Text, Option<Text>) {
+    match TARGETS[k] {
+        Target::Bootloader if s.download_mode => (same("Download"), None),
+        _ => REBOOT_TARGETS[k],
+    }
+}
+
 /// A canvas for a page `h` tall in the colour `bg`, holding the rows `cx`
 /// asks to be drawn.
 fn sheet(cx: &Ctx, h: u32, bg: Rgba) -> Canvas {
@@ -231,8 +247,9 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
         None => i.codename.clone(),
     };
     // Under the phone's name the card holds only what asks for something to
-    // be done: a battery too low to install on, an update waiting to merge,
-    // and a restart into the slot the system does not run from now.
+    // be done: a battery too low to install on, a kernel update to take
+    // back, an update waiting to merge, and a restart into the slot the
+    // system does not run from now.
     let low = match i.battery.as_ref().and_then(skyward_install::battery_refusal) {
         Some(Refusal::Battery { level, charging }) => Some(fmt::battery_low(l, level, charging)),
         _ => None,
@@ -246,6 +263,27 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
     if let Some((title, note)) = &low {
         rows.push(Row::new(title).icon(RED, Icon::Battery).subtitle(note).trail(Trail::None));
         opens.push(None);
+    }
+    // An install cut off before it ended, on a phone with one copy of each
+    // partition: first, as the system may not start.
+    if cx.state.install_unfinished {
+        rows.push(
+            Row::new(l.pick(texts::home::INSTALL_UNFINISHED))
+                .icon(RED, Icon::Install)
+                .subtitle(l.pick(texts::home::INSTALL_AGAIN))
+                .trail(Trail::Arrow),
+        );
+        opens.push(Some(Action::Open(Screen::Install)));
+    }
+    // A kernel update that can be taken back: the new kernel did not
+    // start, or has not been confirmed yet.
+    if let Some(way) = &cx.state.kernel_way_back {
+        let (title, colour) = match way.panicked {
+            true => (texts::home::KERNEL_FAILED, RED),
+            false => (texts::home::KERNEL_UNCONFIRMED, ORANGE),
+        };
+        rows.push(Row::new(l.pick(title)).icon(colour, Icon::Restore).subtitle(l.pick(texts::home::KERNEL_RESTORE)).trail(Trail::Arrow));
+        opens.push(Some(Action::RestoreKernel));
     }
     if let Some(note) = fmt::snapshot_note(l, &i.snapshot) {
         rows.push(Row::new(fmt::snapshot(l, &i.snapshot)).icon(ORANGE, Icon::Layers).subtitle(note).trail(Trail::Arrow));
@@ -317,7 +355,7 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
     ], tools_active);
     out.extend(hits(&tools.rows, &tool_screens.map(Action::Open)));
     y = tools.bottom + t.m.card_gap;
-    let target = l.pick(REBOOT_TARGETS[cx.state.reboot].0);
+    let target = l.pick(reboot_label(cx.state, cx.state.reboot).0);
     let system_screens = [Screen::Wipe, Screen::Advanced, Screen::Settings, Screen::Reboot];
     let system_active = active.and_then(|a| system_screens.iter().position(|&s| s == a));
     let system = widgets::list_active(&mut c, t, f, y, &[
@@ -670,7 +708,8 @@ pub fn specs(cx: &Ctx) -> Frame {
     }
     let links = widgets::list(&mut c, t, f, y + gap, &[
         Row::new(l.pick(texts::page::LICENSE)).trail(Trail::Value("AGPL-3.0")),
-        Row::new(l.pick(texts::page::FONTS)).trail(Trail::Value("MiSans")),
+        // MiSans, or by its own name a typeface packed in its place.
+        Row::new(l.pick(texts::page::FONTS)).trail(Trail::Value(if f.info.open_font_license() { &f.info.family } else { "MiSans" })),
     ]);
     out.extend(hits(&links.rows, &[Action::Open(Screen::License), Action::Open(Screen::FontLicense)]));
     Frame::new(t, fit(c, t, links.bottom), out, l.pick(texts::page::SPECS), top)
@@ -822,10 +861,11 @@ pub fn reboot(cx: &Ctx) -> Frame {
     let mut out = Vec::new();
     let top = t.m.content_top;
     let mut y = widgets::section_first(&mut c, t, f, top, l.pick(texts::reboot::TO));
-    let rows: Vec<Row> = REBOOT_TARGETS
+    let listed = reboot_listed(s);
+    let rows: Vec<Row> = listed
         .iter()
-        .enumerate()
-        .map(|(k, &(title, sub))| {
+        .map(|&k| {
+            let (title, sub) = reboot_label(s, k);
             let r = Row::new(l.pick(title)).trail(Trail::Check(s.reboot == k));
             match sub {
                 Some(text) => r.subtitle(l.pick(text)),
@@ -834,7 +874,7 @@ pub fn reboot(cx: &Ctx) -> Frame {
         })
         .collect();
     let targets = widgets::list(&mut c, t, f, y, &rows);
-    let picks: Vec<Action> = (0..TARGETS.len()).map(Action::RebootTarget).collect();
+    let picks: Vec<Action> = listed.iter().copied().map(Action::RebootTarget).collect();
     out.extend(hits(&targets.rows, &picks));
     y = targets.bottom;
     if let Some(slot) = cx.info.slot {
@@ -910,9 +950,20 @@ pub fn install(cx: &Ctx) -> Frame {
     rows.push(Row::new(install_title(l, Source::File(Place::UsbDrive))).icon(PURPLE, Icon::UsbDrive).subtitle(l.pick(usb)));
     let sideload = l.pick(texts::install::SIDELOAD);
     rows.push(Row::new(install_title(l, Source::Computer)).icon(GREEN, Icon::Usb).subtitle(sideload));
+    // Over the WLAN, where the phone has one: once a network is joined.
+    let wlan = cx.state.wlan.is_some();
+    if wlan {
+        let how = l.pick(match cx.state.online() {
+            true => texts::install::WLAN_SIDELOAD,
+            false => texts::update::WLAN_FIRST,
+        });
+        rows.push(Row::new(install_title(l, Source::Network)).icon(BLUE, Icon::Wlan).subtitle(how));
+    }
     let methods = widgets::list(&mut c, t, f, y, &rows);
     let from_usb = Action::Open(Screen::Choose(Place::UsbDrive));
-    let mut out = hits(&methods.rows[methods.rows.len() - 3..], &[from_storage, from_usb, Action::Sideload]);
+    let ways = [from_storage, from_usb, Action::Sideload, Action::SideloadNetwork];
+    let ways = &ways[..if wlan { 4 } else { 3 }];
+    let mut out = hits(&methods.rows[methods.rows.len() - ways.len()..], ways);
     // A phone that can hold a second system installs one from here too.
     let what = l.pick(match cx.state.dual_boot {
         true => texts::install::WHAT_WITH_SECOND_SYSTEM,
@@ -945,6 +996,7 @@ fn install_title(l: Lang, source: Source) -> &'static str {
         Source::Asked { security: false } => title::SYSTEM_UPDATE,
         Source::Asked { security: true } => title::SECURITY_UPDATE,
         Source::Rescue => title::RESCUE,
+        Source::Network => title::FROM_WLAN,
     })
 }
 
@@ -957,6 +1009,9 @@ fn place_name(l: Lang, place: Place) -> &'static str {
 }
 
 /// A one-line card on how things stand.
+/// The most of the name a computer gives its key that is shown.
+const NAME_SHOWN: usize = 48;
+
 fn standing<'a>(title: &'a str, color: Rgba, icon: Icon, detail: &'a str) -> Row<'a> {
     Row::new(title).icon(color, icon).subtitle(detail).trail(Trail::None)
 }
@@ -1122,6 +1177,36 @@ fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f3
             let y = widgets::footnote(&mut c, t, f, open.bottom, l.pick(texts::installing::INSTALLS_ONCE_DECRYPTED));
             asked_package(&mut c, cx, y)
         }
+        Install::Listening { address, .. } => {
+            let at = texts::installing::listening_at(l, address);
+            let row = standing(l.pick(texts::installing::WAITING_WLAN), BLUE, Icon::Wlan, &at);
+            let y = widgets::list(&mut c, t, f, top, &[row]).bottom;
+            let y = widgets::section(&mut c, t, f, y, l.pick(texts::installing::RUN_ON_COMPUTER));
+            let connect = format!("adb connect {address}");
+            let send = format!("adb -s {address} sideload <file>");
+            let y = widgets::info_card(&mut c, t, f, y, &[
+                ("adb kill-server; ADB_BURST_MODE=1 adb start-server", l.pick(texts::installing::BURST_NOTE).into()),
+                (connect.as_str(), l.pick(texts::installing::WLAN_CONNECT_NOTE).into()),
+                (send.as_str(), l.pick(texts::installing::SIDELOAD_FILE_NOTE).into()),
+            ]);
+            widgets::footnote(&mut c, t, f, y, l.pick(texts::installing::WLAN_NOTE))
+        }
+        Install::Pairing { fingerprint, name, .. } => {
+            let key = texts::installing::pair_key(l, fingerprint);
+            let row = Row::new(l.pick(texts::installing::PAIR)).icon(ORANGE, Icon::Shield).subtitle(&key).trail(Trail::None);
+            let y = widgets::list(&mut c, t, f, top, &[row]).bottom;
+            // Who made the key, as the computer says: its own words, cut short.
+            let named: String = name.chars().filter(|c| !c.is_control()).take(NAME_SHOWN).collect();
+            let y = match named.is_empty() {
+                true => y,
+                false => widgets::footnote(&mut c, t, f, y, &named),
+            };
+            let allow = Row::new(l.pick(texts::installing::ALLOW)).icon(GREEN, Icon::Shield);
+            let refuse = Row::new(l.pick(texts::installing::REFUSE)).icon(RED, Icon::Wipe);
+            let answer = widgets::list(&mut c, t, f, y + t.m.card_gap, &[allow, refuse]);
+            out.extend(hits(&answer.rows, &[Action::Pair(true), Action::Pair(false)]));
+            widgets::footnote(&mut c, t, f, answer.bottom, l.pick(texts::installing::PAIR_NOTE))
+        }
         Install::Waiting if s.source == Source::Rescue => {
             let row = standing(l.pick(texts::installing::WAITING), GREEN, Icon::Usb, l.pick(texts::installing::CONNECT));
             let y = widgets::list(&mut c, t, f, top, &[row]).bottom;
@@ -1146,6 +1231,7 @@ fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f3
             let y = widgets::progress_card(&mut c, t, f, top, l.pick(texts::installing::VERIFYING_SIGNATURE), &detail, Some(read));
             let note = l.pick(match s.source {
                 Source::Computer => texts::installing::CANCEL_ENDS_SIDELOAD,
+                Source::Network => texts::installing::CANCEL_ENDS_WLAN_SIDELOAD,
                 Source::Rescue => texts::installing::CANCEL_LEAVES_RESCUE,
                 Source::File(Place::Storage) | Source::Opened { drive: false } | Source::Asked { .. } => texts::installing::CANCEL,
                 Source::File(Place::UsbDrive) | Source::Opened { drive: true } => texts::installing::CANCEL_KEEP_USB_DRIVE,
@@ -1157,6 +1243,7 @@ fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f3
             let y = widgets::list(&mut c, t, f, top, &[standing(l.pick(texts::installing::READING_FILE), GREEN, Icon::Install, &detail)]).bottom;
             match s.source {
                 Source::Computer | Source::Rescue => widgets::footnote(&mut c, t, f, y, l.pick(texts::installing::KEEP_CABLE)),
+                Source::Network => widgets::footnote(&mut c, t, f, y, l.pick(texts::installing::KEEP_WLAN)),
                 Source::File(Place::Storage) | Source::Opened { drive: false } | Source::Asked { .. } => y,
                 Source::File(Place::UsbDrive) | Source::Opened { drive: true } => widgets::footnote(&mut c, t, f, y, l.pick(texts::installing::KEEP_USB_DRIVE)),
             }
@@ -1194,10 +1281,10 @@ fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f3
                 None => {
                     use texts::flash;
                     let note = l.pick(match (choice.fits(), s.source) {
-                        (true, Source::Computer) => flash::CHOOSE_ENDS_SIDELOAD,
+                        (true, Source::Computer | Source::Network) => flash::CHOOSE_ENDS_SIDELOAD,
                         (true, Source::Rescue) => flash::CHOOSE_LEAVES_RESCUE,
                         (true, Source::File(_) | Source::Opened { .. } | Source::Asked { .. }) => flash::CHOOSE,
-                        (false, Source::Computer) => flash::NONE_FITS_ENDS_SIDELOAD,
+                        (false, Source::Computer | Source::Network) => flash::NONE_FITS_ENDS_SIDELOAD,
                         (false, Source::Rescue) => flash::NONE_FITS_LEAVES_RESCUE,
                         (false, Source::File(_) | Source::Opened { .. } | Source::Asked { .. }) => flash::NONE_FITS,
                     });
@@ -1229,7 +1316,7 @@ fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f3
                     let track = widgets::confirm(&mut c, t, f, bottom + t.m.dp(28.0), label, danger, s.confirm);
                     out.push(Hit { rect: track, action: Action::Confirm(Confirm::Flash) });
                     let note = l.pick(match s.source {
-                        Source::Computer => texts::flash::OVERWRITES_ENDS_SIDELOAD,
+                        Source::Computer | Source::Network => texts::flash::OVERWRITES_ENDS_SIDELOAD,
                         Source::Rescue => texts::flash::OVERWRITES_LEAVES_RESCUE,
                         Source::File(_) | Source::Opened { .. } | Source::Asked { .. } => texts::flash::OVERWRITES,
                     });
@@ -1298,6 +1385,7 @@ fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f3
             let y = widgets::progress_card(&mut c, t, f, top, &texts::flash::flashing(l, partition), &detail, done);
             let keep = l.pick(match s.source {
                 Source::Computer | Source::Rescue => texts::flash::KEEP_CABLE,
+                Source::Network => texts::flash::KEEP_WLAN,
                 Source::File(Place::Storage) | Source::Opened { drive: false } | Source::Asked { .. } => texts::flash::KEEP_POWER,
                 Source::File(Place::UsbDrive) | Source::Opened { drive: true } => texts::flash::KEEP_USB_DRIVE,
             });
@@ -1386,6 +1474,7 @@ fn asked_package(c: &mut Canvas, cx: &Ctx, y: f32) -> f32 {
 fn until_installed(l: Lang, source: Source) -> &'static str {
     l.pick(match source {
         Source::Computer | Source::Rescue => texts::installing::UNTIL_KEEP_CABLE,
+        Source::Network => texts::installing::UNTIL_KEEP_WLAN,
         Source::File(Place::Storage) | Source::Opened { drive: false } | Source::Asked { .. } => texts::installing::UNTIL_KEEP_POWER,
         Source::File(Place::UsbDrive) | Source::Opened { drive: true } => texts::installing::UNTIL_KEEP_USB_DRIVE,
     })
@@ -1408,6 +1497,7 @@ fn finished(
     let choose_another = installed::CHOOSE_ANOTHER;
     let (again, another) = match source {
         Source::Computer => (Row::new(l.pick(installed::SEND_AGAIN)).icon(GREEN, Icon::Usb), Action::Sideload),
+        Source::Network => (Row::new(l.pick(installed::SEND_AGAIN)).icon(GREEN, Icon::Wlan), Action::SideloadNetwork),
         Source::File(_) | Source::Opened { .. } => (Row::new(l.pick(choose_another)).icon(GREEN, Icon::Folder), Action::Back),
         Source::Asked { .. } => (Row::new(l.pick(choose_another)).icon(GREEN, Icon::Folder), Action::Open(Screen::Install)),
         Source::Rescue => (Row::new(l.pick(installed::LEAVE_RESCUE)).icon(GREEN, Icon::Usb), Action::Back),
@@ -1486,7 +1576,7 @@ fn finished(
             let next = widgets::list(c, t, f, y + gap, &[again, restart]);
             out.extend(hits(&next.rows, &[another, Action::RebootTo(Target::System)]));
             // The package is sent again, or installed or flashed again.
-            let sent = matches!(source, Source::Computer | Source::Rescue);
+            let sent = matches!(source, Source::Computer | Source::Rescue | Source::Network);
             let warning = match (damage, sent) {
                 (Some(Damage::System), true) => l.pick(installed::damage::SYSTEM_SEND).into(),
                 (Some(Damage::System), false) => l.pick(installed::damage::SYSTEM_INSTALL).into(),
@@ -2987,8 +3077,27 @@ pub fn wlan(cx: &Ctx) -> Frame {
     Frame::new(t, fit(c, t, y), out, l.pick(texts::page::WLAN), top)
 }
 
+/// The switches under a password typed for a network protected as
+/// `security`: one that shows it, and one that keeps the network once it
+/// is joined, with a note of what is kept and where.
+fn password_switches(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, security: Security, y: f32, out: &mut Vec<Hit>) -> f32 {
+    let l = s.lang;
+    let rows = [
+        Row::new(l.pick(texts::wlan::SHOW_PASSWORD)).trail(Trail::Switch(s.show_password)),
+        Row::new(l.pick(texts::wlan::REMEMBER)).trail(Trail::Switch(s.remember_wlan)),
+    ];
+    let list = widgets::list(c, t, f, y, &rows);
+    out.extend(hits(&list.rows, &[Action::Toggle(Switch::ShowPassword), Action::Toggle(Switch::RememberWlan)]));
+    if !s.remember_wlan {
+        return list.bottom;
+    }
+    // WPA3 alone takes the password itself; WPA2 is kept by its key.
+    let note = if security == Security::Sae { texts::wlan::REMEMBER_NOTE_WPA3 } else { texts::wlan::REMEMBER_NOTE };
+    widgets::footnote(c, t, f, list.bottom, l.pick(note))
+}
+
 /// The password of the network chosen: its name, what is typed, a switch
-/// to show it, and the keyboard.
+/// to show it, one to keep the network, and the keyboard.
 pub fn wlan_password(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let network = s.joining.as_ref().expect("the password page is for a network");
@@ -2998,9 +3107,7 @@ pub fn wlan_password(cx: &Ctx) -> Frame {
     let y = widgets::section_first(&mut c, t, f, top, &network.name);
     let field = widgets::text_field(&mut c, t, f, y, &s.password, !s.show_password);
     out.push(Hit { rect: field.text.rect, action: Action::Caret });
-    let show =
-        widgets::list(&mut c, t, f, field.bottom + t.m.card_gap, &[Row::new(l.pick(texts::wlan::SHOW_PASSWORD)).trail(Trail::Switch(s.show_password))]);
-    out.extend(hits(&show.rows, &[Action::Toggle(Switch::ShowPassword)]));
+    password_switches(&mut c, t, f, s, network.security, field.bottom + t.m.card_gap, &mut out);
     keyboard_hits(&mut c, t, f, s, l.pick(texts::wlan::CONNECT), &mut out);
     Frame { caret: Some(field.caret), fields: vec![(Action::Caret, field.text)], ..Frame::new(t, c, out, l.pick(texts::wlan::ENTER_PASSWORD), top) }
 }
@@ -3032,9 +3139,7 @@ pub fn wlan_add(cx: &Ctx) -> Frame {
         if a.field == Field::Password {
             caret = password.caret;
         }
-        let rows = [Row::new(l.pick(texts::wlan::SHOW_PASSWORD)).trail(Trail::Switch(s.show_password))];
-        let show = widgets::list(&mut c, t, f, password.bottom + m.card_gap, &rows);
-        out.extend(hits(&show.rows, &[Action::Toggle(Switch::ShowPassword)]));
+        password_switches(&mut c, t, f, s, a.security, password.bottom + m.card_gap, &mut out);
     }
     out.extend(fields.iter().map(|(action, text)| Hit { rect: text.rect, action: *action }));
     keyboard_hits(&mut c, t, f, s, l.pick(texts::wlan::CONNECT), &mut out);
@@ -3617,9 +3722,11 @@ pub fn language(cx: &Ctx) -> Frame {
     let (t, f, l) = (cx.t, cx.f, cx.state.lang);
     let mut c = long_page(cx);
     let top = t.m.content_top;
-    let rows: Vec<Row> = Lang::ALL.iter().map(|&k| Row::new(k.name()).trail(Trail::Check(k == l))).collect();
+    let langs = &cx.state.languages;
+    let rows: Vec<Row> = langs.iter().map(|&k| Row::new(k.name()).trail(Trail::Check(k == l))).collect();
     let list = widgets::list(&mut c, t, f, top, &rows);
-    let out = hits(&list.rows, &Lang::ALL.map(Action::Language));
+    let actions: Vec<Action> = langs.iter().copied().map(Action::Language).collect();
+    let out = hits(&list.rows, &actions);
     Frame::new(t, fit(c, t, list.bottom), out, l.pick(texts::page::LANGUAGE), top)
 }
 
@@ -3754,12 +3861,20 @@ pub fn font_license(cx: &Ctx) -> Frame {
     let top = t.m.content_top;
     let (typeface, version, copyright) = (l.pick(texts::fonts::TYPEFACE), l.pick(texts::fonts::VERSION), l.pick(texts::fonts::COPYRIGHT));
     let y = widgets::section_first(&mut c, t, f, top, l.pick(texts::fonts::INTERFACE_TEXT));
-    let y = widgets::info_card(&mut c, t, f, y, &[
-        (typeface, f.info.family.clone()),
-        (version, f.info.version.clone()),
-        (copyright, f.info.copyright.clone().expect("MiSans names its copyright holder")),
-    ]);
-    let y = widgets::paragraph(&mut c, t, f, y + t.m.dp(4.0), l.pick(texts::fonts::MISANS));
+    // The interface typeface says itself what terms it is used under: the
+    // Open Font License, whose name the card gives as it does the terminal
+    // typeface's, with the licence file beside the font in the image; or
+    // MiSans's own agreement, which the paragraph after it tells of.
+    let ofl = f.info.open_font_license();
+    let mut rows = vec![(typeface, f.info.family.clone()), (version, f.info.version.clone())];
+    rows.extend(f.info.copyright.clone().map(|holder| (copyright, holder)));
+    if ofl {
+        rows.push((l.pick(texts::license::TERMS_TITLE), l.pick(texts::fonts::OFL).to_string()));
+    }
+    let mut y = widgets::info_card(&mut c, t, f, y, &rows);
+    if !ofl {
+        y = widgets::paragraph(&mut c, t, f, y + t.m.dp(4.0), l.pick(texts::fonts::MISANS));
+    }
     let y = widgets::section(&mut c, t, f, y, l.pick(texts::fonts::TERMINAL_TEXT));
     let holders: Vec<&str> = MONO_LICENSE.lines().take_while(|l| l.starts_with("Copyright")).collect();
     let y = widgets::info_card(&mut c, t, f, y, &[
@@ -4015,7 +4130,7 @@ pub fn erase(cx: &Ctx) -> Frame {
     let failed = matches!(e.outcome, Some(Err(_)));
     // Only a part that went wrong was under way; whatever else stopped
     // erasing stopped it before any part began.
-    let begun = !failed || matches!(e.outcome, Some(Err(EraseStop::Failed(..))));
+    let begun = !failed || matches!(e.outcome, Some(Err(EraseStop::Failed(..) | EraseStop::Unfinished(..))));
     let heading = l.pick(match &e.outcome {
         None => texts::wipe::WIPING,
         Some(Ok(())) => texts::wipe::WIPED,

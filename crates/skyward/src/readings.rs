@@ -6,6 +6,7 @@ use skyward_config::DeviceConfig;
 use skyward_info::{Battery, DeviceInfo};
 use skyward_sys::worker::{self, Told};
 use std::os::fd::RawFd;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -14,6 +15,19 @@ use std::time::{Duration, Instant};
 /// readings every so many times instead.
 const BATTERY_EVERY: Duration = Duration::from_secs(1);
 const ALL_EVERY: u32 = 30;
+/// With the panel dark nothing shows the readings: the battery is read
+/// this seldom, as the charger's uevents still ask for it at once, and the
+/// rest not at all. The panel lighting asks for the battery at once.
+const DARK_BATTERY_EVERY: Duration = Duration::from_secs(30);
+
+/// Whether the panel is dark, as the screen's loop last set it; the
+/// readings and the WLAN thread take their time from it.
+pub static PANEL_DARK: AtomicBool = AtomicBool::new(false);
+
+/// Whether the panel is dark.
+pub fn dark() -> bool {
+    PANEL_DARK.load(Ordering::Relaxed)
+}
 
 pub enum Reading {
     /// The battery, and when reading it started.
@@ -39,7 +53,8 @@ impl Readings {
             .spawn(move || {
                 let mut ticks = 0u32;
                 loop {
-                    let at_once = match asked.recv_timeout(BATTERY_EVERY) {
+                    let every = if dark() { DARK_BATTERY_EVERY } else { BATTERY_EVERY };
+                    let at_once = match asked.recv_timeout(every) {
                         Ok(()) => {
                             while asked.try_recv().is_ok() {}
                             true
@@ -47,11 +62,11 @@ impl Readings {
                         Err(RecvTimeoutError::Timeout) => false,
                         Err(RecvTimeoutError::Disconnected) => return,
                     };
-                    if !at_once {
+                    if !at_once && !dark() {
                         ticks += 1;
                     }
                     let at = Instant::now();
-                    let reading = if !at_once && ticks.is_multiple_of(ALL_EVERY) {
+                    let reading = if !at_once && !dark() && ticks.is_multiple_of(ALL_EVERY) {
                         Reading::All(Box::new(skyward_info::collect(&cfg)), at)
                     } else {
                         Reading::Battery(skyward_info::battery_now(), at)

@@ -358,6 +358,7 @@ fn create(path: &Path, force: bool, input: Option<&Path>) -> Result<(File, bool)
                 return Err(format!("{shown} is the input itself"));
             }
             if !there.is_file() {
+                skyward_block::guard::check(path).map_err(|e| format!("{e:#}"))?;
                 let file = OpenOptions::new().write(true).open(path).map_err(|e| format!("{shown}: {e}"))?;
                 return Ok((file, false));
             }

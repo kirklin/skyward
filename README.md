@@ -112,6 +112,11 @@ waits to be merged, super and the logical partitions in it are not flashed.
 | Xiaomi 13 Ultra | `ishtar` | OS3.0.308.0.WMACNXM (Android 16) |
 | REDMI K60 Pro | `socrates` | OS4.0.0.24.XMKCNXM (Android 17) |
 | Xiaomi 15 Pro | `haotian` | OS3.0.309.0.WOBCNXM (Android 16) |
+| Samsung Galaxy S20 FE (SM-G780G, SM-G781B) | `r8q` | One UI 9 port (Android 17) on firmware G780GXXSHEYJ1 |
+
+The Galaxy S20 FE has no A/B slots: Skyward installs, flashes images and backs up there by each partition's own
+name, and it is flashed with Odin or Heimdall in Download mode (`scripts/pack-odin.sh`). Its data partition is not
+decrypted yet.
 
 ### 🚧 Under construction
 

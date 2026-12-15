@@ -625,9 +625,29 @@ pub use sys::{
     umount, umount_detach, umount_detach_over, umount_over, visible,
 };
 
+/// What `mounts`, the kernel's mount table as /proc/self/mounts writes it,
+/// says is mounted at `at` last, which is what is seen there.
+pub fn source_of(mounts: &str, at: &Path) -> Option<std::path::PathBuf> {
+    mounts.lines().rev().find_map(|line| {
+        let mut fields = line.split_whitespace();
+        let (source, point) = (fields.next()?, fields.next()?);
+        (Path::new(point) == at).then(|| std::path::PathBuf::from(source))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_mounted_at_a_point_is_read_from_the_mount_table() {
+        use std::path::PathBuf;
+        let mounts = "/dev/block/dm-0 /mnt/system erofs ro 0 0\n/dev/block/loop3 /apex/com.android.vndk.v30 ext4 ro 0 0\n";
+        assert_eq!(source_of(mounts, Path::new("/apex/com.android.vndk.v30")), Some(PathBuf::from("/dev/block/loop3")));
+        assert_eq!(source_of(mounts, Path::new("/apex/com.android.runtime")), None);
+        let over = "/dev/block/sda1 /x ext4 ro 0 0\n/dev/block/loop1 /x ext4 ro 0 0\n";
+        assert_eq!(source_of(over, Path::new("/x")), Some(PathBuf::from("/dev/block/loop1")), "the last mount is the one seen");
+    }
 
     #[test]
     fn the_kernels_flags_are_taken_out_of_a_phones_mount_options() {

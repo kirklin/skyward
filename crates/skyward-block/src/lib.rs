@@ -8,6 +8,7 @@ pub mod dm;
 pub mod erase;
 pub mod fsck;
 pub mod fstab;
+pub mod guard;
 pub mod loopdev;
 pub mod mount;
 pub mod probe;

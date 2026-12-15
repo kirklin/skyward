@@ -325,6 +325,7 @@ mod sys {
         }
         let node = root.map(ROOT_DEVICE)?;
         let written = (|| -> Result<()> {
+            skyward_block::guard::check(&node)?;
             let mut out = OpenOptions::new().read(true).write(true).open(&node).with_context(|| format!("open {}", node.display()))?;
             let mut image = zip.by_name(ROOT).context("open rootfs.img")?;
             out.seek(SeekFrom::Start(HEADER))?;

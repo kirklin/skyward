@@ -1,5 +1,3 @@
-# Local build from the piano recovery_b dump, OS4.0.5.0.XPYCNXM.
-# No OTA URL is required. See build-piano.sh for the pinned input hashes.
 [device]
 codename = "piano"
 brand = "Xiaomi"
@@ -17,19 +15,16 @@ corner_radius = 54
 
 [modules]
 sources = ["vendor_boot", "vendor_dlkm", "vendor", "system_dlkm"]
-# init also tries the copies in the ramdisk before super is available.
-# Retain Skyward's dependency-aware load from vendor_dlkm as a fallback.
+# vendor_dlkm's modules.dep pulls in xiaomi_touch. The stock ueventd
+# searches /odm/firmware for the panel's BOE or CSOT firmware.
 load = ["nt36532_touch", "mitee_dlkm"]
 
 [touch]
 # NVTCapacitiveTouchScreen reports X=0..213599 and Y=0..319999.
 # The Android input dispatcher maps portrait (x,y) to (y,2136-x).
 rotate_left = true
-# The NVT driver starts with enable_touch_raw=1. Switching it off reloads
-# the firmware and stops the host frame stream. Leave it enabled, including
-# when Skyward reopens the input device after sleep.
-writes = []
 
+# Leave enable_touch_raw on: the host processes the panel's frames.
 # This ODM executable runs libtouchreport's THP daemon with no arguments.
 # It reads the panel-specific INI in /odm/firmware and sends contacts to
 # NVTCapacitiveTouchScreen. The recovery creates /dev/xiaomi-touch as 0600 root.
@@ -95,3 +90,8 @@ probe = "http://connect.rom.miui.com/generate_204"
 
 [update]
 server = "https://update.miui.com/updates/miotaV3.php"
+
+[stock]
+version = "OS4.0.5.0.XPYCNXM"
+package = "https://bkt-sgp-miui-ota-update-alisgp.oss-ap-southeast-1.aliyuncs.com/OS4.0.5.0.XPYCNXM/piano-ota_full-OS4.0.5.0.XPYCNXM-user-17.0-86f6af9e1b.zip"
+recovery = "56d144b7b41ec2b5832dc5b10927d9545398cfcc30e85684531665db968ca095"

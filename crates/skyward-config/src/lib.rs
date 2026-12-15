@@ -668,22 +668,6 @@ mod tests {
     }
 
     #[test]
-    fn piano_maps_portrait_touch_to_landscape_scanout() {
-        let cfg = DeviceConfig::parse(include_str!("../../../devices/local/piano.toml")).unwrap();
-        assert_eq!((cfg.display.width, cfg.display.height), (3200, 2136));
-        assert!(cfg.touch.writes.is_empty(), "keep the controller in raw mode");
-        let thp = cfg.services.iter().find(|s| s.path == "/odm/bin/touch_report_debug").unwrap();
-        assert!(!thp.oneshot && thp.args.is_empty());
-        assert!(thp.libraries.iter().any(|path| path == "/odm/lib64"));
-        assert_eq!(cfg.touch.orient(0.0, 0.0), (0.0, 1.0));
-        assert_eq!(cfg.touch.orient(1.0, 0.0), (0.0, 0.0));
-        assert_eq!(cfg.touch.orient(1.0, 1.0), (1.0, 0.0));
-        assert_eq!(cfg.touch.orient(0.0, 1.0), (1.0, 1.0));
-        assert_eq!(cfg.touch.orient(0.25, 0.75), (0.75, 0.75));
-        assert_eq!(Touch::default().orient(0.25, 0.75), (0.25, 0.75));
-    }
-
-    #[test]
     fn parses_minimal() {
         let cfg = DeviceConfig::parse("[device]\ncodename = \"nezha\"\n").unwrap();
         assert_eq!(cfg.device.codename, "nezha");
@@ -895,6 +879,7 @@ mod tests {
             (include_str!("../../../devices/aurora.toml"), "OS3.0.308.0.WNACNXM"),
             (include_str!("../../../devices/dada.toml"), "OS4.0.4.0.XOCCNXM"),
             (include_str!("../../../devices/haotian.toml"), "OS3.0.309.0.WOBCNXM"),
+            (include_str!("../../../devices/piano.toml"), "OS4.0.5.0.XPYCNXM"),
             (include_str!("../../../devices/xuanyuan.toml"), "OS3.0.314.0.WOACNXM"),
             (include_str!("../../../devices/byron.toml"), "OS3.0.310.0.WAFCNXM"),
             (include_str!("../../../devices/zorn.toml"), "OS3.0.309.0.WOKCNXM"),
@@ -937,6 +922,28 @@ mod tests {
         assert!(with("by-name/persist").is_err());
         assert!(with("").is_err());
         assert!(DeviceConfig::parse("[device]\ncodename = \"x\"\n").unwrap().partitions.mounted.is_empty(), "a phone may need none");
+    }
+
+    #[test]
+    fn parses_piano() {
+        let cfg = DeviceConfig::parse(include_str!("../../../devices/piano.toml")).unwrap();
+        assert_eq!(cfg.device.codename, "piano");
+        assert_eq!((cfg.display.width, cfg.display.height, cfg.display.density), (3200, 2136, 440));
+        assert_eq!(cfg.modules.load, ["nt36532_touch", "mitee_dlkm"]);
+        assert!(cfg.touch.rotate_left);
+        assert!(cfg.touch.writes.is_empty(), "the touch program needs the raw frames");
+        let touch = cfg.services.iter().find(|s| s.path == "/odm/bin/touch_report_debug").expect("the touch program");
+        assert!(!touch.oneshot);
+        assert!(touch.args.is_empty());
+    }
+
+    #[test]
+    fn touch_positions_turn_left_only_when_the_panel_calls_for_it() {
+        let touch = Touch { rotate_left: true, ..Touch::default() };
+        assert_eq!(touch.orient(0.0, 0.0), (0.0, 1.0));
+        assert_eq!(touch.orient(1.0, 1.0), (1.0, 0.0));
+        assert_eq!(touch.orient(0.25, 0.5), (0.5, 0.75));
+        assert_eq!(Touch::default().orient(0.25, 0.5), (0.25, 0.5));
     }
 
     #[test]

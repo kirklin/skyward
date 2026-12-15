@@ -68,9 +68,6 @@ enum Cmd {
         /// The monospaced typeface's licence, which goes with it.
         #[arg(long)]
         mono_license: PathBuf,
-        /// Add a device-specific regular file as ARCHIVE_PATH=LOCAL_PATH.
-        #[arg(long)]
-        ramdisk_file: Vec<String>,
         #[arg(long)]
         out: PathBuf,
     },
@@ -128,7 +125,7 @@ fn main() -> Result<()> {
             img.kernel = BootImage::read(&kernel)?.kernel;
             write(&out, &img, &img.to_bytes()?)
         }
-        Cmd::Recovery { stock, binary, system_init, config, font, mono, mono_license, ramdisk_file, out } => {
+        Cmd::Recovery { stock, binary, system_init, config, font, mono, mono_license, out } => {
             let size = partition_size(&stock)?;
             let mut img = BootImage::read(&stock)?;
             let mut rd = Ramdisk::decode(&img.ramdisk)?;
@@ -171,11 +168,6 @@ fn main() -> Result<()> {
             let mut props = without(stock_props, &BUILD_VERSION);
             props.extend_from_slice(b"\nro.secure=0\nro.adb.secure=0\nro.debuggable=1\nro.ota.allow_downgrade=true\n");
             rd.replace(paths::PROP_DEFAULT, props)?;
-            for item in ramdisk_file {
-                let (name, source) = item.split_once('=').context("expected ARCHIVE_PATH=LOCAL_PATH")?;
-                ensure!(name.split('/').all(|s| !matches!(s, "" | "." | "..")), "invalid ramdisk path {name}");
-                rd.add(name, 0o644, read(&PathBuf::from(source))?)?;
-            }
             img.ramdisk = rd.encode()?;
             let bytes = img.to_bytes()?;
             // The bootloader holds the rollback index of each partition

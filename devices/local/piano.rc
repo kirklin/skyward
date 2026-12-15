@@ -1,6 +1,0 @@
-# First-stage init loads the display, power and panel dependencies from
-# vendor_boot. The stock fs action enables firmware fallback to ueventd.
-# The ramdisk's /etc/firmware is searchable before /odm is mounted.
-on post-fs
-    insmod /vendor/lib/modules/xiaomi_touch.ko
-    insmod /vendor/lib/modules/nt36532_touch.ko

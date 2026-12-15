@@ -38,9 +38,11 @@ const ELEMENT_SERVICE: &str = skyward_omapi::SERVICE;
 /// Which of a service the recovery asks: the one every phone has.
 const INSTANCE: &str = "default";
 
-/// What a weaver reaches its secure element through.
+/// How a weaver reaches the secure world.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Through {
+    /// Xiaomi's MiWeaver talks to the TEE directly through libGPTEE_vendor.
+    Tee,
     /// Android's secure element service.
     ElementService,
     /// A service of the secure element's maker's own, by its interface.
@@ -64,8 +66,9 @@ const NXP_CONTROLLER: Driver = Driver { module: "nxp-nci", node: "/dev/nq-nci" }
 /// longer endings first, with the driver its secure element takes where a
 /// recovery has to load one: Thales' and NXP's go through Android's secure
 /// element service, and Goodix's, whose program is named after no maker,
-/// through Goodix's own.
-const WEAVERS: [(&str, Through, Option<Driver>); 3] = [
+/// through Goodix's own. MiWeaver needs neither service.
+const WEAVERS: [(&str, Through, Option<Driver>); 4] = [
+    ("android.hardware.weaver", Through::Tee, None),
     (".thales", Through::ElementService, None),
     (".nxp-qti", Through::ElementService, Some(NXP_CONTROLLER)),
     ("weaver-service", Through::Own("vendor.goodix.hardware.secure_element_aidl.IGdxEse"), None),
@@ -257,18 +260,13 @@ pub fn programs(steps: &[Step]) -> Vec<&Started> {
 fn weaver(phone: &Phone) -> Result<Vec<Step>> {
     let mut out = Vec::new();
     let program = behind(phone, "the weaver", WEAVER, |file| file.contains("weaver-service"))?;
-    // Xiaomi's MiWeaver talks to the TEE directly through libGPTEE_vendor.
-    // Its ODM manifest also declares the two interfaces it registers alongside
-    // IWeaver. The piano device configuration brings up tee-supplicant first.
-    if program.name == "miweaver_hal_service" && program.path == "/odm/bin/hw/android.hardware.weaver" {
-        let registers = besides(phone, program, WEAVER, |_| false);
-        let service = started(phone, program, Ready::Service(WEAVER.into()), registers);
-        return Ok(vec![Step::Start(Box::new(service))]);
-    }
     let file = file_name(program);
     let (_, through, driver) = WEAVERS.iter().find(|(ending, ..)| file.ends_with(ending)).with_context(|| format!("{} is a weaver of a make the recovery does not know", program.path))?;
     out.extend(driver.map(Step::Drive));
     match through {
+        Through::Tee => {
+            ensure!(program.name == "miweaver_hal_service", "{} is a weaver of a make the recovery does not know", program.path);
+        }
         Through::Own(interface) => {
             let own = phone
                 .services
@@ -437,25 +435,26 @@ mod tests {
 
     #[test]
     fn miweaver_registers_its_own_interfaces_without_an_omapi_reader() {
-        let root = tempfile::tempdir().unwrap();
-        let at = root.path();
-        for dir in ["bin/hw", "etc/init", "etc/vintf/manifest"] {
-            fs::create_dir_all(at.join(dir)).unwrap();
+        let tree = tempfile::tempdir().unwrap();
+        let odm = tree.path().join("odm");
+        for folder in ["bin/hw", "etc/init", "etc/vintf/manifest"] {
+            fs::create_dir_all(odm.join(folder)).unwrap();
         }
-        fs::write(at.join("bin/hw/android.hardware.weaver"), []).unwrap();
-        fs::write(at.join("etc/init/android.hardware.weaver.rc"),
-            "service miweaver_hal_service /odm/bin/hw/android.hardware.weaver\n    user system\n    group system drmrpc\n").unwrap();
-        fs::write(at.join("etc/vintf/manifest/android.hardware.weaver.xml"), r#"<manifest version="8.0" type="device">
+        let script = "service miweaver_hal_service /odm/bin/hw/android.hardware.weaver\n    user system\n    group system drmrpc\n";
+        let manifest = r#"<manifest version="8.0" type="device">
             <hal format="aidl"><name>android.hardware.weaver</name><version>2</version><fqname>IWeaver/default</fqname></hal>
             <hal format="aidl"><name>vendor.xiaomi.hardware.miauthsecretd</name><fqname>ICpaceService/default</fqname></hal>
             <hal format="aidl"><name>vendor.xiaomi.hardware.oldcredential</name><fqname>IOldCredentialService/default</fqname></hal>
-        </manifest>"#).unwrap();
-        let odm = Partition { name: "odm".into(), mounted: "/odm".into(), at: at.into() };
-        let phone = Phone::read(vec![odm], Default::default(), None).unwrap();
+        </manifest>"#;
+        fs::write(odm.join("bin/hw/android.hardware.weaver"), b"").unwrap();
+        fs::write(odm.join("etc/init/android.hardware.weaver.rc"), script).unwrap();
+        fs::write(odm.join("etc/vintf/manifest/android.hardware.weaver.xml"), manifest).unwrap();
+        let partitions = vec![Partition { name: "odm".into(), mounted: "/odm".into(), at: odm }];
+        let phone = Phone::read(partitions, Default::default(), None).unwrap();
         let steps = weaver(&phone).unwrap();
-        let [Step::Start(program)] = steps.as_slice() else { panic!("unexpected steps: {steps:?}") };
+        let [Step::Start(program)] = &steps[..] else { panic!("only the weaver is started") };
         assert_eq!(program.service.ready_service.as_deref(), Some(WEAVER));
-        assert_eq!(program.service.registers.len(), 2);
+        assert_eq!(program.service.registers, ["vendor.xiaomi.hardware.miauthsecretd.ICpaceService/default", "vendor.xiaomi.hardware.oldcredential.IOldCredentialService/default"]);
         assert!(!program.anew);
     }
 }

@@ -1288,6 +1288,8 @@ struct Pages<'a> {
     /// The frame last drawn.
     screen: Canvas,
     inputs: Inputs,
+    /// What is written each time the display has come back on.
+    woken: Vec<skyward_config::Write>,
     started: Instant,
     /// Whether the wait for a touch panel to come up is over.
     touch_known: bool,
@@ -1439,7 +1441,7 @@ impl<'a> Pages<'a> {
             surface.settle()?;
         }
         eprintln!("display {}", surface.describe());
-        let inputs = Inputs::open(w, h, cfg.touch.writes.clone())?;
+        let inputs = Inputs::open(w, h, cfg.touch.clone())?;
         let started = Instant::now();
         let control = Control::open()?;
         let haptics = match cfg.haptics.as_ref().map(Haptics::open).transpose() {
@@ -1606,6 +1608,7 @@ impl<'a> Pages<'a> {
             surface,
             screen,
             inputs,
+            woken: cfg.display.woken.clone(),
             started,
             touch_known: false,
             control,
@@ -1956,10 +1959,24 @@ impl<'a> Pages<'a> {
         let mut shown = false;
         if panel.is_some() {
             // A display turned off comes on again with a frame drawn for it.
-            if self.app.take_dirty() || !self.surface.is_on() {
+            let was_off = !self.surface.is_on();
+            if self.app.take_dirty() || was_off {
                 let t0 = Instant::now();
                 self.app.compose(&mut self.screen, &self.fonts, &self.info, &self.shown_clock, now);
                 self.surface.present(&self.screen)?;
+                // The touch driver wakes its controller as the display is
+                // turned on, which is under way once the frame is on it.
+                if was_off {
+                    self.surface.settle()?;
+                    // The pages go on without what a driver's file will
+                    // not take, as on a system whose driver has none.
+                    for write in &self.woken {
+                        if let Err(e) = fs::write(&write.path, &write.value) {
+                            skyward_sys::kmsg(&format!("{} not written to {} as the display came on: {e}", write.value, write.path))?;
+                        }
+                    }
+                    self.inputs.display_on()?;
+                }
                 eprintln!("frame {:?} in {} ms", self.app.screen(), t0.elapsed().as_millis());
                 if let Some(path) = self.dump {
                     fs::write(path, &self.screen.data).with_context(|| format!("write {}", path.display()))?;

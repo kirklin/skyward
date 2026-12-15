@@ -323,6 +323,11 @@ pub struct Display {
     /// sliding over another rounds its leading corners to it.
     #[serde(default)]
     pub corner_radius: u32,
+    /// What is written each time the display has come back on and shows a
+    /// frame again, each value to its file, on a phone whose display
+    /// driver leaves something of turning the panel on to its own system.
+    #[serde(default)]
+    pub woken: Vec<Write>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -352,6 +357,25 @@ pub struct Touch {
     /// step of starting the controller.
     #[serde(default)]
     pub writes: Vec<Write>,
+    /// How the driver says it has its controller awake again once the
+    /// display is turned back on, on a phone whose driver resets the
+    /// controller then: the controller forgets what was written to it, so
+    /// the writes are made again once the driver says so.
+    #[serde(default)]
+    pub awake: Option<Awake>,
+    /// How many steps the controller tells a position in, across and down,
+    /// where it works positions out itself and the driver gives the range
+    /// of the finer ones the phone's touch service would work out.
+    #[serde(default)]
+    pub steps: Option<[i32; 2]>,
+}
+
+/// A file of a driver's and what it reads while the driver has its device
+/// awake.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Awake {
+    pub path: String,
+    pub reads: String,
 }
 
 /// Partitions as the phone itself mounts them.
@@ -903,6 +927,23 @@ mod tests {
         assert!(DeviceConfig::parse(&format!("{base}partition = \"modem\"\n")).is_ok());
         assert!(DeviceConfig::parse(&format!("{base}partition = \"by-name/modem\"\n")).is_err());
         assert!(DeviceConfig::parse(&format!("{base}partition = \"\"\n")).is_err());
+    }
+
+    #[test]
+    fn zorn_waits_for_its_touch_driver_before_telling_the_touchscreen_again() {
+        let zorn = DeviceConfig::parse(include_str!("../../../devices/zorn.toml")).unwrap();
+        assert_eq!(zorn.partitions.mounted, ["persist"], "the secure world keeps its own files there");
+        assert_eq!(
+            zorn.touch.awake,
+            Some(Awake { path: "/sys/bus/spi/devices/spi2.0/fts_irq".into(), reads: "irq_depth:0".into() }),
+            "its driver resets the controller as the display comes back on"
+        );
+        let nezha = DeviceConfig::parse(include_str!("../../../devices/nezha.toml")).unwrap();
+        assert_eq!(nezha.touch.awake, None, "a controller that keeps what it was told is told once");
+        assert_eq!(zorn.touch.steps, Some([23040, 51200]), "sixteen steps to each of its 1440 by 3200 pixels");
+        assert_eq!(nezha.touch.steps, None, "a driver's own range is taken where it is the controller's");
+        assert_eq!(zorn.display.woken.len(), 1, "the panel is told to show what it is sent");
+        assert!(nezha.display.woken.is_empty());
     }
 
     #[test]

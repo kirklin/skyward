@@ -64,9 +64,11 @@ pub fn start(programs: &[Started], libraries: Option<&Path>) -> Result<()> {
     for program in programs {
         let (s, who, given) = readied(program, libraries, &known)?;
         if s.oneshot {
+            // What it was run for may be done in part, and what comes
+            // after it tells for itself whether it could do without.
             let status = to_its_end(&s, &who, &given)?;
-            ensure!(status.success(), "{} {} ended: {status}", s.path, s.args.join(" "));
-            skyward_sys::kmsg(&format!("ran {} {}", s.path, s.args.join(" ")))?;
+            let how = if status.success() { String::new() } else { format!(", which ended: {status}") };
+            skyward_sys::kmsg(&format!("ran {} {}{how}", s.path, s.args.join(" ")))?;
             continue;
         }
         if program.anew {

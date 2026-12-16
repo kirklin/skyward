@@ -5,7 +5,16 @@ use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 
 /// Where the phone's own partitions keep the table.
-pub const FILES: [&str; 2] = ["/vendor/etc/fstab.qcom", "/odm/etc/fstab.qcom"];
+const DIRS: [&str; 2] = ["/vendor/etc", "/odm/etc"];
+
+/// What the bootloader tells of how the table's file name ends, in the
+/// order Android's own init asks: a name set for the table itself, which
+/// a system built apart from the phone's maker gives its own, then the
+/// hardware's.
+const NAMED_BY: [&str; 2] = ["androidboot.fstab_suffix", "androidboot.hardware"];
+
+/// How the name ends on a phone whose bootloader tells neither.
+const NAME: &str = "qcom";
 
 /// One filesystem the phone knows about.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,16 +62,29 @@ pub fn entries(text: &str) -> Vec<Entry> {
 
 /// Every entry of the phone's own table, read from wherever the table is.
 fn table() -> Result<Vec<Entry>> {
-    let mut out = Vec::new();
-    for file in FILES {
-        let text = match std::fs::read_to_string(file) {
-            Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(e).with_context(|| format!("read {file}")),
-        };
-        out.extend(entries(&text));
+    let mut names = Vec::new();
+    for param in NAMED_BY {
+        names.extend(crate::boot_param(param)?);
     }
-    Ok(out)
+    names.push(NAME.to_string());
+    for name in names {
+        let mut out = Vec::new();
+        let mut found = false;
+        for dir in DIRS {
+            let file = Path::new(dir).join(format!("fstab.{name}"));
+            let text = match std::fs::read_to_string(&file) {
+                Ok(text) => text,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e).with_context(|| format!("read {}", file.display())),
+            };
+            found = true;
+            out.extend(entries(&text));
+        }
+        if found {
+            return Ok(out);
+        }
+    }
+    Ok(Vec::new())
 }
 
 /// What the phone's own table says about `mount_point`.

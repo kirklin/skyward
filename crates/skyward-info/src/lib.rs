@@ -297,6 +297,9 @@ pub fn collect(cfg: &DeviceConfig) -> Result<DeviceInfo> {
     collect_with(cfg, battery_now()?)
 }
 
+/// What Android's own build shows as its name.
+const BUILD_ID: &str = "ro.build.display.id";
+
 /// The phone's details with `battery` for the battery, read apart: by one
 /// who reads it oftener than the rest, or who goes on without it where it
 /// cannot be read, as the pages do when they come up.
@@ -309,17 +312,20 @@ pub fn collect_with(cfg: &DeviceConfig, battery: Option<Battery>) -> Result<Devi
         Some(other) => bail!("androidboot.vbmeta.device_state {other:?}"),
     };
     let system = SystemProps::current()?;
+    let makers = skyward_config::makers_version(&cfg.device.os_version_prop, |name| system.get(name));
     Ok(DeviceInfo {
-        // The system names the exact edition; the configured model covers a
-        // system whose partitions are not mounted.
-        model: system.get("ro.product.marketname").unwrap_or_else(|| cfg.device.model.clone()),
+        // The maker's system names the exact edition; the configured model
+        // covers a system whose partitions are not mounted, and one built
+        // by others, which may name another edition than the phone is.
+        model: makers.as_ref().and_then(|_| system.get("ro.product.marketname")).unwrap_or_else(|| cfg.device.model.clone()),
         codename: cfg.device.codename.clone(),
         soc: cfg.device.soc.clone(),
         cpu: Some(cpu(Path::new(CPU))?),
         ram_kib: Some(mem_total(&read("/proc/meminfo")?)?),
         panel: (d.width > 0 && d.height > 0).then_some((d.width, d.height)),
         screen: d.diagonal,
-        os_version: system.get(&cfg.device.os_version_prop),
+        // A system built by others is known by its own build's name.
+        os_version: makers.or_else(|| system.get(BUILD_ID)),
         android: system.get("ro.build.version.release"),
         locale: system.get("ro.product.locale"),
         time_zone: system.get(TIME_ZONE).filter(|zone| !zone.is_empty()),
@@ -627,6 +633,7 @@ fn said_online(read: std::io::Result<String>) -> std::io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
 
     #[test]
     fn cpulist_ranges_and_singles() {

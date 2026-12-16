@@ -527,6 +527,22 @@ fn default_os_version_prop() -> String {
     "ro.build.display.id".into()
 }
 
+/// The properties Android's own build names itself in: what it shows as
+/// its build, and the build's number.
+const BUILD_ID: &str = "ro.build.display.id";
+const BUILD_NUMBER: &str = "ro.build.version.incremental";
+
+/// The version of the installed system as the phone's maker numbers it,
+/// which the property named `prop` holds; none where the system is not the
+/// maker's. A maker's own property holds what its build is numbered, and a
+/// system built by others that carries the property, so that the maker's
+/// apps run on it, is numbered otherwise.
+pub fn makers_version(prop: &str, get: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let version = get(prop)?;
+    let makers = prop == BUILD_ID || prop == BUILD_NUMBER || get(BUILD_NUMBER).is_none_or(|number| number == version);
+    makers.then_some(version)
+}
+
 fn default_module_sources() -> Vec<String> {
     vec!["vendor_boot".into(), "vendor_dlkm".into(), "vendor".into()]
 }
@@ -927,6 +943,17 @@ mod tests {
         assert!(DeviceConfig::parse(&format!("{base}partition = \"modem\"\n")).is_ok());
         assert!(DeviceConfig::parse(&format!("{base}partition = \"by-name/modem\"\n")).is_err());
         assert!(DeviceConfig::parse(&format!("{base}partition = \"\"\n")).is_err());
+    }
+
+    #[test]
+    fn a_system_built_by_others_is_not_numbered_as_the_makers() {
+        let props = |pairs: &'static [(&'static str, &'static str)]| move |name: &str| pairs.iter().find(|(n, _)| *n == name).map(|(_, v)| v.to_string());
+        let makers = props(&[("ro.mi.os.version.incremental", "OS3.0.309.0.WOKCNXM"), ("ro.build.version.incremental", "OS3.0.309.0.WOKCNXM")]);
+        assert_eq!(makers_version("ro.mi.os.version.incremental", makers).as_deref(), Some("OS3.0.309.0.WOKCNXM"));
+        let others = props(&[("ro.mi.os.version.incremental", "OS3.0.304.0.WOKMIXM"), ("ro.build.version.incremental", "1796964177"), ("ro.build.display.id", "BP4A.251205.006")]);
+        assert_eq!(makers_version("ro.mi.os.version.incremental", others), None, "it carries the property for the maker's apps");
+        assert_eq!(makers_version("ro.build.display.id", others).as_deref(), Some("BP4A.251205.006"), "a build's own name is its own");
+        assert_eq!(makers_version("ro.mi.os.version.incremental", |_| None), None);
     }
 
     #[test]

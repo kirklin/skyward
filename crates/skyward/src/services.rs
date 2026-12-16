@@ -485,8 +485,9 @@ fn command(s: &Service, who: &Credentials, given: &Given, handed: &[(String, Own
 
 /// Lock in memory every file the running programs have mapped or open on
 /// the `mounted` partitions, so they keep working once those partitions
-/// are written over, and give the mount points the files are on. The
-/// locked mappings stay for the rest of the recovery's life.
+/// are written over, and give the mount points the files are on. A file in
+/// a bundle of libraries is on the partition the bundle was opened from.
+/// The locked mappings stay for the rest of the recovery's life.
 pub fn pin(services: &[Service], mounted: &[Mounted]) -> Result<Vec<PathBuf>> {
     let mut files = BTreeSet::new();
     // A program run once has ended, and one between restarts has nothing in
@@ -507,7 +508,11 @@ pub fn pin(services: &[Service], mounted: &[Mounted]) -> Result<Vec<PathBuf>> {
     }
     let mut busy: Vec<PathBuf> = Vec::new();
     for file in files {
-        let Some(m) = mounted.iter().find(|m| file.starts_with(&m.mount_point)) else { continue };
+        if !file.exists() {
+            continue;
+        }
+        let on = skyward_block::loopdev::behind(&file)?.unwrap_or_else(|| file.clone());
+        let Some(m) = mounted.iter().find(|m| on.starts_with(&m.mount_point)) else { continue };
         if !fs::metadata(&file).with_context(|| format!("stat {}", file.display()))?.is_file() {
             continue;
         }

@@ -101,6 +101,13 @@ libraries = ["/system/lib64", "/vendor/lib64"]
 service = "android.hardware.wifi.supplicant.ISupplicant/default"
 probe = "http://connect.rom.miui.com/generate_204"
 
+# The family the stock kernel is of, which its release names
+# (6.1.x-android14-11-…): the root tools' modules for it are the ones the
+# recovery carries. A system whose maker built its own kernel names no
+# family; the page says so, and roots it at the user's word.
+[root]
+kmi = "android14-6.1"
+
 # The update server the stock updater of the Chinese system asks.
 [update]
 server = "https://update.miui.com/updates/miotaV3.php"

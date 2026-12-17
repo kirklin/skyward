@@ -46,6 +46,8 @@ mod updates;
 #[cfg(any(target_os = "android", test))]
 mod waveform;
 #[cfg(any(target_os = "android", test))]
+mod root;
+#[cfg(any(target_os = "android", test))]
 mod wakelocks;
 #[cfg(target_os = "android")]
 mod wipe;

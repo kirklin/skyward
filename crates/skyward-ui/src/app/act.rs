@@ -296,6 +296,10 @@ impl App {
                     return vec![Effect::StopJob];
                 }
             }
+            Action::PickRootTool(k) => {
+                self.state.root.picked = k;
+                self.refresh();
+            }
             Action::StopRelabel => {
                 let job = self.state.relabel.as_mut().expect("only work under way is stopped");
                 if job.outcome.is_none() && !job.stopping {
@@ -978,6 +982,11 @@ impl App {
                     self.refresh();
                 }
             }
+            Confirm::Root => {
+                let tool = self.state.root.overview.as_ref().and_then(|read| read.as_ref().ok()).and_then(|o| o.tools.get(self.state.root.picked));
+                fx.extend(tool.map(|tool| Effect::Root(tool.id.clone())));
+            }
+            Confirm::Unroot => fx.push(Effect::Unroot),
             Confirm::RemoveSystem => {
                 fx.push(Effect::RemoveSystem);
                 self.state.systems_work = Some(SystemsWork::Removing);

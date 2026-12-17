@@ -56,6 +56,7 @@ mod power;
 mod prefs;
 mod reboot;
 mod relabel;
+mod root;
 mod scroll;
 mod skyward;
 mod state;
@@ -81,6 +82,7 @@ pub use mount::*;
 pub use prefs::*;
 pub use reboot::*;
 pub use relabel::*;
+pub use root::*;
 pub use skyward::*;
 pub use state::*;
 pub use systems::*;
@@ -144,6 +146,9 @@ pub enum Screen {
     /// system's rules give them: what it does and a swipe to start, then
     /// how far it has come and how it ended.
     Relabel,
+    /// Rooting the installed system with a tool the recovery carries, or
+    /// taking its root away: whether it can be, the tools, and a swipe.
+    Root,
     /// The partitions whose filesystems can be repaired or made afresh as
     /// another.
     Filesystems,
@@ -251,6 +256,10 @@ pub enum Confirm {
     /// Give the data partition's files the SELinux labels the installed
     /// system's rules give them.
     Relabel,
+    /// Root the installed system with the tool the root page has picked.
+    Root,
+    /// Take the installed system's root away.
+    Unroot,
     /// Do to the partition the filesystem page shows what it chose.
     Filesystem,
     /// Switch to the system picked on the systems page, and restart into
@@ -408,6 +417,8 @@ pub enum Action {
     Resolve(ClashChoice),
     /// Stop giving the data partition's files their labels.
     StopRelabel,
+    /// Pick the tool at this place on the root page to root with.
+    PickRootTool(usize),
     /// Open the page of the filesystem page's partition at this place.
     OpenFilesystem(usize),
     /// Choose what to do to the partition that page shows.
@@ -644,6 +655,15 @@ pub enum Effect {
     Relabel,
     /// Stop giving the data partition's files their labels.
     StopRelabel,
+    /// Read whether the installed system can be rooted and is, for the
+    /// root page, which has just opened or whose work has ended, telling
+    /// it with [`App::root_read`].
+    ReadRoot,
+    /// Root the installed system with the tool of this id, telling how it
+    /// goes with [`App::root_started`] and [`App::root_ended`].
+    Root(String),
+    /// Take the installed system's root away, told the same way.
+    Unroot,
     /// Read the partitions for the filesystem page, which has just opened,
     /// telling them with [`App::set_filesystems`].
     ReadFilesystems,

@@ -1382,6 +1382,9 @@ struct Pages<'a> {
     merger: Option<merge::Merger>,
     /// The second system's work, on a phone that can hold one.
     systems_worker: Option<systems::Worker>,
+    /// The work on root, on a phone whose image carries tools to root
+    /// with.
+    root_worker: Option<crate::root::Worker>,
     /// A switch the system asked for, under way; then the phone starts the
     /// system switched to.
     switch_asked: bool,
@@ -1591,6 +1594,22 @@ impl<'a> Pages<'a> {
             true => Some(systems::Worker::start(cfg.device.os_version_prop.clone())?),
             false => None,
         };
+        // The root page is there where the phone's kernel family is known
+        // and the image carries tools for it.
+        // Tools that cannot be read cost the phone that page alone.
+        let root_tools = match cfg.root.as_ref().map(|root| crate::root::tools(&root.kmi)) {
+            Some(Ok(tools)) => tools,
+            Some(Err(e)) => {
+                skyward_sys::kmsg(&format!("the root tools are not read, and the root page is left out: {e:#}"))?;
+                Vec::new()
+            }
+            None => Vec::new(),
+        };
+        let root_worker = match (&cfg.root, root_tools.is_empty()) {
+            (Some(root), false) => Some(crate::root::Worker::start(root.kmi.clone(), root_tools)?),
+            _ => None,
+        };
+        app.set_root_tools(root_worker.is_some());
         // fastbootd may write the boot partitions, which the installed system's
         // boot set goes back into first, and finds /metadata as it was; why the
         // boot set could not go back is shown, and fastboot goes on, as the way
@@ -1657,6 +1676,7 @@ impl<'a> Pages<'a> {
             backuper: None,
             merger: None,
             systems_worker,
+            root_worker,
             switch_asked: false,
             switched: false,
             servers: Arc::new(Mutex::new(Vec::new())),
@@ -1874,6 +1894,7 @@ impl<'a> Pages<'a> {
         self.backup_told(now);
         self.merge_told(now)?;
         self.systems_told(now)?;
+        self.root_told(now);
         self.wlan_told(now)?;
         self.keep_settings(now)?;
         self.updates_told(now)?;
@@ -2096,6 +2117,9 @@ impl<'a> Pages<'a> {
         if let Some(u) = &self.skyward_updater {
             fds.push(u.fd());
         }
+        if let Some(r) = &self.root_worker {
+            fds.push(r.fd());
+        }
         if let Some(s) = &self.systems_worker {
             fds.push(s.fd());
         }
@@ -2110,6 +2134,7 @@ impl<'a> Pages<'a> {
     /// USB port, whose adb and file transfer stay up.
     fn may_sleep(&self) -> Result<bool> {
         let systems_busy = self.systems_worker.as_ref().is_some_and(systems::Worker::busy);
+        let root_busy = self.root_worker.as_ref().is_some_and(crate::root::Worker::busy);
         let busy = self.installer.is_some()
             || self.eraser.is_some()
             || self.worker.is_some()
@@ -2122,7 +2147,8 @@ impl<'a> Pages<'a> {
             || self.downloader.is_some()
             || self.skyward_checker.is_some()
             || self.skyward_updater.is_some()
-            || systems_busy;
+            || systems_busy
+            || root_busy;
         let joining = self.app.state.wlan.as_ref().and_then(|w| w.joined.as_ref()).is_some_and(|j| matches!(j.stage, Joining::Joining | Joining::Addressing));
         let running = match &self.shell {
             Some(sh) => !sh.waiting()?,
@@ -2460,6 +2486,22 @@ impl Pages<'_> {
             self.app.refresh();
         }
         Ok(())
+    }
+
+    /// What the work on root told: how a writing ended, and what the page
+    /// shows now.
+    fn root_told(&mut self, now: u64) {
+        let Some(worker) = &mut self.root_worker else { return };
+        for event in worker.events() {
+            match event {
+                crate::root::Event::Ended(end) => self.app.root_ended(end, now),
+                crate::root::Event::Read(read) => self.app.root_read(read),
+            }
+        }
+    }
+
+    fn root(&mut self) -> Result<&mut crate::root::Worker> {
+        self.root_worker.as_mut().context("this phone's image carries no root tools")
     }
 
     /// What the work on the two systems told.
@@ -2924,6 +2966,15 @@ impl Pages<'_> {
             Effect::ReadSlots => self.app.set_boot_slots(read_slots()),
             Effect::SetSlot(slot) => self.app.slot_switched(set_slot(slot), now),
             Effect::ReadSystems => self.systems()?.send(systems::Task::Read),
+            Effect::ReadRoot => self.root()?.send(crate::root::Task::Read),
+            Effect::Root(tool) => {
+                self.root()?.send(crate::root::Task::Root(tool));
+                self.app.root_started();
+            }
+            Effect::Unroot => {
+                self.root()?.send(crate::root::Task::Remove);
+                self.app.root_started();
+            }
             // An install still under way may yet write the boot
             // partitions; a switch waits for it.
             Effect::SwitchSystem(to) => {

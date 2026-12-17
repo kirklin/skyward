@@ -138,6 +138,10 @@ jobs:
         env:
           RECOVERY: ${{ steps.stock.outputs.recovery }}
         run: echo "$RECOVERY  stock/recovery.img" | sha256sum --check
+      # A device that names its kernel's family carries the root tools
+      # for it; for any other nothing is downloaded and no folder is made.
+      - name: Take the root tools from their projects' releases
+        run: tools/skyward-pack root --manifest resources/root.toml --config "devices/${{ matrix.device }}.toml" --out root
       - name: Pack the recovery
         id: pack
         env:
@@ -147,9 +151,10 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = tag ]; then version="$GITHUB_REF_NAME"; else version="${GITHUB_SHA::7}"; fi
           name="skyward-$version-$DEVICE-$STOCK"
           mkdir out
+          if [ -d root ]; then root=(--root root --root-licence resources/licenses/GPL-3.0.txt); else root=(); fi
           tools/skyward-pack recovery --stock stock/recovery.img --binary tools/skyward --system-init tools/system-init \
             --config "devices/$DEVICE.toml" --font resources/fonts/MiSansVF.ttf --mono resources/fonts/KirkMono-Regular.ttf \
-            --mono-license resources/fonts/KirkMono-OFL.txt --out "out/$name.img"
+            --mono-license resources/fonts/KirkMono-OFL.txt "${root[@]}" --out "out/$name.img"
           echo "name=$name" >> "$GITHUB_OUTPUT"
       # The image is the whole partition, flashed as it is, and most of it
       # is the room the recovery leaves empty; it is handed out zipped.

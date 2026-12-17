@@ -16,7 +16,7 @@ use skyward_systems::{Named, Other, Overview, Who};
 use skyward_ui::app::{
     Action, Adding, App, Asked, BackupAt, BackupEnd, BackupEntry, BackupField, BackupJob, BackupRefusal, Choice, Clip, Damage, Data, DownloadEnd,
     DownloadJob, EraseStop, Field, FileKind, FileOp, FileRow, FileTask, FolderRefused, FsAction, FsRow, Have, Held, Install, ItemEnd, JobEnd,
-    Keep, Key, Keys, LeftOut, LeftOutWhy, LogSources, Missing, MountFailure, MountRow, Naming, Part, PartKind, PartStop, Pick, Place, Region, Screen,
+    Keep, Key, Keys, LeftOut, LeftOutWhy, LogSources, Missing, MountFailure, MountRow, Naming, Part, PartKind, PartStop, Pick, Place, Region, RootBlock, RootOverview, RootStanding, RootTool, Screen,
     SkywardEnd, SkywardJob, SkywardStage, Source, State,
     SystemChoice, SystemsWork, Target, TermEnd, Touch, UsbDrive, UsbLink, SCREEN_OFF, TARGETS, listed,
 };
@@ -643,7 +643,7 @@ fn main() -> Result<()> {
     let adding = |app: &mut App, name: &str, security: Security, field: Field, choosing: bool| {
         app.state.adding = Some(Adding { name: name.into(), security, field, choosing });
     };
-    let pages: [PageShot; 236] = [
+    let pages: [PageShot; 239] = [
         ("11-install-light-locked", Screen::Install, false, &|app| {
             app.state.data = Data::Locked { user: 0, keys: Keys::Digits, checking: false };
         }),
@@ -853,6 +853,15 @@ fn main() -> Result<()> {
         ("270-new-file-light", Screen::NewFile, false, &|app| {
             app.set_files("/sdcard/Download".into(), Ok(sample_download()), LISTED);
             app.state.new_name = "notes.txt".into();
+        }),
+        ("290-root-light", Screen::Root, false, &|app| app.root_read(Ok(sample_rooting(RootStanding::NotRooted, None)))),
+        ("291-root-dark-rooted", Screen::Root, true, &|app| {
+            app.root_read(Ok(sample_rooting(RootStanding::Rooted { tool: Some("kernelsu".into()) }, None)));
+        }),
+        ("292-root-light-own-kernel", Screen::Root, false, &|app| {
+            let mut read = sample_rooting(RootStanding::NotRooted, Some(RootBlock::OwnKernel));
+            read.release = "6.1.176-gedb8ab6735be".into();
+            app.root_read(Ok(read));
         }),
         ("127-relabel-light", Screen::Relabel, false, &|_| {}),
         ("128-relabel-dark-closed", Screen::Relabel, true, &|app| app.state.data = Data::Closed),
@@ -2244,6 +2253,13 @@ fn sample_root() -> Vec<FileRow> {
         link("init", "/system/bin/init", false),
         FileRow { name: "init.environ.rc".into(), kind: FileKind::File, size: 621, modified: made, mode: 0o100_750, uid: 0, gid: 2000 },
     ]
+}
+
+/// What the root page reads of a phone whose image carries two tools.
+fn sample_rooting(standing: RootStanding, block: Option<RootBlock>) -> RootOverview {
+    let tool = |id: &str, name: &str, version: &str| RootTool { id: id.into(), name: name.into(), version: version.into() };
+    let tools = vec![tool("kernelsu", "KernelSU", "v3.3.2"), tool("sukisu", "SukiSU Nova", "v3.0.0")];
+    RootOverview { release: "6.1.75-android14-11-g2bc5a4cb9c33".into(), tools, standing, block }
 }
 
 /// A download folder whose names take one line, two, or more than two.

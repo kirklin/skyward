@@ -1,0 +1,39 @@
+# The tools the recovery roots an installed system with, on a phone whose
+# device file names the family its stock kernel is of. Each brings a first
+# program for the ramdisk of init_boot and, for each family of kernel, the
+# module that program loads. The image packer downloads them from the
+# project's own release and takes none whose SHA-256 is not the one here.
+# All are under the GPL, version 3, and go into the image as released.
+
+[[tool]]
+id = "kernelsu"
+name = "KernelSU"
+version = "v3.3.2"
+source = "https://github.com/tiann/KernelSU"
+init = { url = "https://github.com/tiann/KernelSU/releases/download/v3.3.2/ksuinit-aarch64", sha256 = "3136bb33b578d4629fa7473052479935d245f8b0117ae2a98afbb3708eba07eb" }
+
+[tool.modules]
+"android14-6.1" = { url = "https://github.com/tiann/KernelSU/releases/download/v3.3.2/lkm-aarch64-android14-6.1_kernelsu.ko", sha256 = "47bca54a1312e160545e526aad6a76fe0f8e6748cc155cbdcae0344a22d4c10d" }
+
+# KernelSU Next releases its module and no first program of its own apart
+# from its patcher; KernelSU's, which it is made from, loads the module
+# with the settings it takes.
+[[tool]]
+id = "kernelsu-next"
+name = "KernelSU Next"
+version = "v3.4.2"
+source = "https://github.com/KernelSU-Next/KernelSU-Next"
+init = { url = "https://github.com/tiann/KernelSU/releases/download/v3.3.2/ksuinit-aarch64", sha256 = "3136bb33b578d4629fa7473052479935d245f8b0117ae2a98afbb3708eba07eb" }
+
+[tool.modules]
+"android14-6.1" = { url = "https://github.com/KernelSU-Next/KernelSU-Next/releases/download/v3.4.2/aarch64_android14-6.1_kernelsu.ko", sha256 = "961d2ef0e135a71d2620f10ebdc6932ff5b43069c5cf7da595fba5ab666c4b72" }
+
+[[tool]]
+id = "sukisu"
+name = "SukiSU Nova"
+version = "v3.0.0"
+source = "https://github.com/SukiSU-Nova/SukiSU-Nova"
+init = { url = "https://github.com/SukiSU-Nova/SukiSU-Nova/releases/download/v3.0.0/ksuinit-aarch64", sha256 = "8ccf81d30ba553aae9c66e617e0440fbad3d1ad48c5f046c636566a448ea1763" }
+
+[tool.modules]
+"android14-6.1" = { url = "https://github.com/SukiSU-Nova/SukiSU-Nova/releases/download/v3.0.0/lkm-aarch64-android14-6.1_kernelsu.ko", sha256 = "73748b0b87a674b9384181c52bb38619e9298fee77ca77974b6df1e5f75d095f" }

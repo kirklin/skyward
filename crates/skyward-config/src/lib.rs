@@ -34,6 +34,9 @@ pub mod ramdisk {
     pub const TASK_PROFILES: &str = "system/etc/task_profiles.json";
     /// The init rules that set up file transfer's USB function.
     pub const MTP_RC: &str = "system/etc/init/skyward-mtp.rc";
+    /// The folder of the tools that root an installed system, one folder
+    /// to a tool, on a phone whose image carries them.
+    pub const ROOT: &str = "skyward/root";
 
     /// Whether the running root is Skyward's recovery ramdisk.
     pub fn in_recovery() -> bool {
@@ -86,6 +89,10 @@ pub struct DeviceConfig {
     /// whose server the recovery knows.
     #[serde(default)]
     pub update: Option<Update>,
+    /// How the phone's stock kernel takes root, on phones the recovery
+    /// carries root tools for.
+    #[serde(default)]
+    pub root: Option<Root>,
     /// The stock build the recovery is made on.
     #[serde(default)]
     pub stock: Option<Stock>,
@@ -527,6 +534,49 @@ fn default_os_version_prop() -> String {
     "ro.build.display.id".into()
 }
 
+/// A phone whose installed system the recovery can root with a module its
+/// kernel loads.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Root {
+    /// The family the phone's stock kernel is of, as Android names it,
+    /// such as android14-6.1: a module loads only on a kernel of the
+    /// family it was built for.
+    pub kmi: String,
+}
+
+/// What the root page says of a tool the image carries, as the image
+/// packer wrote it into the tool's folder.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct RootTool {
+    pub name: String,
+    pub version: String,
+    /// Where the tool's source is.
+    pub source: String,
+    /// The family of kernel its module in the image is for.
+    pub kmi: String,
+}
+
+impl RootTool {
+    pub fn parse(text: &str) -> Result<RootTool> {
+        toml::from_str(text).context("read what the image says of a root tool")
+    }
+}
+
+/// What a family's name starts with in a kernel's release.
+const FAMILY: &str = "android";
+
+/// The family a kernel is of, by its release: `6.1.75-android14-11-g…` is
+/// of android14-6.1. A kernel its system's maker built for itself names
+/// no family, and is of none a module can count on.
+pub fn kernel_family(release: &str) -> Option<String> {
+    let mut fields = release.split('-');
+    let mut numbers = fields.next()?.split('.');
+    let (major, minor) = (numbers.next()?, numbers.next()?);
+    let number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+    let family = fields.next().filter(|f| f.strip_prefix(FAMILY).is_some_and(number))?;
+    (number(major) && number(minor)).then(|| format!("{family}-{major}.{minor}"))
+}
+
 /// The properties Android's own build names itself in: what it shows as
 /// its build, and the build's number.
 const BUILD_ID: &str = "ro.build.display.id";
@@ -954,6 +1004,25 @@ mod tests {
         assert_eq!(makers_version("ro.mi.os.version.incremental", others), None, "it carries the property for the maker's apps");
         assert_eq!(makers_version("ro.build.display.id", others).as_deref(), Some("BP4A.251205.006"), "a build's own name is its own");
         assert_eq!(makers_version("ro.mi.os.version.incremental", |_| None), None);
+    }
+
+    #[test]
+    fn a_kernels_release_names_its_family_where_it_is_a_standard_build() {
+        assert_eq!(kernel_family("6.1.75-android14-11-g2bc5a4cb9c33-ab12345").as_deref(), Some("android14-6.1"));
+        assert_eq!(kernel_family("5.15.148-android14-11-00001").as_deref(), Some("android14-5.15"));
+        assert_eq!(kernel_family("6.12.23-android16-5-gabc").as_deref(), Some("android16-6.12"));
+        assert_eq!(kernel_family("6.1.176-gedb8ab6735be"), None, "a maker's own build names none");
+        assert_eq!(kernel_family("6.1.75-androidx-1"), None);
+        assert_eq!(kernel_family("6-android14-11"), None);
+        assert_eq!(kernel_family(""), None);
+    }
+
+    #[test]
+    fn zorn_names_the_family_its_stock_kernel_is_of() {
+        let zorn = DeviceConfig::parse(include_str!("../../../devices/zorn.toml")).unwrap();
+        assert_eq!(zorn.root.map(|r| r.kmi).as_deref(), Some("android14-6.1"));
+        let nezha = DeviceConfig::parse(include_str!("../../../devices/nezha.toml")).unwrap();
+        assert!(nezha.root.is_none());
     }
 
     #[test]

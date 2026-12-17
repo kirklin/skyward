@@ -260,6 +260,23 @@ target/release/skyward-pack recovery \
   --out target/skyward-nezha.img
 ```
 
+A phone whose device file names the family its stock kernel is of, under `[root]`,
+can carry the tools its Root page roots the installed system with: KernelSU,
+KernelSU Next and SukiSU Nova, as [resources/root.toml](resources/root.toml) names them. The packer
+downloads each tool's two files from the project's own release and takes none whose
+SHA-256 is not the one the manifest names:
+
+```sh
+target/release/skyward-pack root --manifest resources/root.toml --config devices/zorn.toml --out target/root
+```
+
+The image carries them when `recovery` is also given `--root target/root
+--root-licence resources/licenses/GPL-3.0.txt`. The tools are under the GPL,
+version 3, and go into the image as their projects released them. Without the two
+options the image has no Root page. Taking root away on that page leaves an
+init_boot that works and is not the one the system's maker signed: flash the
+system's own before locking the bootloader again.
+
 Tests and lints run on the computer; what runs only on the phone is linted for it:
 
 ```sh

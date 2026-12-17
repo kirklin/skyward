@@ -32,6 +32,7 @@ pub(super) fn sidebar_section(screen: Screen, of_restore: bool) -> Option<Screen
         | Screen::DeleteEntries
         | Screen::Terminal
         | Screen::Relabel
+        | Screen::Root
         | Screen::Filesystems
         | Screen::Filesystem
         | Screen::PartWork

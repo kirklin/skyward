@@ -211,6 +211,10 @@ pub struct State {
     /// Giving the data partition's files their SELinux labels under way, or
     /// how it last ended.
     pub relabel: Option<RelabelJob>,
+    /// Whether the image carries tools to root the installed system with.
+    pub root_tools: bool,
+    /// The root page as it stands.
+    pub root: RootPage,
     /// The filesystem page's partitions, as the runtime last read them, or
     /// why it could not; none until it has.
     pub filesystems: Option<Result<Vec<FsRow>, String>>,
@@ -350,6 +354,8 @@ impl Default for State {
             clash: None,
             job: None,
             relabel: None,
+            root_tools: false,
+            root: RootPage::default(),
             filesystems: None,
             fs_chosen: 0,
             fs_action: FsAction::Repair,
@@ -539,13 +545,15 @@ impl State {
     }
 
     /// Whether the phone has the page `screen`: the WLAN page where the
-    /// recovery brings the phone's WLAN up, and updating Skyward where the
-    /// phone also keeps its recovery in a partition of each slot.
+    /// recovery brings the phone's WLAN up, updating Skyward where the
+    /// phone also keeps its recovery in a partition of each slot, and the
+    /// root page where the image carries tools to root with.
     pub fn offers(&self, screen: Screen) -> bool {
         match screen {
             Screen::Wlan => self.wlan.is_some(),
             Screen::SkywardUpdate => self.wlan.is_some() && self.recovery_partitions,
             Screen::Systems => self.dual_boot,
+            Screen::Root => self.root_tools,
             _ => true,
         }
     }

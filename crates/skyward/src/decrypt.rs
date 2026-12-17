@@ -74,8 +74,15 @@ impl Decryptor {
 /// those of `user` did not open.
 fn unlock(closed: &[Closed], user: u32, credential: &[u8]) -> Result<Vec<Closed>, NotOpened> {
     let done = (|| {
-        let binder = Binder::open()?;
-        let service = KeyMint::open(&binder)?;
+        let needs_retry = match (Binder::open(), Binder::hardware()) {
+            (Ok(b), Ok(h)) => KeyMint::open(&b, &h).is_err(),
+            _ => true,
+        };
+        if needs_retry {
+            crate::retry_key_services();
+        }
+        let (binder, hardware) = (Binder::open()?, Binder::hardware()?);
+        let service = KeyMint::open(&binder, &hardware)?;
         data::unlock(&service, closed, user, credential)
     })();
     done.map_err(|e| match Refused::told_by(&e) {
@@ -139,8 +146,15 @@ pub fn with_data_keys<T>(work: impl FnOnce(Option<&KeyMint>) -> Result<T>) -> Re
         if !data::keyed()? {
             return work(None);
         }
-        let binder = Binder::open()?;
-        let service = KeyMint::open(&binder)?;
+        let needs_retry = match (Binder::open(), Binder::hardware()) {
+            (Ok(b), Ok(h)) => KeyMint::open(&b, &h).is_err(),
+            _ => true,
+        };
+        if needs_retry {
+            crate::retry_key_services();
+        }
+        let (binder, hardware) = (Binder::open()?, Binder::hardware()?);
+        let service = KeyMint::open(&binder, &hardware)?;
         work(Some(&service))
     })();
     done.map_err(|e| format!("{e:#}"))

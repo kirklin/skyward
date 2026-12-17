@@ -11,8 +11,11 @@ workspace = true
 abootimg-oxide = "0.5.2"
 anyhow = { workspace = true }
 cpio = "0.4.1"
+flate2 = { version = "1.1.10", default-features = false, features = ["zlib-rs"] }
 libc = { workspace = true }
 lz4_flex = "0.14.0"
+sha2 = { version = "0.10.9", features = ["oid"] }
+skyward-config = { path = "../skyward-config" }
 
 [dev-dependencies]
 tempfile = "3.27.0"

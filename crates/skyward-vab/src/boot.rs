@@ -38,6 +38,7 @@ const SET_SNAPSHOT_MERGE_STATUS: u32 = 11;
 
 /// The methods, numbered as the older kind numbers them: the first
 /// version's in their order, then those each later version added.
+const CURRENT: u32 = 2;
 const SET_ACTIVE: u32 = 4;
 const BOOTABLE: u32 = 6;
 const SUCCESSFUL: u32 = 7;
@@ -97,19 +98,24 @@ impl<'a> BootControl<'a> {
     /// otherwise. Say so where it is not running.
     pub fn open(binder: &'a Binder, hardware: &'a Binder) -> Result<BootControl<'a>> {
         let not_running = |name: &str| format!("{name} is not running; the phone's boot control has to be started first");
-        if service::declared(binder, SERVICE)? {
+        if service::declared(binder, SERVICE).unwrap_or(false) {
             let control = service::find(binder, SERVICE)?.with_context(|| not_running(SERVICE))?;
             return Ok(BootControl::Newer(control));
         }
-        let control = hidl::find(hardware, HARDWARE_SERVICE, INSTANCE)?.with_context(|| not_running(HARDWARE_SERVICE))?;
-        Ok(BootControl::Older(control))
+        for name in [HARDWARE_SERVICE, MERGE, FIRST] {
+            if let Some(control) = hidl::find(hardware, name, INSTANCE)? {
+                return Ok(BootControl::Older(control));
+            }
+        }
+        bail!("{}", not_running(HARDWARE_SERVICE))
     }
 
     /// The slot the bootloader starts next.
     pub fn active(&self) -> Result<Slot> {
         let number = match self {
             BootControl::Newer(c) => newer(c, GET_ACTIVE, |_| {}, |r| r.i32()),
-            BootControl::Older(c) => older(c, HARDWARE_SERVICE, ACTIVE, |_| {}, |r| r.i32()),
+            BootControl::Older(c) => older(c, HARDWARE_SERVICE, ACTIVE, |_| {}, |r| r.i32())
+                .or_else(|_| older(c, FIRST, CURRENT, |_| {}, |r| r.i32())),
         }
         .context("ask which slot starts next")?;
         match number {

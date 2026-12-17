@@ -185,6 +185,13 @@ impl Theme {
         Theme { pal: DARK, hero: DARK_HERO, m: metrics(w, h, px_per_dp), dark: true }
     }
 
+    pub fn with_status_inset(mut self, inset_dp: Option<f32>) -> Self {
+        if let Some(dp) = inset_dp {
+            self.m.status_x = self.m.dp(dp);
+        }
+        self
+    }
+
     /// This theme with every card as it shows behind a row held down.
     pub fn pressed(&self) -> Theme {
         let mut t = *self;
@@ -414,5 +421,14 @@ mod tests {
         // Sidebar itself is 384 dp <= 600 dp, so it uses normal 12 dp phone card margins.
         let side = Theme::light(864, 1980, 2.25).m;
         assert!((side.margin - side.dp(12.0)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn status_inset_overrides_clock_x_only_when_configured() {
+        let default = Theme::light(1080, 2400, 2.625);
+        assert!((default.m.status_x - default.m.dp(37.0)).abs() < 1e-4);
+        let shifted = default.with_status_inset(Some(56.0));
+        assert!((shifted.m.status_x - shifted.m.dp(56.0)).abs() < 1e-4);
+        assert!((default.with_status_inset(None).m.status_x - default.m.dp(37.0)).abs() < 1e-4);
     }
 }

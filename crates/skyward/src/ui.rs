@@ -113,7 +113,8 @@ impl Backlight {
                 .parse()
                 .with_context(|| format!("parse {name}"))
         };
-        let top = normal_max(read("max_brightness")?)?;
+        let max = read("max_brightness")?;
+        let top = normal_max(max).unwrap_or(max);
         let level = read("brightness")?;
         Ok(Backlight { path: dir.join("brightness"), top, level })
     }
@@ -1479,6 +1480,7 @@ impl<'a> Pages<'a> {
         };
         let mut app = App::new(first, w, h, cfg.display.density as f32 / 160.0);
         app.set_screen_corners(cfg.display.corner_radius as f32);
+        app.set_status_inset(cfg.display.status_inset);
         // The settings kept from the starts before, read before the port came
         // up, are back before the first frame, and before file transfer
         // starts with its switch and the time zone. The pages speak the
@@ -1767,6 +1769,8 @@ impl<'a> Pages<'a> {
             && !self.sideloading
             && let Err(e) = skyward_sys::usb::switch(skyward_sys::usb::resting(), USB_TIMEOUT)
         {
+            let fallback = if skyward_sys::usb::resting().contains("adb") { "adb" } else { "none" };
+            let _ = skyward_sys::usb::set(fallback, USB_TIMEOUT);
             skyward_sys::kmsg(&format!("the port did not take file transfer: {e:#}"))?;
             self.app.report(&format!("{e:#}"), monotonic_ms());
         }
@@ -3466,6 +3470,8 @@ impl Pages<'_> {
                     if rests
                         && let Err(e) = skyward_sys::usb::switch(skyward_sys::usb::resting(), USB_TIMEOUT)
                     {
+                        let fallback = if skyward_sys::usb::resting().contains("adb") { "adb" } else { "none" };
+                        let _ = skyward_sys::usb::set(fallback, USB_TIMEOUT);
                         skyward_sys::kmsg(&format!("the port did not take file transfer: {e:#}"))?;
                         self.app.report(&format!("{e:#}"), now);
                     }

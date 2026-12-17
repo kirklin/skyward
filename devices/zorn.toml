@@ -15,6 +15,13 @@ os_version_prop = "ro.mi.os.version.incremental"
 width = 1440
 height = 3200
 density = 560
+# A display driver built for another system than the phone maker's turns
+# the panel on without telling it to show what it is sent: the panel says
+# it is on and out of sleep with its display off, and stays black with
+# its backlight level kept unused. The driver passes a command on to the
+# panel as written here, and this one is the standard one for display on,
+# which a panel already showing takes as nothing.
+woken = [{ path = "/sys/class/mi_display/disp-DSI-0/mipi_rw", value = "00 00 00 05 00 00 00 00 00 01 29" }]
 
 [modules]
 sources = ["vendor_boot", "vendor_dlkm", "vendor", "system_dlkm"]
@@ -22,14 +29,37 @@ sources = ["vendor_boot", "vendor_dlkm", "vendor", "system_dlkm"]
 # one touch driver the phone's own modules.load lists.
 load = ["focaltech_touch"]
 
+# The persist partition, which the phone mounts at /mnt/vendor/persist and
+# its own recovery leaves unmounted. The secure world keeps its own files
+# there, through a listener qseecomd registers: the key service asks for
+# them as it starts, and without the partition it waits on that listener
+# and registers nothing.
+[partitions]
+mounted = ["persist"]
+
 # As on the 17 Ultra, no init script of the phone's starts touch_report:
 # the touch feature service turns the controller's raw frames into
 # touches with /odm/lib64/libtouchreport.so, and a recovery runs none of
 # it. Told through Xiaomi's touch layer, the driver has the controller
-# report positions itself; that is known of the 17 Ultra's Synaptics
-# controller and not yet tried on this phone's FocalTech one.
+# report positions itself, as the 17 Ultra's Synaptics controller does.
+# The driver resets this phone's FocalTech controller each time the
+# display is turned back on, and the controller then hands raw frames to
+# the host again; the driver's interrupt is off while the controller
+# sleeps and on again at the end of that reset, which is when the
+# controller is told once more. The controller tells a position in
+# sixteen steps to the pixel; a driver built for another system than the
+# phone maker's gives the range of the touch service's hundred, which
+# nothing fills in a recovery.
 [touch]
-writes = [{ path = "/sys/class/touch/touch_dev/enable_touch_raw", value = "0" }]
+steps = [23040, 51200]
+# A system that wakes on a double tap leaves that turned on in the driver,
+# which then keeps its interrupt on while the controller sleeps: nothing
+# would tell when the reset is over. A recovery wakes on its buttons.
+writes = [
+    { path = "/sys/class/touch/touch_dev/gesture_double_tap_enabled", value = "0" },
+    { path = "/sys/class/touch/touch_dev/enable_touch_raw", value = "0" },
+]
+awake = { path = "/sys/bus/spi/devices/spi2.0/fts_irq", reads = "irq_depth:0" }
 
 # What the phone's own init runs once the system has finished starting, as
 # kernel-post-boot in /vendor/etc/init/hw/init.qti.kernel.rc. The kernel
@@ -53,14 +83,17 @@ groups = ["root", "system", "wakelock", "graphics"]
 # vendor partition's firmware folder with the modem's, as the 13 Ultra's
 # does, so the settings and the MAC address are given to the loader again:
 # the settings from the vendor partition, the address from where the
-# vendor's link points in persist. wpa_supplicant runs on the recovery's
-# own libraries before the vendor partition's, as on the 17 Ultra.
+# vendor's link points in persist, which is mounted above. The phone's init
+# makes the folder the address is kept in and nothing in it; a phone seen
+# had no address there, and the driver starts without one as it does in
+# the phone's own system. wpa_supplicant runs on the recovery's own
+# libraries before the vendor partition's, as on the 17 Ultra.
 [wlan]
 modules = ["rfkill", "qca_cld3_kiwi_v2"]
 writes = [{ path = "/sys/kernel/cnss/fs_ready", value = "1" }]
 firmware = [
     { name = "wlan/qca_cld/kiwi_v2/WCNSS_qcom_cfg.ini", path = "/vendor/etc/wifi/kiwi_v2/WCNSS_qcom_cfg.ini" },
-    { name = "wlan/qca_cld/kiwi_v2/wlan_mac.bin", partition = "persist", path = "wlan/wlan_mac.bin" },
+    { name = "wlan/qca_cld/kiwi_v2/wlan_mac.bin", path = "/mnt/vendor/persist/wlan/wlan_mac.bin", optional = true },
 ]
 interface = "wlan0"
 supplicant = "/vendor/bin/hw/wpa_supplicant"

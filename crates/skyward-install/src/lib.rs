@@ -73,6 +73,11 @@ pub fn battery_refusal(battery: &Battery) -> Option<Refusal> {
 /// installed an update, in the recovery service's own folder.
 pub const ENGINE_LOG: &str = "/skyward/run/update_engine.log";
 
+/// Where the installer keeps the certificates update_engine checks an
+/// update against: update_engine is shown them in the place of the
+/// recovery's own.
+pub const ENGINE_CERTIFICATES: &str = "/skyward/run/otacerts.zip";
+
 /// Where the installer keeps what the install script it last ran showed
 /// and asked for, with what it and the programs it ran wrote, in the
 /// recovery service's own folder.
@@ -85,7 +90,9 @@ pub struct Options {
     /// writes over.
     pub keep: bool,
     /// A zip with an install script runs only if it was signed with one of
-    /// the keys the phone's updates are signed with.
+    /// the keys the phone's updates are signed with, and an update that
+    /// names another key than the recovery's and the installed system's is
+    /// not installed.
     pub signed: bool,
 }
 

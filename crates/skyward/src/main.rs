@@ -45,6 +45,8 @@ mod ui;
 mod updates;
 #[cfg(any(target_os = "android", test))]
 mod waveform;
+#[cfg(any(target_os = "android", test))]
+mod wakelocks;
 #[cfg(target_os = "android")]
 mod wipe;
 #[cfg(target_os = "android")]
@@ -599,6 +601,9 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
         registering.push(skyward_omapi::SERVICE.to_string());
     }
     registering.extend(cfg.wlan.iter().map(|w| w.service.clone()));
+    // The suspend service is the recovery's own to serve as well: any of
+    // the phone's programs may take a wake lock from it.
+    registering.push(wakelocks::SERVICE.to_string());
     // A program may register more than the recovery waits for, as the
     // WLAN's supplicant registers its maker's own service beside
     // Android's, and ends where the directory turns one of them away. So
@@ -607,13 +612,30 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
     let mut told = registering.clone();
     told.extend(described.into_iter().filter(|name| !registering.contains(name)));
     if !told.is_empty() {
-        secure::publish_descriptions(&told)?;
+        // Programs built apart from the system the recovery is made on
+        // register only with the installed system's own directory.
+        let mut apart = false;
+        for program in programs() {
+            apart = apart || services::built_apart(&program.path, &program.libraries)?;
+        }
+        let system = match apart {
+            true => {
+                let sdk = props.get(SDK).with_context(|| format!("the installed system says no {SDK}"))?;
+                Some(sdk.parse().with_context(|| format!("the installed system's {SDK} is {sdk:?}"))?)
+            }
+            false => None,
+        };
+        secure::publish_descriptions(&told, system)?;
         skyward_sys::kmsg(&format!("the service directory is told of {} of the phone's own services", told.len()))?;
     }
     let libraries = secure::libraries()?;
     if let Some(dir) = &libraries {
         skyward_sys::kmsg(&format!("the phone's own libraries are at {}", dir.display()))?;
     }
+    // A program that takes a wake lock waits for the suspend service
+    // without end, so it is served before any of them starts.
+    wakelocks::start()?;
+    skyward_sys::kmsg(&format!("{} is served", wakelocks::SERVICE))?;
     services::start(&services, libraries.as_deref())?;
     let steps = found.context("make out from the phone's partitions how its keys are used")?;
     for line in keys::describe(&steps) {
@@ -739,6 +761,10 @@ fn mount_firmware(partition: &str) -> Result<()> {
     skyward_block::mount::bind(&at, shown)?;
     skyward_sys::kmsg(&format!("{partition} is mounted on {}, shown at {}", at.display(), shown.display()))
 }
+
+/// The version of Android a system was built as.
+#[cfg(target_os = "android")]
+const SDK: &str = "ro.build.version.sdk";
 
 /// What the phone's own secure services read to tell the secure world which
 /// build is running: the system's version and patch level, and the vendor

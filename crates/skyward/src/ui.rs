@@ -1769,7 +1769,8 @@ impl<'a> Pages<'a> {
             && !self.sideloading
             && let Err(e) = skyward_sys::usb::switch(skyward_sys::usb::resting(), USB_TIMEOUT)
         {
-            let _ = skyward_sys::usb::set("adb", USB_TIMEOUT);
+            let fallback = if skyward_sys::usb::resting().contains("adb") { "adb" } else { "none" };
+            let _ = skyward_sys::usb::set(fallback, USB_TIMEOUT);
             skyward_sys::kmsg(&format!("the port did not take file transfer: {e:#}"))?;
             self.app.report(&format!("{e:#}"), monotonic_ms());
         }
@@ -3469,7 +3470,8 @@ impl Pages<'_> {
                     if rests
                         && let Err(e) = skyward_sys::usb::switch(skyward_sys::usb::resting(), USB_TIMEOUT)
                     {
-                        let _ = skyward_sys::usb::set("adb", USB_TIMEOUT);
+                        let fallback = if skyward_sys::usb::resting().contains("adb") { "adb" } else { "none" };
+                        let _ = skyward_sys::usb::set(fallback, USB_TIMEOUT);
                         skyward_sys::kmsg(&format!("the port did not take file transfer: {e:#}"))?;
                         self.app.report(&format!("{e:#}"), now);
                     }

@@ -5,24 +5,53 @@ use std::path::{Path, PathBuf};
 
 pub mod modprobe;
 
+/// Where the kernel's own modules are on a phone whose maker keeps them
+/// in one folder, and where Android keeps them otherwise: in a folder
+/// named after the kernel they were built for.
+const KERNEL_FLAT: &str = "/system_dlkm/flatten/lib/modules";
+const KERNEL_NAMED: &str = "/system_dlkm/lib/modules";
+
 /// Where a module source's files are in the recovery: the vendor_boot
 /// ramdisk's modules under /lib/modules, the vendor_dlkm and vendor
 /// partitions where they are mounted, and the kernel's own modules in
-/// system_dlkm, which it also keeps in one folder.
+/// system_dlkm, in the one folder that holds them.
 pub fn source_dir(source: &str) -> Result<PathBuf> {
     Ok(PathBuf::from(match source {
         "vendor_boot" => "/lib/modules",
         "vendor_dlkm" => "/vendor_dlkm/lib/modules",
         "vendor" => "/vendor/lib/modules",
-        "system_dlkm" => "/system_dlkm/flatten/lib/modules",
+        "system_dlkm" => return kernel_dir(),
         _ => bail!("unknown module source {source:?}"),
     }))
 }
 
+fn kernel_dir() -> Result<PathBuf> {
+    let flat = PathBuf::from(KERNEL_FLAT);
+    if flat.is_dir() {
+        return Ok(flat);
+    }
+    let named = match fs::read_dir(KERNEL_NAMED) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(flat),
+        Err(e) => return Err(e).with_context(|| format!("read {KERNEL_NAMED}")),
+    };
+    let mut folders = Vec::new();
+    for entry in named {
+        let path = entry.with_context(|| format!("read {KERNEL_NAMED}"))?.path();
+        if path.join("modules.dep").is_file() {
+            folders.push(path);
+        }
+    }
+    folders.sort();
+    Ok(folders.into_iter().next().unwrap_or(flat))
+}
+
 /// Load `names` (module names without `.ko`) with their dependencies. Each
 /// comes from the first of `dirs` that holds it, and its dependencies from
-/// that directory's modules.dep; a module the kernel already has counts as
-/// loaded. Returns the files loaded, dependencies first.
+/// that directory's modules.dep: out of that directory, or, where the list
+/// names a module of another partition's, out of the first of `dirs` that
+/// holds it. A module the kernel already has counts as loaded. Returns the
+/// files loaded, dependencies first.
 pub fn load(dirs: &[PathBuf], names: &[String]) -> Result<Vec<PathBuf>> {
     let mut loaded = Vec::new();
     for name in names {
@@ -35,6 +64,7 @@ pub fn load(dirs: &[PathBuf], names: &[String]) -> Result<Vec<PathBuf>> {
         for m in graph.load_order(std::slice::from_ref(&file)) {
             let path = graph
                 .resolve_path(&m)
+                .or_else(|| dirs.iter().map(|d| d.join(&m)).find(|p| p.is_file()))
                 .ok_or_else(|| anyhow!("{m} is listed in {}/modules.dep but missing", dir.display()))?;
             insmod(&path, "")?;
             loaded.push(path);

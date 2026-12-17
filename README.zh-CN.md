@@ -186,6 +186,19 @@ target/release/skyward-pack recovery \
   --out target/skyward-nezha.img
 ```
 
+设备文件在 `[root]` 下写明原厂内核所属系列的手机，镜像里可以带上 Root 页面用来给已安装系统
+获取 root 的工具：KernelSU、KernelSU Next 和 SukiSU Nova，见 [resources/root.toml](resources/root.toml)。
+打包工具从各项目自己的发布页下载每个工具的两个文件，SHA-256 与清单不符的一律不用：
+
+```sh
+target/release/skyward-pack root --manifest resources/root.toml --config devices/zorn.toml --out target/root
+```
+
+`recovery` 再加上 `--root target/root --root-licence resources/licenses/GPL-3.0.txt`，
+镜像就带上这些工具。它们以 GPL 第 3 版授权，按各项目发布的原样放进镜像。不加这两个选项，
+镜像就没有 Root 页面。在该页面移除 root 之后，init_boot 可以正常使用，但不再是系统制作者签名的
+那一份：重新锁定 Bootloader 之前，请先刷入系统原本的 init_boot。
+
 测试和代码检查在电脑上运行；只在手机上运行的代码按照手机目标检查：
 
 ```sh

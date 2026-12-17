@@ -52,8 +52,7 @@ impl Ramdisk {
     /// Unpack an LZ4 (legacy framing) compressed newc archive, as Android
     /// boot images carry.
     pub fn decode(compressed: &[u8]) -> Result<Self> {
-        let mut cpio = Vec::new();
-        lz4_flex::frame::FrameDecoder::new(compressed).read_to_end(&mut cpio).context("lz4 decode")?;
+        let cpio = unpacked(compressed)?;
         let mut entries = Vec::new();
         let mut rest = Cursor::new(cpio.as_slice());
         loop {
@@ -165,6 +164,26 @@ impl Ramdisk {
         }
     }
 
+    /// Give the entry `from` the name `to`, where nothing has that name.
+    pub fn rename(&mut self, from: &str, to: &str) -> Result<()> {
+        if self.find(to).is_some() {
+            bail!("{to} is already in the ramdisk");
+        }
+        match self.entries.iter_mut().find(|e| e.name == from) {
+            Some(e) => {
+                e.name = to.to_string();
+                Ok(())
+            }
+            None => bail!("{from} is not in the ramdisk"),
+        }
+    }
+
+    /// Take the entry `name` out and give it, where there is one.
+    pub fn remove(&mut self, name: &str) -> Option<Entry> {
+        let at = self.entries.iter().position(|e| e.name == name)?;
+        Some(self.entries.remove(at))
+    }
+
     fn insert(&mut self, name: &str, mode: u32, data: Vec<u8>) -> Result<()> {
         if self.find(name).is_some() {
             bail!("{name} is already in the ramdisk");
@@ -250,6 +269,49 @@ fn set_time(path: &Path, mtime: u32) -> Result<()> {
         return Err(std::io::Error::last_os_error()).context("give it its time");
     }
     Ok(())
+}
+
+/// What an LZ4 compressed archive unpacks to.
+fn unpacked(compressed: &[u8]) -> Result<Vec<u8>> {
+    let mut cpio = Vec::new();
+    lz4_flex::frame::FrameDecoder::new(compressed).read_to_end(&mut cpio).context("lz4 decode")?;
+    Ok(cpio)
+}
+
+impl Ramdisk {
+    /// Whether `compressed` holds this one archive and nothing besides: no
+    /// second stream after the first, as the bootloader joins ramdisks and
+    /// Skyward joins its own to a second system's, and no second archive
+    /// in the stream. [`Ramdisk::decode`] reads the first and stops, so
+    /// packing what it read would drop the rest.
+    pub fn is_all_of(&self, compressed: &[u8]) -> Result<bool> {
+        if legacy_streams(compressed) > 1 {
+            return Ok(false);
+        }
+        let (was, own) = (unpacked(compressed)?, self.archive()?);
+        Ok(was.get(own.len()..).is_some_and(|rest| rest.iter().all(|&b| b == 0)))
+    }
+}
+
+/// How many streams of LZ4's legacy framing `compressed` starts with, one
+/// after another: each is its magic number, then blocks with their length
+/// before them, and a length that is the magic number starts the next.
+fn legacy_streams(compressed: &[u8]) -> usize {
+    let word = |at: usize| compressed.get(at..at + 4).map(|b| u32::from_le_bytes(b.try_into().expect("four bytes")));
+    if word(0) != Some(LZ4_LEGACY_MAGIC) {
+        return 0;
+    }
+    let (mut streams, mut at) = (1, 4);
+    while let Some(next) = word(at) {
+        match next {
+            LZ4_LEGACY_MAGIC => {
+                streams += 1;
+                at += 4;
+            }
+            length => at += 4 + length as usize,
+        }
+    }
+    streams
 }
 
 /// The legacy LZ4 framing's magic number.

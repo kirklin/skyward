@@ -13,8 +13,9 @@ const DIRECTORY: &str = "android.os.IServiceManager";
 /// What the directory numbers the methods it is asked by here. It numbers
 /// its methods in the order its interface declares them, and Android 16
 /// declared two lookups of its own ahead of the rest; the directory is the
-/// recovery's own program, so the version the recovery was built as says
-/// which numbering it keeps.
+/// recovery's own program unless the installed system's is the one spoken
+/// to, so the version that one was built as says which numbering it
+/// keeps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Methods {
     /// Ask for a service without waiting for one that has not registered
@@ -44,9 +45,29 @@ fn methods_of(sdk: u32) -> Methods {
 /// The recovery's own version, which its property files give.
 const SDK: &str = "ro.build.version.sdk";
 
+/// The version of the installed system, where its directory is the one
+/// running; none while the recovery's own is.
+static SYSTEM_SDK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Speak from here on to the directory of an installed system built as
+/// Android version `sdk`, which runs beside the recovery's own on a device
+/// of its own.
+#[cfg(target_os = "android")]
+pub fn directory_is_the_systems(sdk: u32) -> Result<()> {
+    crate::driver::use_system_device()?;
+    SYSTEM_SDK.store(sdk, std::sync::atomic::Ordering::Relaxed);
+    crate::parcel::call_as_the_system();
+    Ok(())
+}
+
 fn methods() -> Result<Methods> {
-    let sdk = skyward_sys::prop(SDK).with_context(|| format!("the recovery says no {SDK}"))?;
-    Ok(methods_of(sdk.parse().with_context(|| format!("{SDK} is {sdk:?}"))?))
+    match SYSTEM_SDK.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => {
+            let sdk = skyward_sys::prop(SDK).with_context(|| format!("the recovery says no {SDK}"))?;
+            Ok(methods_of(sdk.parse().with_context(|| format!("{SDK} is {sdk:?}"))?))
+        }
+        sdk => Ok(methods_of(sdk)),
+    }
 }
 
 /// Every dump priority a service can register at, and the one a service

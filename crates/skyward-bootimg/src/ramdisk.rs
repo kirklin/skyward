@@ -227,9 +227,11 @@ impl Ramdisk {
             .with_context(|| format!("{} is missing from the source Skyward ramdisk", paths::RECOVERY))?
             .data
             .clone();
+        self.entries.retain(|e| e.name != paths::RECOVERY || e.mode & S_IFMT == S_IFREG);
         self.upsert(paths::RECOVERY, 0o750, recovery_bin)?;
         let (_, recovery_name) = paths::RECOVERY.rsplit_once('/').expect("recovery path has a folder");
         for command in paths::COMMANDS {
+            self.entries.retain(|e| e.name != command || e.mode & S_IFMT == S_IFLNK);
             self.link(command, recovery_name)?;
         }
         for (path, mode) in [
@@ -596,5 +598,18 @@ mod tests {
         assert_eq!((unzip.data.as_slice(), unzip.mode, unzip.gid), (b"recovery".as_slice(), S_IFLNK | 0o755, 2000));
         assert_eq!(back.entries.len(), count, "no second entry of the name");
         assert!(back.find("system/bin/ziptool").is_some(), "what it pointed to stays");
+    }
+
+    #[test]
+    fn transplant_replaces_regular_command_files_with_links() {
+        let mut source = Ramdisk { entries: Vec::new() };
+        source.add(paths::RECOVERY, 0o750, b"skyward".to_vec()).unwrap();
+        source.add(paths::CONFIG, 0o644, b"codename = \"spacewar\"\n".to_vec()).unwrap();
+        let mut target = Ramdisk { entries: Vec::new() };
+        target.add("system/bin/avbctl", 0o755, b"regular-binary".to_vec()).unwrap();
+        target.transplant_skyward_from(&source).unwrap();
+        let avbctl = target.find("system/bin/avbctl").unwrap();
+        assert_eq!(avbctl.mode & S_IFMT, S_IFLNK);
+        assert_eq!(avbctl.data.as_slice(), b"recovery");
     }
 }

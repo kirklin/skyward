@@ -14,6 +14,8 @@ const DWC3_ATOMIC_PRE: [u8; 12] = [0x14, 0x41, 0x38, 0xd5, 0x00, 0x7d, 0x80, 0x5
 const DWC3_ATOMIC_POST: [u8; 12] = [0x69, 0xee, 0x43, 0xf9, 0x28, 0x31, 0x18, 0x91, 0x15, 0x01, 0x40, 0xb9];
 const AARCH64_NOP3: [u8; 12] = [0x1f, 0x20, 0x03, 0xd5, 0x1f, 0x20, 0x03, 0xd5, 0x1f, 0x20, 0x03, 0xd5];
 
+/// A boot image with header version 3 or 4 (`boot`, `init_boot`, `recovery`)
+/// split into its header, kernel and ramdisk.
 pub struct BootImage {
     pub header: HeaderV3,
     pub kernel: Vec<u8>,
@@ -31,6 +33,8 @@ impl BootImage {
         BootImage::parse(&bytes).with_context(|| format!("read {}", path.display()))
     }
 
+    /// The image `bytes` hold, as a partition holds it: the image, then
+    /// whatever fills the partition after it.
     pub fn parse(bytes: &[u8]) -> Result<Self> {
         let header = match Header::parse(&mut Cursor::new(bytes)).context("header")? {
             Header::V3(h) => h,
@@ -41,6 +45,9 @@ impl BootImage {
         Ok(BootImage { header, kernel, ramdisk })
     }
 
+    /// The image with sizes taken from its parts. A version 4 header keeps its
+    /// version but carries no boot signature; unlocked bootloaders do not ask
+    /// for one.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
         let mut header = self.header.clone();
         header.kernel_size = u32::try_from(self.kernel.len()).context("kernel size")?;

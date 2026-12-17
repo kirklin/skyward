@@ -165,6 +165,15 @@ impl Ramdisk {
         }
     }
 
+    /// Take `name` out of the ramdisk; whether it was there. A folder's
+    /// entries stay, as taking the folder away would leave them without a
+    /// home.
+    pub fn remove(&mut self, name: &str) -> bool {
+        let before = self.entries.len();
+        self.entries.retain(|e| e.name != name);
+        self.entries.len() != before
+    }
+
     fn insert(&mut self, name: &str, mode: u32, data: Vec<u8>) -> Result<()> {
         if self.find(name).is_some() {
             bail!("{name} is already in the ramdisk");

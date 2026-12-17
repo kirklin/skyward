@@ -115,12 +115,235 @@ fn readied(program: &Started, libraries: Option<&Path>, known: &HashMap<String, 
     if let Some(dir) = libraries {
         s.libraries.push(dir.to_string_lossy().into_owned());
     }
+    s.libraries = found_in(&s.path, s.libraries)?;
     let who = Credentials::of(&s, known)?;
     let given = Given::of(program, known)?;
     if who.uid != 0 && carries_capabilities(&s.path)? {
         bring_within_reach(&s)?;
     }
     Ok((s, who, given))
+}
+
+/// The recovery's own loader, which loads every program the recovery
+/// starts, and what has it say which libraries a program would load
+/// without running the program.
+const LOADER: &str = "/system/bin/linker64";
+const LOADER_LISTS: &str = "--list";
+
+/// The recovery's own folder of libraries, and the installed system's:
+/// the one a program of the phone's shares libraries with the system out
+/// of, and the one that holds the lowest of them, which have to be the
+/// recovery's own for its loader.
+const RECOVERY_LIBRARIES: &str = "/system/lib64";
+const SYSTEM_LIBRARIES: &str = "/mnt/system/system/lib64";
+const SYSTEM_LOWEST: &str = "/mnt/system/system/lib64/bootstrap";
+
+/// The tools a script of a partition's runs, beside the shell that runs
+/// the script: they load from the folders the shell was given.
+const SHELL: &str = "sh";
+const SHELL_TOOLS: [&str; 2] = ["toolbox", "toybox_vendor"];
+
+/// Where the recovery keeps the libraries a program built apart from it
+/// takes from the installed system ahead of all others: what such a
+/// program shares with the system registers through the system's copies
+/// of these, and the service directory takes calls from the copy of
+/// libbinder it was built with.
+const SHARED: &str = "/skyward/run/shared";
+const BINDER: [&str; 2] = ["libbinder.so", "libbinder_ndk.so"];
+
+/// The folders the program at `path` finds its libraries in, in the order
+/// they are looked in: `named` as they are where the program loads from
+/// them. A phone whose installed system was built apart from the one the
+/// recovery is made on has programs that do not: its vendor partition
+/// carries libraries of its own under the names of the recovery's, newer
+/// than those. Such a program has the system's copies of libbinder first,
+/// then its partition's folders, then the recovery's, where it loads from
+/// them so. The recovery's stay ahead of the rest of the installed
+/// system's: the lowest of them have to be the ones its loader was built
+/// with.
+pub fn found_in(path: &str, named: Vec<String>) -> Result<Vec<String>> {
+    let Some(apart) = apart(path, &named)? else { return Ok(named) };
+    skyward_sys::kmsg(&format!("{path} loads from its own partition's libraries before the recovery's: {}", apart.join(":")))?;
+    Ok(apart)
+}
+
+/// Whether the program at `path`, given the folders `named`, is one built
+/// apart from the system the recovery is made on.
+pub fn built_apart(path: &str, named: &[String]) -> Result<bool> {
+    Ok(apart(path, named)?.is_some())
+}
+
+/// The folders a program built apart from the recovery loads from, or
+/// none for a program that loads from `named` as they are. A program of
+/// the installed system's own runs on that system's loader and libraries
+/// alone, and keeps its folders.
+fn apart(path: &str, named: &[String]) -> Result<Option<Vec<String>>> {
+    if !matches!(path.split('/').nth(1), Some("vendor" | "odm")) {
+        return Ok(None);
+    }
+    let program = runs(Path::new(path))?;
+    let mut asking = vec![program.clone()];
+    if program.file_name().is_some_and(|name| name == SHELL) {
+        asking.extend(SHELL_TOOLS.iter().map(|tool| program.with_file_name(tool)).filter(|tool| tool.is_file()));
+    }
+    if loads(&asking, named)? {
+        return Ok(None);
+    }
+    let shared = Path::new(SHARED);
+    for library in BINDER {
+        let from = Path::new(SYSTEM_LIBRARIES).join(library);
+        if !from.is_file() {
+            return Ok(None);
+        }
+        let link = shared.join(library);
+        if fs::read_link(&link).ok().as_deref() == Some(from.as_path()) {
+            continue;
+        }
+        fs::create_dir_all(shared).with_context(|| format!("make {SHARED}"))?;
+        fs::set_permissions(shared, fs::Permissions::from_mode(0o755)).with_context(|| format!("open {SHARED} to every user"))?;
+        if link.symlink_metadata().is_ok() {
+            fs::remove_file(&link).with_context(|| format!("take away {}", link.display()))?;
+        }
+        std::os::unix::fs::symlink(&from, &link).with_context(|| format!("point {} at {}", link.display(), from.display()))?;
+    }
+    let recovery = |folder: &&String| folder.starts_with("/system/");
+    let system = |folder: &&String| *folder == SYSTEM_LIBRARIES || *folder == SYSTEM_LOWEST;
+    let mut apart = vec![SHARED.to_string()];
+    apart.extend(named.iter().filter(|f| !recovery(f) && !system(f)).cloned());
+    apart.extend(named.iter().filter(recovery).cloned());
+    if !apart.iter().any(|f| f == RECOVERY_LIBRARIES) {
+        apart.push(RECOVERY_LIBRARIES.to_string());
+    }
+    apart.push(SYSTEM_LIBRARIES.to_string());
+    apart.push(SYSTEM_LOWEST.to_string());
+    Ok(loads(&asking, &apart)?.then_some(apart))
+}
+
+/// Whether the programs started from here on see the installed system's
+/// device of the driver as the driver's first.
+static ON_SYSTEM_DEVICE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Where every program opens the driver, in the driver's own filesystem,
+/// and the top of the tree.
+const FIRST_DEVICE: &CStr = c"/dev/binderfs/binder";
+const SYSTEM_DEVICE: &CStr = c"/dev/binderfs/system";
+const ROOT: &CStr = c"/";
+
+/// Start the phone's own programs, from here on, where the installed
+/// system's service directory is the one they find.
+pub fn start_on_system_device() {
+    ON_SYSTEM_DEVICE.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Give the program about to run mounts of its own, in which the driver's
+/// first device is the installed system's, where the phone's programs are
+/// started so. Its mounts still follow the recovery's: a partition the
+/// recovery unmounts before an install is unmounted for the program too,
+/// and would otherwise stay in use through it. Only system calls: this
+/// runs between the fork and the exec, and before the program takes on
+/// the user it runs as.
+pub fn see_system_device() -> io::Result<()> {
+    if !ON_SYSTEM_DEVICE.load(std::sync::atomic::Ordering::Relaxed) {
+        return Ok(());
+    }
+    unsafe {
+        if libc::unshare(libc::CLONE_NEWNS) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if libc::mount(std::ptr::null(), ROOT.as_ptr(), std::ptr::null(), libc::MS_REC | libc::MS_SLAVE, std::ptr::null()) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if libc::mount(SYSTEM_DEVICE.as_ptr(), FIRST_DEVICE.as_ptr(), std::ptr::null(), libc::MS_BIND, std::ptr::null()) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
+/// Where a process's mounts are told apart from another's.
+const OWN_MOUNTS: &str = "/proc/self/ns/mnt";
+
+/// Take what is mounted at `points` off for every program that has mounts
+/// of its own, as the phone's programs have where they are started seeing
+/// the installed system's device. The kernel carries the recovery's own
+/// unmount over to them only where it finds the copy unused, and a copy
+/// left behind keeps the partition's device in use. Each is taken off as a
+/// partition still in use is: the files open on it stay until let go.
+pub fn let_go(points: &[PathBuf]) -> Result<()> {
+    let own = fs::read_link(OWN_MOUNTS).with_context(|| format!("read {OWN_MOUNTS}"))?;
+    let mut seen = BTreeSet::new();
+    let mut theirs = Vec::new();
+    for entry in fs::read_dir("/proc").context("read /proc")?.flatten() {
+        let mounts = entry.path().join("ns/mnt");
+        // A process gone since it was listed has nothing mounted.
+        let Ok(which) = fs::read_link(&mounts) else { continue };
+        if which != own && seen.insert(which) {
+            theirs.extend(fs::File::open(&mounts));
+        }
+    }
+    let points: Vec<CString> = points.iter().map(|p| CString::new(p.as_os_str().as_bytes())).collect::<Result<_, _>>().context("a mount point has a zero byte in its name")?;
+    for mounts in theirs {
+        let points = points.clone();
+        // Only a thread that shares where it stands in the tree with no
+        // other may move to other mounts, so one is made for each move.
+        thread::spawn(move || -> io::Result<()> {
+            unsafe {
+                if libc::unshare(libc::CLONE_FS) != 0 || libc::setns(mounts.as_raw_fd(), libc::CLONE_NEWNS) != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                for point in &points {
+                    // Not mounted there is as good as taken off.
+                    if libc::umount2(point.as_ptr(), libc::MNT_DETACH) != 0 {
+                        let error = io::Error::last_os_error();
+                        if !matches!(error.raw_os_error(), Some(libc::EINVAL) | Some(libc::ENOENT)) {
+                            return Err(error);
+                        }
+                    }
+                }
+            }
+            Ok(())
+        })
+        .join()
+        .expect("the thread does not panic")
+        .context("take the partitions off for a program with mounts of its own")?;
+    }
+    Ok(())
+}
+
+/// The program the kernel loads for the file at `path`: the file itself,
+/// or the one its first line names where it is a script.
+fn runs(path: &Path) -> Result<PathBuf> {
+    let file = fs::File::open(path).with_context(|| format!("open {}", path.display()))?;
+    let mut first = String::new();
+    // A program's first line is no text, and names nothing.
+    if io::BufRead::read_line(&mut io::BufReader::new(io::Read::take(file, 256)), &mut first).is_err() {
+        return Ok(path.to_path_buf());
+    }
+    Ok(match first.strip_prefix("#!").and_then(|line| line.split_whitespace().next()) {
+        Some(named) => PathBuf::from(named),
+        None => path.to_path_buf(),
+    })
+}
+
+/// Whether every one of `programs` finds all it asks of its libraries in
+/// `folders`, as the recovery's loader tells without running them.
+fn loads(programs: &[PathBuf], folders: &[String]) -> Result<bool> {
+    for program in programs {
+        let listed = Command::new(LOADER)
+            .arg(LOADER_LISTS)
+            .arg(program)
+            .env(LIBRARY_PATH, folders.join(":"))
+            .current_dir("/")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .with_context(|| format!("ask {LOADER} what {} loads", program.display()))?;
+        if !listed.success() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// The attribute the kernel keeps the capabilities of a file's own in.
@@ -479,6 +702,7 @@ fn command(s: &Service, who: &Credentials, given: &Given, handed: &[(String, Own
                     return Err(io::Error::last_os_error());
                 }
             }
+            see_system_device()?;
             who.take_on()
         })
     };

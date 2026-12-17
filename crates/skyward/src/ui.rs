@@ -1162,11 +1162,20 @@ fn set_slot(slot: skyward_vab::Slot) -> Result<skyward_vab::BootSlots, String> {
 /// What has to happen before an update writes over the installed system's
 /// partitions: the files the phone's own programs run from stay in memory,
 /// and the booted slot's partitions come off.
+/// Where the phone keeps what has to outlast its data partition.
+const METADATA: &str = "/metadata";
+
 fn detach(services: Vec<Service>) -> Detach {
     Box::new(move || {
         let slot = skyward_vab::current_slot()?.context("not an A/B phone")?;
         let mounted = skyward_vab::mounted_partitions(slot)?;
         let busy = services::pin(&services, &mounted)?;
+        // /metadata as well: update_engine mounts it for itself, which a
+        // copy of the recovery's own mount of it left with a program would
+        // refuse.
+        let mut points: Vec<PathBuf> = mounted.iter().map(|m| m.mount_point.clone()).collect();
+        points.push(PathBuf::from(METADATA));
+        services::let_go(&points)?;
         skyward_vab::release_partitions(slot, &busy)
     })
 }

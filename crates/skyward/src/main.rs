@@ -612,7 +612,20 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
     let mut told = registering.clone();
     told.extend(described.into_iter().filter(|name| !registering.contains(name)));
     if !told.is_empty() {
-        secure::publish_descriptions(&told)?;
+        // Programs built apart from the system the recovery is made on
+        // register only with the installed system's own directory.
+        let mut apart = false;
+        for program in programs() {
+            apart = apart || services::built_apart(&program.path, &program.libraries)?;
+        }
+        let system = match apart {
+            true => {
+                let sdk = props.get(SDK).with_context(|| format!("the installed system says no {SDK}"))?;
+                Some(sdk.parse().with_context(|| format!("the installed system's {SDK} is {sdk:?}"))?)
+            }
+            false => None,
+        };
+        secure::publish_descriptions(&told, system)?;
         skyward_sys::kmsg(&format!("the service directory is told of {} of the phone's own services", told.len()))?;
     }
     let libraries = secure::libraries()?;
@@ -748,6 +761,10 @@ fn mount_firmware(partition: &str) -> Result<()> {
     skyward_block::mount::bind(&at, shown)?;
     skyward_sys::kmsg(&format!("{partition} is mounted on {}, shown at {}", at.display(), shown.display()))
 }
+
+/// The version of Android a system was built as.
+#[cfg(target_os = "android")]
+const SDK: &str = "ro.build.version.sdk";
 
 /// What the phone's own secure services read to tell the secure world which
 /// build is running: the system's version and patch level, and the vendor

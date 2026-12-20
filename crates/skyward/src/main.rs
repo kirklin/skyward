@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 
 #[cfg(target_os = "android")]
 mod backup;
+#[cfg(any(target_os = "android", test))]
+mod charging;
 #[cfg(target_os = "android")]
 mod decrypt;
 #[cfg(target_os = "android")]
@@ -150,6 +152,26 @@ enum Cmd {
         /// Play the ticks of the screen going off instead of the click.
         #[arg(long)]
         ticks: bool,
+    },
+    /// Raise the current the charger takes from the port, which a recovery
+    /// leaves at the floor its driver starts from, and say what the supplies
+    /// read before and after it; or say what they hold now, writing nothing.
+    #[cfg(target_os = "android")]
+    Charge {
+        #[arg(long, default_value = "/skyward/device.toml")]
+        config: String,
+        /// The current to ask for, in µA, where the configuration's own is
+        /// not the one wanted.
+        #[arg(long, value_name = "UA")]
+        want: Option<u64>,
+        /// Only say what the supplies and the PMIC's own folder hold now,
+        /// writing nothing and mounting nothing.
+        #[arg(long, conflicts_with_all = ["want", "release"])]
+        report: bool,
+        /// Take back a vote made through the PMIC's own folder, which the
+        /// driver holds the input current at until it is taken back.
+        #[arg(long, conflicts_with = "want")]
+        release: bool,
     },
     /// Save what the panel shows, as raw RGBA files cap-000.rgba onwards.
     #[cfg(target_os = "android")]
@@ -317,6 +339,24 @@ fn main() -> Result<()> {
         Cmd::Haptic { config, position, ticks } => {
             let haptics = DeviceConfig::load(&config)?.haptics.context("the configuration describes no vibration motor")?;
             haptics::probe(&haptics, position, ticks)
+        }
+        #[cfg(target_os = "android")]
+        Cmd::Charge { config, want, report, release } => {
+            // Neither of these reads the configuration: a phone whose charger
+            // is to be looked at or let go of needs nothing of its own said.
+            if report {
+                return charging::report();
+            }
+            if release {
+                println!("{}", charging::release()?);
+                return Ok(());
+            }
+            let want = match want.or(DeviceConfig::load(&config)?.charging.map(|c| c.input_current_limit)) {
+                Some(want) => want,
+                None => return Err(anyhow!("the configuration names no current to raise; say --want <µA>")),
+            };
+            println!("{}", charging::raise_and_report(want)?);
+            Ok(())
         }
         #[cfg(target_os = "android")]
         Cmd::Capture { out, count, interval, card } => {
@@ -533,7 +573,9 @@ fn load_modules(cfg: &DeviceConfig, names: &[String]) -> Result<Vec<PathBuf>> {
 /// names, only those this phone's build of the hardware runs are started.
 /// The programs that use the phone's keys come after them, as `found`
 /// among the phone's partitions: where what the partitions say could not
-/// be made out, the phone's devices are up before that is said.
+/// be made out, the phone's devices are up before that is said. The current
+/// the charger takes from the port is raised at the end of it, since no
+/// program of a recovery raises it.
 #[cfg(target_os = "android")]
 fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Found>) -> Result<()> {
     let nodes = skyward_sys::ueventd::apply()?;
@@ -620,6 +662,12 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
         skyward_sys::kmsg(&format!("for the phone's keys: {}", line.replace("\n  ", ", ")))?;
     }
     keys::start(&steps, &module_folders(cfg)?)?;
+    // The charger's driver keeps the current the port gives at the floor it
+    // starts from, and the programs Android raises it with run in no
+    // recovery: without this the phone charges at a quarter of an ampere.
+    // The recovery works on whatever current it is given, so the raise is
+    // said to the kernel log and never holds up the rest.
+    charging::start(cfg.charging.as_ref());
     agree_on_the_notes_key(&registering)
 }
 

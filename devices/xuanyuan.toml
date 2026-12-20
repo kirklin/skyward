@@ -84,6 +84,18 @@ version = "OS3.0.314.0.WOACNXM"
 package = "https://bkt-sgp-miui-ota-update-alisgp.oss-ap-southeast-1.aliyuncs.com/OS3.0.314.0.WOACNXM/xuanyuan-ota_full-OS3.0.314.0.WOACNXM-user-16.0-9f74d1725b.zip"
 recovery = "f7f4680978a8a1fc41b68165851e370e60d779cbece96f1a41b7fff322e90a4b"
 
+# What the charger takes from the port, which a recovery leaves where its
+# driver starts it: the 100 mA of a standard downstream port, since Android
+# raises it from its health service and the phone maker's own charging
+# programs, neither of which a recovery runs. The charger's whole stack is
+# loaded here and reports itself charging while the phone takes in a quarter
+# of an ampere and its charge counts down; it is the limit that is low, not
+# the driver that is missing. 900 mA is what a port of the phone's own
+# charger offers, and what its own init votes through the PMIC's folder while
+# its system is up; it is not yet tried on this phone.
+[charging]
+input_current_limit = 900000
+
 # qcom-hv-haptics (qcom,hv-haptics in its dtbo), whose driver says the
 # motor's resonant frequency as the 17 Ultra's does; the click is made from
 # samples at that frequency, and the strengths are the 17 Ultra's. Neither

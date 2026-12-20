@@ -322,6 +322,10 @@ impl App {
                 self.state.screen_off = k;
                 self.refresh();
             }
+            Action::Panel(cover) => {
+                self.state.cover = cover;
+                self.refresh();
+            }
             Action::TimeZone(k) => {
                 self.state.time_zone = k;
                 self.state.follow_system_zone = false;

@@ -171,12 +171,15 @@ pub struct Inputs {
     seen: HashSet<PathBuf>,
     /// What the touchscreen is told each time its panel is taken in.
     touch_writes: Vec<Write>,
+    /// The name of the touchscreen to follow; empty for the first direct
+    /// multitouch device found.
+    touch: String,
     w: f32,
     h: f32,
 }
 
 impl Inputs {
-    pub fn open(w: u32, h: u32, touch_writes: Vec<Write>) -> Result<Self> {
+    pub fn open(w: u32, h: u32, touch_writes: Vec<Write>, touch: &str) -> Result<Self> {
         let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
         if fd < 0 {
             return Err(io::Error::last_os_error()).context("create inotify instance");
@@ -197,6 +200,7 @@ impl Inputs {
             buttons: Vec::new(),
             seen: HashSet::new(),
             touch_writes,
+            touch: touch.to_string(),
             w: w as f32,
             h: h as f32,
         };
@@ -222,7 +226,8 @@ impl Inputs {
                 .is_some_and(|a| a.contains(AbsoluteAxisCode::ABS_MT_POSITION_X) && a.contains(AbsoluteAxisCode::ABS_MT_POSITION_Y));
             let keys = dev.supported_keys().is_some_and(|k| KEYS.iter().any(|c| k.contains(*c)));
             eprintln!("input {}: {:?} direct={direct} multitouch={mt} keys={keys}", path.display(), dev.name().unwrap_or("?"));
-            if direct && mt && self.panel.is_none() {
+            let named = self.touch.is_empty() || dev.name() == Some(self.touch.as_str());
+            if direct && mt && named && self.panel.is_none() {
                 self.wakeful.add(dev.as_raw_fd())?;
                 self.panel = Some(Panel::new(path, dev)?);
                 for w in &self.touch_writes {
@@ -260,6 +265,28 @@ impl Inputs {
     /// Whether a touch panel has come up.
     pub fn has_panel(&self) -> bool {
         self.panel.is_some()
+    }
+
+    /// Follow another touchscreen at the new picture size, when switching
+    /// between a folding phone's inner and cover panels: lift every finger
+    /// on the old one, drop it, and pick the named device up again.
+    pub fn follow(&mut self, w: u32, h: u32, touch: &str) -> Result<()> {
+        if let Some(panel) = &self.panel {
+            eprintln!("touch {:?}: dropped for display switch", panel.dev.name().unwrap_or("?"));
+        }
+        self.panel = None;
+        self.seen.clear();
+        for (path, _) in &self.buttons {
+            self.seen.insert(path.clone());
+        }
+        self.touch = touch.to_string();
+        self.w = w as f32;
+        self.h = h as f32;
+        self.scan()?;
+        if self.panel.is_none() {
+            eprintln!("no touch panel named {touch:?} yet; waiting for one to appear under /dev/input");
+        }
+        Ok(())
     }
 
     /// Readable while a device has something queued, or /dev/input changed.

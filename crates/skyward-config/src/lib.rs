@@ -323,6 +323,30 @@ pub struct Display {
     /// sliding over another rounds its leading corners to it.
     #[serde(default)]
     pub corner_radius: u32,
+    /// How far the panel's framebuffer is turned clockwise from the panels'
+    /// own way up: 0, 90, 180 or 270.
+    #[serde(default)]
+    pub rotation: u32,
+    /// The pixels the display mode is set to, where the panel is driven at
+    /// a mode whose shape differs from [`Display::width`] and
+    /// [`Display::height`], as an inner folding panel is driven turned on
+    /// its side.
+    #[serde(default)]
+    pub mode_width: Option<u32>,
+    #[serde(default)]
+    pub mode_height: Option<u32>,
+    /// The name of the touchscreen to use, where the phone has more than
+    /// one panel with a touchscreen of its own.
+    #[serde(default)]
+    pub touch: String,
+    /// The name of the backlight node to drive, where the phone has more
+    /// than one panel.
+    #[serde(default)]
+    pub backlight: String,
+    /// The display the phone shows at start with the cover shut, on a
+    /// folding phone that has one.
+    #[serde(default)]
+    pub folded: Option<Box<Display>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

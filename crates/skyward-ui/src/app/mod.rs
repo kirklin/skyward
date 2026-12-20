@@ -304,6 +304,8 @@ pub enum Action {
     Dismiss,
     /// Keep the screen on for this choice in [`SCREEN_OFF`].
     ScreenOff(usize),
+    /// Show the cover screen, or the inner one.
+    Panel(bool),
     /// Keep the time zone at this place in [`TIME_ZONES`].
     TimeZone(usize),
     /// Speak this language.
@@ -1574,6 +1576,71 @@ impl App {
         }
         self.settle_page();
         self.refresh();
+    }
+
+    /// Refit the page layout to a different panel: its pixel size, density
+/// and corner radius change, and every cached frame, scroll gesture and
+/// title is dropped so the next frame is laid out for the new panel.
+    pub fn fit(&mut self, w: u32, h: u32, px_per_dp: f32, corners: f32) {
+        self.w = w;
+        self.h = h;
+        self.px_per_dp = px_per_dp;
+        self.corners = corners;
+        let want_split = crate::theme::is_split(w, h, px_per_dp);
+        if want_split != self.split.is_some() {
+            self.split = want_split.then(|| split::Split::new(w, h, px_per_dp));
+            if !want_split && self.stack.first().is_some_and(|s| s.0 == Screen::Home) {
+                self.stack.truncate(1);
+            }
+        }
+        self.frame = None;
+        self.spots = None;
+        self.button = None;
+        self.chord = None;
+        self.seek = None;
+        self.knob = None;
+        self.adjusting = false;
+        self.height = 0.0;
+        self.drawn.clear();
+        self.spare.clear();
+        self.titles = None;
+        self.search_words = None;
+        self.chip = None;
+        self.button_chip = None;
+        self.text_cell = 0.0;
+        self.last_tap = None;
+        self.leaving_saved = false;
+        self.dither = None;
+        self.pattern_wipe = None;
+        self.drag = Drag::Idle;
+        self.field = None;
+        self.finger = None;
+        self.key_holds.clear();
+        self.tracker = Tracker::default();
+        self.fling = None;
+        self.glide = None;
+        self.pull = 0.0;
+        self.bounce = None;
+        self.cue = None;
+        self.title = title_fade(false);
+        self.bar = bar_fade(false);
+        self.snap = false;
+        self.bring = None;
+        self.glow = None;
+        self.charging = None;
+        self.charge_art = None;
+        self.charge_canvas = None;
+        self.blink = None;
+        self.morph = None;
+        self.row_press = None;
+        self.row_art = None;
+        self.shown = None;
+        self.turn = None;
+        self.layer = None;
+        self.stale.clear();
+        self.cols = 0;
+        self.backdrop = None;
+        self.dirty = true;
     }
 
     /// The screen's corners are rounded to `radius` pixels: so are the

@@ -542,7 +542,7 @@ pub mod kms {
                 }
             }
             for info in &panels {
-                eprintln!("panel {} {:?} {} modes", info.interface(), panel_node_name(info), info.modes().len());
+                eprintln!("panel {} {:?} modes", panel_node_name(info), info.modes().len());
             }
             let index = panel_name
                 .and_then(|name| panels.iter().position(|p| panel_node_name(p) == name))

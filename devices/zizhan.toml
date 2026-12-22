@@ -1,0 +1,79 @@
+[device]
+codename = "zizhan"
+brand = "Xiaomi"
+model = "Xiaomi MIX Fold 2"
+ab = true
+soc = { hans = "第一代骁龙®8+移动平台", hant = "Snapdragon® 8+ Gen 1 行動平台", en = "Snapdragon® 8+ Gen 1 Mobile Platform" }
+os_version_prop = "ro.mi.os.version.incremental"
+
+[display]
+# The outer panel the phone is driven at: 1080x2520, 440 dpi, as the
+# system reports it. The inner foldable panel is 1914x2160 and is left
+# alone here.
+width = 1080
+height = 2520
+density = 440
+
+[modules]
+sources = ["vendor_boot", "vendor_dlkm", "vendor", "system_dlkm"]
+# The touchscreen: FocalTech's controller over SPI behind Xiaomi's touch
+# layer; fts_touch_spi_pri is the one this phone's modules.load lists for
+# the panel the phone is driven at.
+load = ["xiaomi_touch", "focaltech_fts", "fts_touch_spi_pri"]
+
+# As on the 17 Ultra and the 14, no init script of the phone's starts
+# touch_report: the touch feature service turns the controller's raw frames
+# into touches with a library in /odm, and a recovery runs none of it. Told
+# through Xiaomi's touch layer, the driver has the controller report
+# positions itself.
+[touch]
+writes = [{ path = "/sys/class/touch/touch_dev/enable_touch_raw", value = "0" }]
+
+# What the phone's own init runs once the system has finished starting, in
+# the vendor partition's kernel post-boot script: hands the CPU clusters to
+# WALT, lets idle CPUs power down and sets how the memory bus scales.
+[[service]]
+path = "/vendor/bin/sh"
+args = ["/vendor/bin/init.kernel.post_boot.sh"]
+libraries = ["/system/lib64", "/vendor/lib64"]
+oneshot = true
+user = "root"
+groups = ["root", "system", "wakelock", "graphics"]
+
+# WLAN: qca6490 (FastConnect 6900), driven by qca_cld3_qca6490, the WLAN
+# module the phone's own modules.load lists for it. Its cfg80211 asks for
+# rfkill, one of the kernel's own modules in system_dlkm. The settings and
+# the MAC address are given to the loader again out of the vendor
+# partition's firmware folder and the persist partition's link to it.
+[wlan]
+modules = ["rfkill", "qca_cld3_qca6490"]
+writes = [{ path = "/sys/kernel/cnss/fs_ready", value = "1" }]
+firmware = [
+    { name = "wlan/qca_cld/qca6490/WCNSS_qcom_cfg.ini", path = "/vendor/etc/wifi/qca6490/WCNSS_qcom_cfg.ini" },
+    { name = "wlan/qca_cld/qca6490/wlan_mac.bin", partition = "persist", path = "qca6490/wlan_mac.bin" },
+]
+interface = "wlan0"
+supplicant = "/vendor/bin/hw/wpa_supplicant"
+libraries = ["/system/lib64", "/vendor/lib64"]
+service = "android.hardware.wifi.supplicant.ISupplicant/default"
+probe = "http://connect.rom.miui.com/generate_204"
+
+# The update server the stock updater of the Chinese system asks.
+[update]
+server = "https://update.miui.com/updates/miotaV3.php"
+
+# The stock build the recovery is made on: the Chinese system's
+# OS3.0.9.0 (Android 15), whose full update package on the phone maker's own
+# download server holds the recovery partition the recovery is built on top
+# of.
+[stock]
+version = "OS3.0.9.0.VLRCNXM"
+package = "https://bkt-sgp-miui-ota-update-alisgp.oss-ap-southeast-1.aliyuncs.com/OS3.0.9.0.VLRCNXM/zizhan-ota_full-OS3.0.9.0.VLRCNXM-user-15.0-30ba6b19a5.zip"
+recovery = "532167c521e97540322c3daeafecb4d4e0c461f02e2bc862eac6b7ff331e64a0"
+
+# qcom-hv-haptics (qcom,hv-haptics in its dtbo), whose driver says the
+# motor's resonant frequency; the click is made from samples at that
+# frequency. The strengths are those of the other phones with this motor.
+[haptics]
+resonance = "/sys/class/qcom-haptics/lra_frequency_hz"
+strength = { lightest = 0.25, strongest = 0.75 }

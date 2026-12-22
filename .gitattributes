@@ -1,0 +1,3 @@
+resources/firmware/** -text
+*.ubin binary
+*.ftb binary

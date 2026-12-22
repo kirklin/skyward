@@ -68,6 +68,12 @@ enum Cmd {
         /// The monospaced typeface's licence, which goes with it.
         #[arg(long)]
         mono_license: PathBuf,
+        /// A folder of the firmware the phone's drivers ask the kernel's
+        /// loader for by name, taken for this phone alone: each file is put
+        /// where the loader looks first, for a driver whose firmware the
+        /// partitions a recovery can read do not hold.
+        #[arg(long)]
+        firmware_dir: Option<PathBuf>,
         #[arg(long)]
         out: PathBuf,
     },
@@ -125,7 +131,7 @@ fn main() -> Result<()> {
             img.kernel = BootImage::read(&kernel)?.kernel;
             write(&out, &img, &img.to_bytes()?)
         }
-        Cmd::Recovery { stock, binary, system_init, config, font, mono, mono_license, out } => {
+        Cmd::Recovery { stock, binary, system_init, config, font, mono, mono_license, firmware_dir, out } => {
             let size = partition_size(&stock)?;
             let mut img = BootImage::read(&stock)?;
             let mut rd = Ramdisk::decode(&img.ramdisk)?;
@@ -135,7 +141,16 @@ fn main() -> Result<()> {
                 anyhow::bail!("{} holds {}, which is not a stock recovery", stock.display(), e.name);
             }
             let read = |p: &PathBuf| std::fs::read(p).with_context(|| format!("read {}", p.display()));
-            skyward_config::DeviceConfig::load(&config)?;
+            let described = skyward_config::DeviceConfig::load(&config)?;
+            // A phone whose firmware no partition a recovery can read holds
+            // keeps it with the workspace, at resources/firmware/<codename>.
+            let firmware = match firmware_dir {
+                Some(dir) => Some(dir).filter(|dir| dir.is_dir()),
+                None => {
+                    let kept = Path::new("resources/firmware").join(&described.device.codename);
+                    kept.is_dir().then_some(kept)
+                }
+            };
             rd.replace(paths::RECOVERY, read(&binary)?)?;
             // Install scripts look for the commands a stock recovery lacks
             // among its programs, and its unzip there too, a link to ziptool
@@ -155,6 +170,18 @@ fn main() -> Result<()> {
                 rd.add(paths::TASK_PROFILES, 0o644, TASK_PROFILES.to_vec())?;
             }
             rd.add(paths::MTP_RC, 0o644, MTP_RC.to_vec())?;
+            // The loader asks the folders of the recovery's own root before
+            // the partitions, so firmware kept here is found even where the
+            // partition the phone keeps it on cannot be read from a recovery.
+            if let Some(dir) = &firmware {
+                for entry in std::fs::read_dir(dir).with_context(|| format!("read {}", dir.display()))? {
+                    let entry = entry.with_context(|| format!("read {}", dir.display()))?;
+                    let path = entry.path();
+                    let name = entry.file_name();
+                    let name = name.to_str().with_context(|| format!("{} is not a name of text", path.display()))?;
+                    rd.add(&format!("{}/{name}", paths::FIRMWARE_FOLDER), 0o644, read(&path)?)?;
+                }
+            }
             // On an unlocked device adbd keeps root when ro.secure is 0 and
             // lets any computer in without authorization when ro.adb.secure is
             // 0; init lets a later line of a property file override an earlier

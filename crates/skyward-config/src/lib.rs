@@ -34,6 +34,9 @@ pub mod ramdisk {
     pub const TASK_PROFILES: &str = "system/etc/task_profiles.json";
     /// The init rules that set up file transfer's USB function.
     pub const MTP_RC: &str = "system/etc/init/skyward-mtp.rc";
+    /// The folder the kernel's firmware loader reads first, which the
+    /// packer puts the firmware a device's drivers ask for into.
+    pub const FIRMWARE_FOLDER: &str = "system/etc/firmware";
 
     /// Whether the running root is Skyward's recovery ramdisk.
     pub fn in_recovery() -> bool {

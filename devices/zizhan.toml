@@ -14,19 +14,13 @@ width = 1080
 height = 2520
 density = 440
 
-# The modem partition holds the firmware images of the phone's processors
-# and radios in its image folder, and with them the touchscreen's: the
-# controller on the outer panel is given st_fts_l18.ubin from there as its
-# driver probes, and without the partition mounted where the loader looks
-# the probe fails and the panels are worked with the keys alone.
-[firmware]
-partition = "modem"
-
 [modules]
 sources = ["vendor_boot", "vendor_dlkm", "vendor", "system_dlkm"]
 # The touchscreen: FocalTech's controller over SPI behind Xiaomi's touch
 # layer; fts_touch_spi_pri is the one this phone's modules.load lists for
-# the panel the phone is driven at.
+# the panel the phone is driven at. It is handed st_fts_l18.ubin as it
+# probes, which the vendor partition a recovery reads does not hold, so the
+# file travels in the image, from resources/firmware/zizhan.
 load = ["xiaomi_touch", "focaltech_fts", "fts_touch_spi_pri"]
 
 # As on the 17 Ultra and the 14, the phone's touch is turned from raw frames

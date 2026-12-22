@@ -14,6 +14,14 @@ width = 1080
 height = 2520
 density = 440
 
+# The modem partition holds the firmware images of the phone's processors
+# and radios in its image folder, and with them the touchscreen's: the
+# controller on the outer panel is given st_fts_l18.ubin from there as its
+# driver probes, and without the partition mounted where the loader looks
+# the probe fails and the panels are worked with the keys alone.
+[firmware]
+partition = "modem"
+
 [modules]
 sources = ["vendor_boot", "vendor_dlkm", "vendor", "system_dlkm"]
 # The touchscreen: FocalTech's controller over SPI behind Xiaomi's touch

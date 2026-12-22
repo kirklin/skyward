@@ -93,16 +93,21 @@ struct Backlight {
 }
 
 impl Backlight {
-    fn open() -> Result<Self> {
+    fn open(panel: usize) -> Result<Self> {
         let mut dirs: Vec<PathBuf> = fs::read_dir("/sys/class/backlight")
             .context("read /sys/class/backlight")?
             .map(|e| e.map(|e| e.path()))
             .collect::<std::io::Result<_>>()?;
         dirs.sort();
-        // Qualcomm panels expose panel0-backlight; take it when present.
+        // Qualcomm panels expose panel0-backlight and panel1-backlight, one
+        // for each built-in panel, in the order the display driver lists them;
+        // the light of the panel the pages are on is the one to take. A phone
+        // with a single panel names it panel0-backlight.
+        let named = format!("panel{panel}-backlight");
         let dir = dirs
             .iter()
-            .find(|d| d.file_name().is_some_and(|n| n == "panel0-backlight"))
+            .find(|d| d.file_name().and_then(|n| n.to_str()) == Some(named.as_str()))
+            .or_else(|| dirs.iter().find(|d| d.file_name().is_some_and(|n| n == "panel0-backlight")))
             .or(dirs.first())
             .ok_or_else(|| anyhow!("no backlight device"))?
             .clone();
@@ -113,7 +118,12 @@ impl Backlight {
                 .parse()
                 .with_context(|| format!("parse {name}"))
         };
-        let top = normal_max(read("max_brightness")?)?;
+        let max = read("max_brightness")?;
+        // A panel whose node in the device tree gives no normal maximum — the
+        // MIX Fold 2's panels among them — lights at the whole of the
+        // backlight's range instead of the part of it the stock system keeps
+        // for the slider.
+        let top = normal_max(max).unwrap_or(max);
         let level = read("brightness")?;
         Ok(Backlight { path: dir.join("brightness"), top, level })
     }
@@ -1425,7 +1435,7 @@ impl<'a> Pages<'a> {
             skyward_info::DeviceInfo::of_config(cfg, battery)
         });
         let fonts = Fonts::load(font, 0, mono)?;
-        let mut surface = KmsSurface::open("/dev/dri/card0")?;
+        let mut surface = KmsSurface::open("/dev/dri/card0", Some((cfg.display.width, cfg.display.height)))?;
         let (w, h) = surface.size();
         // A touch controller that follows the panel wakes as the panel goes
         // from rest to running, and at no other time. The recovery service
@@ -1450,7 +1460,7 @@ impl<'a> Pages<'a> {
                 None
             }
         };
-        let backlight = match Backlight::open() {
+        let backlight = match Backlight::open(surface.panel()) {
             Ok(backlight) => Some(backlight),
             Err(e) => {
                 skyward_sys::kmsg(&format!("the backlight did not open, and the panel stays as bright as it is: {e:#}"))?;

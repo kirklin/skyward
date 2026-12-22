@@ -503,6 +503,9 @@ pub mod kms {
         /// display driver has one, and the switch's values for running and
         /// for resting.
         conn: connector::Handle,
+        /// The panel's place among the phone's connected built-in panels, as
+        /// the display driver lists them.
+        panel: usize,
         lp: Option<(property::Handle, u64, u64)>,
         power: Power,
         /// The display came on again in the panel's preferred mode, and the
@@ -515,19 +518,31 @@ pub mod kms {
     }
 
     impl KmsSurface {
-        pub fn open(path: &str) -> Result<Self> {
+        pub fn open(path: &str, panel_size: Option<(u32, u32)>) -> Result<Self> {
             let card = open_card(path)?;
             let res = card.resource_handles().context("read KMS resources")?;
 
-            let mut panel = None;
+            // A phone may have two built-in panels, as a foldable has an outer
+            // screen and an inner one; both answer connected, and the display
+            // driver lists them in an order of its own. The one whose mode is
+            // the size the device description gives is the one the pages are
+            // drawn on, and the first connected panel stands in for a phone
+            // that gives no such size.
+            let mut panels = Vec::new();
             for &h in res.connectors() {
                 let info = card.get_connector(h, true).context("read connector")?;
                 if is_panel(info.interface()) && info.state() == connector::State::Connected {
-                    panel = Some(info);
-                    break;
+                    panels.push(info);
                 }
             }
-            let conn = panel.ok_or_else(|| anyhow!("no connected built-in panel"))?;
+            let index = match panel_size {
+                Some((w, h)) => panels
+                    .iter()
+                    .position(|p| p.modes().iter().any(|m| m.size() == (w as u16, h as u16)))
+                    .unwrap_or(0),
+                None => 0,
+            };
+            let conn = panels.into_iter().nth(index).ok_or_else(|| anyhow!("no connected built-in panel"))?;
             let preferred = conn
                 .modes()
                 .iter()
@@ -741,6 +756,7 @@ pub mod kms {
                 fastest,
                 spr,
                 conn,
+                panel: index,
                 lp,
                 power: Power::On,
                 slow: false,
@@ -755,6 +771,12 @@ pub mod kms {
 
         pub fn describe(&self) -> &str {
             &self.summary
+        }
+
+        /// Which of the phone's built-in panels the pages are on, as the
+        /// connected panels are counted.
+        pub fn panel(&self) -> usize {
+            self.panel
         }
 
         pub fn is_on(&self) -> bool {

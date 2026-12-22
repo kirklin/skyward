@@ -1288,6 +1288,7 @@ struct Pages<'a> {
     /// The frame last drawn.
     screen: Canvas,
     inputs: Inputs,
+    touch_resume: Option<Instant>,
     started: Instant,
     /// Whether the wait for a touch panel to come up is over.
     touch_known: bool,
@@ -1606,6 +1607,7 @@ impl<'a> Pages<'a> {
             surface,
             screen,
             inputs,
+            touch_resume: None,
             started,
             touch_known: false,
             control,
@@ -1966,8 +1968,18 @@ impl<'a> Pages<'a> {
                 }
                 shown = true;
             }
+            if self.blanked {
+                self.touch_resume = self.cfg.touch.resume_delay_ms.map(|ms| Instant::now() + Duration::from_millis(ms.into()));
+            }
             self.blanked = false;
+            if self.touch_resume.is_some_and(|at| Instant::now() >= at) {
+                self.touch_resume = None;
+                if self.inputs.has_panel() && let Err(e) = self.inputs.configure_touch() {
+                    let _ = skyward_sys::kmsg(&format!("restore touchscreen after wake: {e:#}"));
+                }
+            }
         } else if !self.blanked {
+            self.touch_resume = None;
             // Black out the panel's frame memory before the backlight goes
             // to 0 and the display off, so an OLED that floors the backlight
             // above zero rather than cutting it shows nothing as it goes off.
@@ -2018,7 +2030,8 @@ impl<'a> Pages<'a> {
         let until_due = self.app.deadline(now).map(|d| d.saturating_sub(now) as i32);
         // A resting panel turns off once its rest is over.
         let rest_left = self.rested_at.map(|at| REST.saturating_sub(at.elapsed()).as_millis() as i32);
-        let timeout = if ahead { 0 } else { until_due.into_iter().chain(rest_left).min().map_or(1000, |t| t.clamp(floor, 1000)) };
+        let touch_left = self.touch_resume.map(|at| at.saturating_duration_since(Instant::now()).as_millis() as i32);
+        let timeout = if ahead { 0 } else { until_due.into_iter().chain(rest_left).chain(touch_left).min().map_or(1000, |t| t.clamp(floor, 1000)) };
         sleeper.allow(self.may_sleep()?);
         let mut fds = vec![self.inputs.fd(), uevents.fd(), sleeper.fd()];
         if let Some(i) = &self.installer {

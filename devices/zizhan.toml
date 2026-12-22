@@ -13,22 +13,33 @@ os_version_prop = "ro.mi.os.version.incremental"
 width = 1080
 height = 2520
 density = 440
+# Both of the phone's DSI connectors answer connected with the phone closed,
+# and the display driver lists the inner panel first; the outer screen is the
+# second connector, whose light is the second backlight. Its node in the
+# device tree names no normal maximum, so the brightest the stock system goes
+# is given: 4095 of the backlight's own 4095.
+connector = "DSI-2"
+backlight = "panel1-backlight"
+brightness_max = 4095
 
 [modules]
 sources = ["vendor_boot", "vendor_dlkm", "vendor", "system_dlkm"]
-# The touchscreen: FocalTech's controller over SPI behind Xiaomi's touch
-# layer; fts_touch_spi_pri is the one this phone's modules.load lists for
-# the panel the phone is driven at. It is handed st_fts_l18.ubin as it
-# probes, which the vendor partition a recovery reads does not hold, so the
-# file travels in the image, from resources/firmware/zizhan.
-load = ["xiaomi_touch", "focaltech_fts", "fts_touch_spi_pri"]
+# The touchscreen: FocalTech's controllers over SPI behind Xiaomi's touch
+# layer, one behind each of the two panels — fts_touch_spi_pri for the inner
+# one, fts_touch_spi_sec for the outer. Both are loaded so the outer screen's
+# controller answers; they are handed st_fts_l18.ubin and st_fts_l18_sec.ftb
+# as they probe, which the vendor partition a recovery reads does not hold,
+# so the files travel in the image, from resources/firmware/zizhan.
+load = ["xiaomi_touch", "focaltech_fts", "fts_touch_spi_pri", "fts_touch_spi_sec"]
 
 # As on the 17 Ultra and the 14, the phone's touch is turned from raw frames
 # by the touch feature service with a library in /odm, which a recovery
 # never runs; told through Xiaomi's touch layer, the driver has the
 # controller report positions itself. The 14's is the only one this has
-# been tried on, and not yet on this phone's controller.
+# been tried on, and not yet on this phone's controller. The controller is
+# the outer screen's; the outer screen is what the pages are drawn on.
 [touch]
+name = "fts-sec"
 writes = [{ path = "/sys/class/touch/touch_dev/enable_touch_raw", value = "0" }]
 
 # What the phone's own init runs once the system has finished starting, in

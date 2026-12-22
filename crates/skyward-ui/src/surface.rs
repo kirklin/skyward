@@ -327,6 +327,12 @@ pub mod kms {
         matches!(interface, connector::Interface::DSI | connector::Interface::EmbeddedDisplayPort | connector::Interface::LVDS)
     }
 
+    /// A connected panel's node in the display driver's folder, as the device
+    /// description names it: `DSI-2` for the second of the two DSI connectors.
+    fn panel_node_name(info: &connector::Info) -> String {
+        format!("{:?}-{}", info.interface(), info.interface_id())
+    }
+
     /// Commit without blocking and wait for the flip event, so a commit the
     /// display never completes surfaces as an error instead of an endless
     /// wait.
@@ -518,16 +524,16 @@ pub mod kms {
     }
 
     impl KmsSurface {
-        pub fn open(path: &str, panel_size: Option<(u32, u32)>) -> Result<Self> {
+        pub fn open(path: &str, panel_name: Option<&str>, panel_size: Option<(u32, u32)>) -> Result<Self> {
             let card = open_card(path)?;
             let res = card.resource_handles().context("read KMS resources")?;
 
             // A phone may have two built-in panels, as a foldable has an outer
             // screen and an inner one; both answer connected, and the display
-            // driver lists them in an order of its own. The one whose mode is
-            // the size the device description gives is the one the pages are
-            // drawn on, and the first connected panel stands in for a phone
-            // that gives no such size.
+            // driver lists them in an order of its own. The one the device
+            // description names is the one the pages are drawn on, then the one
+            // whose mode is the size it gives, and the first connected panel
+            // stands in for a phone that gives neither.
             let mut panels = Vec::new();
             for &h in res.connectors() {
                 let info = card.get_connector(h, true).context("read connector")?;
@@ -535,13 +541,16 @@ pub mod kms {
                     panels.push(info);
                 }
             }
-            let index = match panel_size {
-                Some((w, h)) => panels
-                    .iter()
-                    .position(|p| p.modes().iter().any(|m| m.size() == (w as u16, h as u16)))
-                    .unwrap_or(0),
-                None => 0,
-            };
+            for info in &panels {
+                eprintln!("panel {} {:?} {} modes", info.interface(), panel_node_name(info), info.modes().len());
+            }
+            let index = panel_name
+                .and_then(|name| panels.iter().position(|p| panel_node_name(p) == name))
+                .or_else(|| match panel_size {
+                    Some((w, h)) => panels.iter().position(|p| p.modes().iter().any(|m| m.size() == (w as u16, h as u16))),
+                    None => None,
+                })
+                .unwrap_or(0);
             let conn = panels.into_iter().nth(index).ok_or_else(|| anyhow!("no connected built-in panel"))?;
             let preferred = conn
                 .modes()

@@ -21,11 +21,11 @@ sources = ["vendor_boot", "vendor_dlkm", "vendor", "system_dlkm"]
 # the panel the phone is driven at.
 load = ["xiaomi_touch", "focaltech_fts", "fts_touch_spi_pri"]
 
-# As on the 17 Ultra and the 14, no init script of the phone's starts
-# touch_report: the touch feature service turns the controller's raw frames
-# into touches with a library in /odm, and a recovery runs none of it. Told
-# through Xiaomi's touch layer, the driver has the controller report
-# positions itself.
+# As on the 17 Ultra and the 14, the phone's touch is turned from raw frames
+# by the touch feature service with a library in /odm, which a recovery
+# never runs; told through Xiaomi's touch layer, the driver has the
+# controller report positions itself. The 14's is the only one this has
+# been tried on, and not yet on this phone's controller.
 [touch]
 writes = [{ path = "/sys/class/touch/touch_dev/enable_touch_raw", value = "0" }]
 

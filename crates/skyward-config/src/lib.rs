@@ -61,6 +61,10 @@ pub struct DeviceConfig {
     /// The vibration motor's click, on phones that have one.
     #[serde(default)]
     pub haptics: Option<Haptics>,
+    /// The current the charger takes in, on phones whose recovery leaves it
+    /// at the port's floor.
+    #[serde(default)]
+    pub charging: Option<Charging>,
     /// The recovery's own logd, on phones whose recovery leaves out
     /// libraries it needs.
     #[serde(default)]
@@ -241,6 +245,17 @@ pub struct Haptics {
     /// magnitude between none and the full one it is given.
     #[serde(default)]
     pub scale_samples: bool,
+}
+
+/// The current the charger is to take from the port, which a recovery leaves
+/// at the floor its driver starts from: Android raises it from its health
+/// service and the phone maker's own charging programs, and a recovery runs
+/// none of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct Charging {
+    /// What the charger may take, in µA: 900000 is the 900 mA a port of the
+    /// phone's own charger offers.
+    pub input_current_limit: u64,
 }
 
 /// How strongly the click plays, each as a share of the most its waveform
@@ -582,6 +597,9 @@ impl DeviceConfig {
                 "[haptics] strength: {lightest} and {strongest} are not shares rising from above 0 to at most 1"
             );
         }
+        if let Some(charging) = &cfg.charging {
+            ensure!(charging.input_current_limit > 0, "[charging] input_current_limit: 0 is not a current the charger may take");
+        }
         if let Some(logd) = &cfg.logd {
             for library in &logd.libraries {
                 let path = Path::new(library);
@@ -710,6 +728,18 @@ mod tests {
             let s = format!("{resonance}\nstrength = {{ lightest = {lightest:?}, strongest = {strongest:?} }}");
             assert!(with(&s).is_err(), "{lightest} to {strongest} is refused");
         }
+    }
+
+    #[test]
+    fn xuanyuan_raises_the_current_its_charger_takes_in() {
+        let cfg = DeviceConfig::parse(include_str!("../../../devices/xuanyuan.toml")).unwrap();
+        let charging = cfg.charging.expect("the 15 Ultra's charger stops at the port's floor");
+        assert_eq!(charging.input_current_limit, 900_000, "in µA, the unit the kernel's own limit file takes");
+        let with = |current: &str| DeviceConfig::parse(&format!("[device]\ncodename = \"x\"\n[charging]\ninput_current_limit = {current}\n"));
+        assert_eq!(with("900000").unwrap().charging, Some(Charging { input_current_limit: 900_000 }));
+        assert!(with("0").is_err(), "no current at all");
+        assert!(with("\"900000\"").is_err(), "a current as a string");
+        assert_eq!(DeviceConfig::parse("[device]\ncodename = \"x\"\n").unwrap().charging, None, "a phone may need none");
     }
 
     #[test]

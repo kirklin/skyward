@@ -35,6 +35,13 @@ const PHONE_DESCRIPTION: &str = "phone.xml";
 const DIRECTORY_SERVICE: &str = "servicemanager";
 const DIRECTORY_PROGRAM: &str = "/system/bin/servicemanager";
 
+/// The installed system's own service directory, the libraries it runs
+/// on, and the groups its init script runs it in. It runs as root, as the
+/// recovery's own does.
+const SYSTEM_DIRECTORY: &str = "/mnt/system/system/bin/servicemanager";
+const SYSTEM_DIRECTORY_LIBRARIES: [&str; 2] = ["/mnt/system/system/lib64/bootstrap", "/mnt/system/system/lib64"];
+const SYSTEM_DIRECTORY_GROUPS: [&str; 2] = ["system", "readproc"];
+
 /// Where init says which process each of its services runs as, one
 /// property per service, the service's name following this.
 const SERVICE_PIDS: &str = "init.svc_debug_pid.";
@@ -85,26 +92,7 @@ const RECOVERY_MANIFEST: &str = "/system/etc/vintf/manifest.xml";
 ///
 /// `wanted` names the hardware services that will be asked for.
 pub fn prepare_hardware_directory(wanted: &[String]) -> Result<()> {
-    // A loader and the lowest libraries are built together and agree
-    // between them on how a program's own storage is laid out, so the
-    // installed system's programs are loaded by the installed system's
-    // loader rather than by the older one a recovery carries.
-    let loader = Path::new(EARLY_LOADER);
-    let from = bundle(RUNTIME_BUNDLE)?
-        .map(|at| at.join(BUNDLE_LOADER))
-        .filter(|p| p.is_file())
-        .with_context(|| format!("the installed system carries no {RUNTIME_BUNDLE}, which holds the loader its own programs ask for"))?;
-    let dir = loader.parent().expect("the loader is in a directory");
-    fs::create_dir_all(dir).with_context(|| format!("make {}", dir.display()))?;
-    // Made under the recovery's own umask the folder is root's alone, and
-    // the programs that ask for this loader run as the users their init
-    // scripts name: as the system's own folder is, it is open to all.
-    fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-        .with_context(|| format!("open {} to every user", dir.display()))?;
-    if loader.exists() {
-        fs::remove_file(loader).with_context(|| format!("take away {}", loader.display()))?;
-    }
-    std::os::unix::fs::symlink(&from, loader).with_context(|| format!("point {} at {}", loader.display(), from.display()))?;
+    place_system_loader()?;
     let driver = Path::new(HARDWARE_DRIVER);
     if !driver.exists() {
         std::os::unix::fs::symlink(HARDWARE_DRIVER_NODE, driver)
@@ -132,6 +120,31 @@ pub fn prepare_hardware_directory(wanted: &[String]) -> Result<()> {
     // description, and a run of it before this was written may have left
     // that behind.
     skyward_sys::set_prop(DIRECTORY_OFF, "false")?;
+    Ok(())
+}
+
+/// Put the installed system's loader where its own programs ask for it.
+fn place_system_loader() -> Result<()> {
+    // A loader and the lowest libraries are built together and agree
+    // between them on how a program's own storage is laid out, so the
+    // installed system's programs are loaded by the installed system's
+    // loader rather than by the older one a recovery carries.
+    let loader = Path::new(EARLY_LOADER);
+    let from = bundle(RUNTIME_BUNDLE)?
+        .map(|at| at.join(BUNDLE_LOADER))
+        .filter(|p| p.is_file())
+        .with_context(|| format!("the installed system carries no {RUNTIME_BUNDLE}, which holds the loader its own programs ask for"))?;
+    let dir = loader.parent().expect("the loader is in a directory");
+    fs::create_dir_all(dir).with_context(|| format!("make {}", dir.display()))?;
+    // Made under the recovery's own umask the folder is root's alone, and
+    // the programs that ask for this loader run as the users their init
+    // scripts name: as the system's own folder is, it is open to all.
+    fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+        .with_context(|| format!("open {} to every user", dir.display()))?;
+    if loader.exists() {
+        fs::remove_file(loader).with_context(|| format!("take away {}", loader.display()))?;
+    }
+    std::os::unix::fs::symlink(&from, loader).with_context(|| format!("point {} at {}", loader.display(), from.display()))?;
     Ok(())
 }
 
@@ -202,7 +215,13 @@ fn image(file: &Path) -> Result<(u64, u64)> {
 /// description of one program or in the one a whole partition shares, and
 /// the directory reads the whole of its description directory at once, so
 /// that one file it cannot make sense of leaves it describing nothing.
-pub fn publish_descriptions(wanted: &[String]) -> Result<()> {
+///
+/// `system` is the version of Android the installed system was built as,
+/// on a phone whose own programs were built apart from the recovery and
+/// register only with the installed system's directory: that one is then
+/// run in the place of the recovery's, and reads these descriptions as it
+/// starts.
+pub fn publish_descriptions(wanted: &[String], system: Option<u32>) -> Result<()> {
     let into = Path::new(RECOVERY_DESCRIPTIONS);
     fs::create_dir_all(into).with_context(|| format!("make {}", into.display()))?;
     // Both directories read these as the users their init scripts name,
@@ -228,6 +247,9 @@ pub fn publish_descriptions(wanted: &[String]) -> Result<()> {
     fs::write(&to, skyward_programs::description::offering(&untold)?).with_context(|| format!("write {}", to.display()))?;
     fs::set_permissions(&to, std::os::unix::fs::PermissionsExt::from_mode(0o644)).with_context(|| format!("let every user read {}", to.display()))?;
     let rewritten = say_framework(into)?;
+    if let Some(sdk) = system {
+        return run_system_directory(sdk);
+    }
     // The directory reads the descriptions once and keeps to them, so one
     // that read them before these were written has to start again to see
     // these. One an earlier run of the recovery service had start again
@@ -253,6 +275,50 @@ pub fn publish_descriptions(wanted: &[String]) -> Result<()> {
         answering_again(was)?;
         register_again(&registered)?;
     }
+    Ok(())
+}
+
+/// Run the installed system's service directory beside the recovery's, on
+/// a device of the driver of its own, and speak to it from here on. The
+/// phone's own programs are started seeing that device as the driver's
+/// first, and register with this directory; the recovery's own programs,
+/// built from the recovery's copy of libbinder, keep the recovery's. A
+/// directory an earlier run of the recovery service started is left
+/// running, with what has registered with it since.
+fn run_system_directory(sdk: u32) -> Result<()> {
+    place_system_loader()?;
+    // The system's directory reads the folder of descriptions only beside
+    // a main description, which a recovery, whose own directory reads the
+    // folder alone, may be without.
+    let main = Path::new(RECOVERY_MANIFEST);
+    if !main.exists() {
+        fs::write(main, skyward_programs::description::offering(&[])?).with_context(|| format!("write {RECOVERY_MANIFEST}"))?;
+        fs::set_permissions(main, std::os::unix::fs::PermissionsExt::from_mode(0o644))
+            .with_context(|| format!("let every user read {RECOVERY_MANIFEST}"))?;
+    }
+    skyward_binder::service::directory_is_the_systems(sdk)?;
+    crate::services::start_on_system_device();
+    let directory = skyward_config::Service {
+        path: SYSTEM_DIRECTORY.to_string(),
+        args: Vec::new(),
+        libraries: SYSTEM_DIRECTORY_LIBRARIES.map(str::to_string).to_vec(),
+        oneshot: false,
+        ready_property: None,
+        ready_service: None,
+        registers: Vec::new(),
+        ready_hardware_service: None,
+        when: None,
+        user: None,
+        groups: SYSTEM_DIRECTORY_GROUPS.map(str::to_string).to_vec(),
+        capabilities: Vec::new(),
+    };
+    crate::services::start(&[directory.into()], None)?;
+    let until = Instant::now() + REGISTER_TIMEOUT;
+    while !crate::services::reachable() {
+        ensure!(Instant::now() < until, "the installed system's service directory takes no calls");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    skyward_sys::kmsg(&format!("{SYSTEM_DIRECTORY} is the service directory of the phone's own programs, which were built apart from the recovery"))?;
     Ok(())
 }
 

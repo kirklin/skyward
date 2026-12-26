@@ -1162,11 +1162,20 @@ fn set_slot(slot: skyward_vab::Slot) -> Result<skyward_vab::BootSlots, String> {
 /// What has to happen before an update writes over the installed system's
 /// partitions: the files the phone's own programs run from stay in memory,
 /// and the booted slot's partitions come off.
+/// Where the phone keeps what has to outlast its data partition.
+const METADATA: &str = "/metadata";
+
 fn detach(services: Vec<Service>) -> Detach {
     Box::new(move || {
         let slot = skyward_vab::current_slot()?.context("not an A/B phone")?;
         let mounted = skyward_vab::mounted_partitions(slot)?;
         let busy = services::pin(&services, &mounted)?;
+        // /metadata as well: update_engine mounts it for itself, which a
+        // copy of the recovery's own mount of it left with a program would
+        // refuse.
+        let mut points: Vec<PathBuf> = mounted.iter().map(|m| m.mount_point.clone()).collect();
+        points.push(PathBuf::from(METADATA));
+        services::let_go(&points)?;
         skyward_vab::release_partitions(slot, &busy)
     })
 }
@@ -1193,7 +1202,8 @@ fn installed(cfg: &DeviceConfig, info: &skyward_info::DeviceInfo) -> Result<Inst
     let prop = |name: &str| props.get(name).cloned().with_context(|| format!("the installed system says no {name}"));
     Ok(Installed {
         device: prop("ro.product.mod_device")?,
-        version: prop(&cfg.device.os_version_prop)?,
+        version: skyward_config::makers_version(&cfg.device.os_version_prop, |name| props.get(name).cloned())
+            .context("the installed system is not the phone maker's, whose updates these are")?,
         android: prop("ro.build.version.release")?,
         unlocked: skyward_block::boot_param("androidboot.flash.locked")?.as_deref() == Some("0"),
     })
@@ -1288,6 +1298,8 @@ struct Pages<'a> {
     /// The frame last drawn.
     screen: Canvas,
     inputs: Inputs,
+    /// What is written each time the display has come back on.
+    woken: Vec<skyward_config::Write>,
     started: Instant,
     /// Whether the wait for a touch panel to come up is over.
     touch_known: bool,
@@ -1439,7 +1451,7 @@ impl<'a> Pages<'a> {
             surface.settle()?;
         }
         eprintln!("display {}", surface.describe());
-        let inputs = Inputs::open(w, h, cfg.touch.writes.clone())?;
+        let inputs = Inputs::open(w, h, cfg.touch.clone())?;
         let started = Instant::now();
         let control = Control::open()?;
         let haptics = match cfg.haptics.as_ref().map(Haptics::open).transpose() {
@@ -1606,6 +1618,7 @@ impl<'a> Pages<'a> {
             surface,
             screen,
             inputs,
+            woken: cfg.display.woken.clone(),
             started,
             touch_known: false,
             control,
@@ -1956,10 +1969,24 @@ impl<'a> Pages<'a> {
         let mut shown = false;
         if panel.is_some() {
             // A display turned off comes on again with a frame drawn for it.
-            if self.app.take_dirty() || !self.surface.is_on() {
+            let was_off = !self.surface.is_on();
+            if self.app.take_dirty() || was_off {
                 let t0 = Instant::now();
                 self.app.compose(&mut self.screen, &self.fonts, &self.info, &self.shown_clock, now);
                 self.surface.present(&self.screen)?;
+                // The touch driver wakes its controller as the display is
+                // turned on, which is under way once the frame is on it.
+                if was_off {
+                    self.surface.settle()?;
+                    // The pages go on without what a driver's file will
+                    // not take, as on a system whose driver has none.
+                    for write in &self.woken {
+                        if let Err(e) = fs::write(&write.path, &write.value) {
+                            skyward_sys::kmsg(&format!("{} not written to {} as the display came on: {e}", write.value, write.path))?;
+                        }
+                    }
+                    self.inputs.display_on()?;
+                }
                 eprintln!("frame {:?} in {} ms", self.app.screen(), t0.elapsed().as_millis());
                 if let Some(path) = self.dump {
                     fs::write(path, &self.screen.data).with_context(|| format!("write {}", path.display()))?;

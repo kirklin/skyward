@@ -9,6 +9,8 @@ mod android {
     use anyhow::{Context, Result};
     use std::fs::File;
     use std::os::fd::AsRawFd;
+    use std::os::unix::ffi::OsStringExt;
+    use std::os::unix::fs::MetadataExt;
     use std::path::{Path, PathBuf};
 
     const CONTROL: &str = "/dev/loop-control";
@@ -19,6 +21,9 @@ mod android {
     /// The device only ever reads. It stays pointed at the file until the
     /// recovery ends, which is as long as anything mounted from it lasts.
     const READ_ONLY: u32 = 1;
+
+    /// The major number every loop device has.
+    const MAJOR: u32 = 7;
 
     /// Every field is a plain number or a run of bytes, so the request is
     /// made by zeroing it and filling in what matters.
@@ -72,6 +77,22 @@ mod android {
             return Err(std::io::Error::last_os_error()).with_context(|| format!("point {} at {}", path.display(), file.display()));
         }
         Ok(path)
+    }
+
+    /// The file the filesystem `path` is on was opened from, when that is a
+    /// loop device. What is read from `path` comes off that file, so the
+    /// filesystem the file lies on is in use for as long as `path` is.
+    pub fn behind(path: &Path) -> Result<Option<PathBuf>> {
+        let dev = std::fs::metadata(path).with_context(|| format!("stat {}", path.display()))?.dev();
+        if libc::major(dev) as u32 != MAJOR {
+            return Ok(None);
+        }
+        let told = format!("/sys/dev/block/{MAJOR}:{}/loop/backing_file", libc::minor(dev));
+        let mut file = std::fs::read(&told).with_context(|| format!("read {told}"))?;
+        if file.last() == Some(&b'\n') {
+            file.pop();
+        }
+        Ok(Some(PathBuf::from(std::ffi::OsString::from_vec(file))))
     }
 
     /// Where the kernel put the loop device it just handed out: Android

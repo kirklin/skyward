@@ -68,6 +68,11 @@ enum Cmd {
         /// The monospaced typeface's licence, which goes with it.
         #[arg(long)]
         mono_license: PathBuf,
+        /// A firmware file a driver asks for at probe time, before any
+        /// partition is up, put in the ramdisk at /lib/firmware under its
+        /// own name; given more than once for more than one.
+        #[arg(long)]
+        firmware: Vec<PathBuf>,
         #[arg(long)]
         out: PathBuf,
     },
@@ -125,7 +130,7 @@ fn main() -> Result<()> {
             img.kernel = BootImage::read(&kernel)?.kernel;
             write(&out, &img, &img.to_bytes()?)
         }
-        Cmd::Recovery { stock, binary, system_init, config, font, mono, mono_license, out } => {
+        Cmd::Recovery { stock, binary, system_init, config, font, mono, mono_license, firmware, out } => {
             let size = partition_size(&stock)?;
             let mut img = BootImage::read(&stock)?;
             let mut rd = Ramdisk::decode(&img.ramdisk)?;
@@ -149,6 +154,13 @@ fn main() -> Result<()> {
             rd.add(paths::FONT, 0o644, read(&font)?)?;
             rd.add(paths::MONO, 0o644, read(&mono)?)?;
             rd.add(paths::MONO_LICENSE, 0o644, read(&mono_license)?)?;
+            // Drivers that probe while init loads the modules ask for their
+            // firmware before any partition carrying it is mounted; the
+            // kernel looks in /lib/firmware, which only this ramdisk has.
+            for fw in &firmware {
+                let name = fw.file_name().context("a firmware file has a name")?.to_string_lossy();
+                rd.add(&format!("/lib/firmware/{name}"), 0o644, read(fw)?)?;
+            }
             // A stock ramdisk may run logd without any scheduling profiles,
             // and logd stops as soon as it cannot find the one it asks for.
             if rd.find(paths::TASK_PROFILES).is_none() {

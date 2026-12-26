@@ -51,7 +51,7 @@ const RETRY: &str = "retry";
 /// here, and look for programs where those recoveries keep them.
 const SBIN_SHELL: &str = "/sbin/sh";
 const SHELL: &str = "/system/bin/sh";
-const SCRIPT_PATH: &str = "/sbin:/system/bin:/system/xbin";
+const SCRIPT_PATH: &str = "/skyward/bin:/sbin:/system/bin:/system/xbin";
 
 /// How long what an install script leaves running may keep its output open
 /// once the script has ended, before it is ended too; and after that, how

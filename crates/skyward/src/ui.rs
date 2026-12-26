@@ -88,8 +88,12 @@ struct Backlight {
     path: PathBuf,
     /// The raw level at the top of the slider: the panel's normal maximum.
     top: u32,
-    /// The raw level last written; at first the one the bootloader left.
-    level: u32,
+    /// The raw level last written, where it is known to stand. It starts
+    /// unknown, and is forgotten as the panel comes on from off: enabling
+    /// a panel can set its backlight to 0 in the driver while the file
+    /// still reads the level from before, and a level only written where
+    /// it changes would then never be written again.
+    level: Option<u32>,
 }
 
 impl Backlight {
@@ -114,21 +118,31 @@ impl Backlight {
                 .with_context(|| format!("parse {name}"))
         };
         let top = normal_max(read("max_brightness")?)?;
-        let level = read("brightness")?;
-        Ok(Backlight { path: dir.join("brightness"), top, level })
+        // Read once so a file that cannot be read is told of now; the
+        // level itself is not taken as standing, as above.
+        let _ = read("brightness")?;
+        Ok(Backlight { path: dir.join("brightness"), top, level: None })
     }
 
     /// Light the panel at `level` of its normal maximum, or turn it off
     /// with `None`. The file is written only when the raw level changes.
     fn show(&mut self, level: Option<f32>) -> Result<()> {
         let raw = level.map_or(0, |v| ((v.clamp(0.0, 1.0) * self.top as f32).round() as u32).max(1));
-        if raw != self.level {
+        if self.level != Some(raw) {
             fs::write(&self.path, raw.to_string()).with_context(|| format!("write {}", self.path.display()))?;
             eprintln!("backlight {raw}");
-            self.level = raw;
+            self.level = Some(raw);
         }
         Ok(())
     }
+
+    /// Forget the level last written, so the next one is written whatever
+    /// it is: the panel coming on from off may have set its backlight to
+    /// 0 in the driver after it was written.
+    fn forget(&mut self) {
+        self.level = None;
+    }
+
 }
 
 /// How a panel's node in the device tree may give its normal maximum: the
@@ -1284,7 +1298,11 @@ struct Pages<'a> {
     info: skyward_info::DeviceInfo,
     unread: Untaken,
     fonts: Fonts,
-    surface: KmsSurface,
+    /// The display surface. It is taken out only while a wake from off
+    /// rebuilds it, the old DRM file being closed before the new one is
+    /// opened; a rebuild that fails ends the pages, as a failed wake
+    /// did before, and the process starts again.
+    surface: Option<KmsSurface>,
     /// The frame last drawn.
     screen: Canvas,
     inputs: Inputs,
@@ -1315,6 +1333,10 @@ struct Pages<'a> {
     blanked: bool,
     /// When the panel gone dark began to rest.
     rested_at: Option<Instant>,
+    /// When the backlight is written again after a wake from off, the
+    /// panel's enabling being done by then where it reset the backlight
+    /// after it was first written.
+    backlight_again_at: Option<Instant>,
     /// Started for fastboot, the port goes to the phone's own fastbootd. The
     /// page says whether it came up and how far a computer has the port;
     /// why it did not come up goes to the kernel log and on screen.
@@ -1603,7 +1625,7 @@ impl<'a> Pages<'a> {
             info,
             unread,
             fonts,
-            surface,
+            surface: Some(surface),
             screen,
             inputs,
             started,
@@ -1620,6 +1642,7 @@ impl<'a> Pages<'a> {
             asked: None,
             blanked: false,
             rested_at: None,
+            backlight_again_at: None,
             fastboot,
             port_at,
             transfer,
@@ -1948,6 +1971,37 @@ impl<'a> Pages<'a> {
         Ok(())
     }
 
+    /// The display surface, open whenever the pages are running.
+    fn surface(&self) -> &KmsSurface {
+        self.surface.as_ref().expect("the display surface is open")
+    }
+
+    fn surface_mut(&mut self) -> &mut KmsSurface {
+        self.surface.as_mut().expect("the display surface is open")
+    }
+
+    /// Rebuild the display surface after a wake from off was refused:
+    /// the old surface is dropped, closing its DRM file, and a fresh
+    /// one opened, whose first commit sets everything and brings the
+    /// panel straight on, as the first commit after the process
+    /// restarted did on the Turbo 3. Retrying on the old surface is
+    /// accepted there but leaves the panel dark in its doze mode, so
+    /// it is not tried. The panel is then put to rest and woken with
+    /// a dark frame, as `Pages::open` does when the recovery runs
+    /// again, so a touch controller that follows the panel wakes with
+    /// it. The pages and their state are untouched.
+    fn rebuild_surface(&mut self) -> Result<()> {
+        let (w, h) = self.surface().size();
+        drop(self.surface.take());
+        let mut surface = KmsSurface::open("/dev/dri/card0").context("rebuild the display surface")?;
+        surface.rest()?;
+        surface.present(&Canvas::new(w, h))?;
+        surface.settle()?;
+        eprintln!("display {}", surface.describe());
+        self.surface = Some(surface);
+        Ok(())
+    }
+
     /// Put the page on the panel where it changed, and light the panel,
     /// rest it or turn it off as the page asks. Gives whether the panel is
     /// lit, and whether a frame was shown.
@@ -1956,10 +2010,41 @@ impl<'a> Pages<'a> {
         let mut shown = false;
         if panel.is_some() {
             // A display turned off comes on again with a frame drawn for it.
-            if self.app.take_dirty() || !self.surface.is_on() {
+            if self.app.take_dirty() || !self.surface().is_on() {
+                let waking = self.surface().is_off();
                 let t0 = Instant::now();
                 self.app.compose(&mut self.screen, &self.fonts, &self.info, &self.shown_clock, now);
-                self.surface.present(&self.screen)?;
+                if let Err(e) = self.surface.as_mut().expect("the display surface is open").present(&self.screen) {
+                    if !waking {
+                        return Err(e);
+                    }
+                    // The display would not come on again on the surface
+                    // it went off on. Rebuild the surface and present the
+                    // frame on the fresh one, as a restarted process
+                    // would; only where that fails too is the wake given
+                    // up, and the process starts again as it did before.
+                    let _ = skyward_sys::kmsg(&format!("wake from off: presenting the frame failed: {e:#}; rebuilding the surface"));
+                    let mut rebuilt = self.rebuild_surface();
+                    if rebuilt.is_ok() {
+                        rebuilt = self.surface.as_mut().expect("the display surface is open").present(&self.screen);
+                    }
+                    if let Err(rebuild) = rebuilt {
+                        let outcome = format!("wake from off: presenting the frame failed: {e:#}; rebuilding the surface failed: {rebuild:#}");
+                        let _ = skyward_sys::kmsg(&outcome);
+                        return Err(rebuild);
+                    }
+                    let _ = skyward_sys::kmsg("wake from off: the surface was rebuilt and the frame presented");
+                }
+                if waking {
+                    // Enabling the panel can reset its backlight after the
+                    // level below is written, and can take a few hundred
+                    // milliseconds over it; the level is written again
+                    // once that is done.
+                    if let Some(backlight) = &mut self.backlight {
+                        backlight.forget();
+                    }
+                    self.backlight_again_at = Some(Instant::now() + Duration::from_millis(400));
+                }
                 eprintln!("frame {:?} in {} ms", self.app.screen(), t0.elapsed().as_millis());
                 if let Some(path) = self.dump {
                     fs::write(path, &self.screen.data).with_context(|| format!("write {}", path.display()))?;
@@ -1972,33 +2057,39 @@ impl<'a> Pages<'a> {
             // to 0 and the display off, so an OLED that floors the backlight
             // above zero rather than cutting it shows nothing as it goes off.
             self.screen.data.fill(0);
-            self.surface.present(&self.screen)?;
-            self.surface.settle()?;
+            self.surface.as_mut().expect("the display surface is open").present(&self.screen)?;
+            self.surface_mut().settle()?;
             self.blanked = true;
         }
         // After the frame is on the panel, so a panel coming back on lights
         // with what it should show now, never with what it showed when it
         // went off.
-        if let Some(backlight) = &mut self.backlight {
-            if backlight.level == 0 && panel.is_some() {
-                self.surface.settle()?;
+        if panel.is_some() && self.backlight_again_at.is_some_and(|at| Instant::now() >= at) {
+            self.backlight_again_at = None;
+            if let Some(backlight) = &mut self.backlight {
+                backlight.forget();
             }
+        }
+        if panel.is_some() && self.backlight.as_ref().is_some_and(|backlight| backlight.level.is_none()) {
+            self.surface_mut().settle()?;
+        }
+        if let Some(backlight) = &mut self.backlight {
             backlight.show(panel)?;
         }
         if panel.is_some() {
             // Lit, a panel that came on again switches to its fastest
             // refresh.
-            self.surface.speed_up()?;
+            self.surface_mut().speed_up()?;
             self.rested_at = None;
-        } else if self.surface.is_on() {
+        } else if self.surface().is_on() {
             // With the backlight off, the panel rests, and the touch
             // controller following it stops drawing power.
-            self.surface.rest()?;
+            self.surface_mut().rest()?;
             self.rested_at = Some(Instant::now());
         } else if self.rested_at.is_some_and(|at| at.elapsed() >= REST) {
             // Rested long enough, the display goes off: the panel and the
             // display processor feeding it stop drawing power.
-            self.surface.turn_off()?;
+            self.surface_mut().turn_off()?;
             self.rested_at = None;
         }
         Ok((panel.is_some(), shown))
@@ -2016,9 +2107,14 @@ impl<'a> Pages<'a> {
         // gets at least a millisecond.
         let floor = if shown { 0 } else { 1 };
         let until_due = self.app.deadline(now).map(|d| d.saturating_sub(now) as i32);
-        // A resting panel turns off once its rest is over.
+        // A resting panel turns off once its rest is over; a wake's
+        // backlight is written again once it is due.
         let rest_left = self.rested_at.map(|at| REST.saturating_sub(at.elapsed()).as_millis() as i32);
-        let timeout = if ahead { 0 } else { until_due.into_iter().chain(rest_left).min().map_or(1000, |t| t.clamp(floor, 1000)) };
+        let again_left = [self.backlight_again_at]
+            .into_iter()
+            .flatten()
+            .map(|at| at.saturating_duration_since(Instant::now()).as_millis() as i32);
+        let timeout = if ahead { 0 } else { until_due.into_iter().chain(rest_left).chain(again_left).min().map_or(1000, |t| t.clamp(floor, 1000)) };
         sleeper.allow(self.may_sleep()?);
         let mut fds = vec![self.inputs.fd(), uevents.fd(), sleeper.fd()];
         if let Some(i) = &self.installer {
@@ -2101,7 +2197,7 @@ impl<'a> Pages<'a> {
             Some(sh) => !sh.waiting()?,
             None => false,
         };
-        Ok(self.surface.is_off()
+        Ok(self.surface().is_off()
             && !busy
             && !self.fastboot
             && !self.sideloading

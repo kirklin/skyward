@@ -251,6 +251,22 @@ pub struct CirrusHaptics {
     pub firmware: PathBuf,
     /// The oscillation period the driver takes, in whole milliseconds.
     pub period_ms: u16,
+    /// Factory waveforms for a known firmware revision.
+    pub ram: Option<CirrusRam>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct CirrusRam {
+    pub revision: String,
+    pub click: CirrusWaveform,
+    pub screen_off: CirrusWaveform,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct CirrusWaveform {
+    pub index: u16,
+    /// The finite waveform's length at 8 kHz.
+    pub samples: u16,
 }
 
 /// How strongly the click plays, each as a share of the most its waveform
@@ -590,6 +606,12 @@ impl DeviceConfig {
                 let plain = firmware.components().all(|c| matches!(c, std::path::Component::RootDir | std::path::Component::Normal(_)));
                 ensure!(from_the_top(firmware) && plain && firmware.file_name().is_some(), "[haptics.cirrus] firmware must name an absolute directory");
                 ensure!(cirrus.period_ms > 0, "[haptics.cirrus] period_ms must be positive");
+                if let Some(ram) = &cirrus.ram {
+                    ensure!(!ram.revision.trim().is_empty(), "[haptics.cirrus.ram] needs a firmware revision");
+                    for wave in [ram.click, ram.screen_off] {
+                        ensure!(i16::try_from(wave.index).is_ok() && wave.samples > 0, "[haptics.cirrus.ram] needs a valid RAM index and nonempty waveform");
+                    }
+                }
             } else {
                 let file = haptics.resonance.as_deref().context("[haptics] needs a resonance file without a Cirrus driver")?;
                 ensure!(from_the_top(Path::new(file)), "[haptics] resonance: {file} is not an absolute path");
@@ -735,8 +757,15 @@ mod tests {
         let text = include_str!("../../../devices/popsicle.toml");
         let haptics = DeviceConfig::parse(text).unwrap().haptics.unwrap();
         assert_eq!(haptics.resonance, None);
-        assert_eq!(haptics.cirrus, Some(CirrusHaptics { firmware: "/odm/firmware".into(), period_ms: 8 }));
-        for bad in [text.replace("period_ms = 8", "period_ms = 0"), text.replace("/odm/firmware", "odm/firmware")] {
+        assert_eq!(haptics.strength, Strength { lightest: 0.34, strongest: 1.0 });
+        let cirrus = haptics.cirrus.unwrap();
+        assert_eq!((cirrus.firmware, cirrus.period_ms), ("/odm/firmware".into(), 6));
+        assert_eq!(cirrus.ram, Some(CirrusRam {
+            revision: "42.0.26".into(),
+            click: CirrusWaveform { index: 3, samples: 121 },
+            screen_off: CirrusWaveform { index: 37, samples: 516 },
+        }));
+        for bad in [text.replace("period_ms = 6", "period_ms = 0"), text.replace("/odm/firmware", "odm/firmware"), text.replace("samples = 121", "samples = 0")] {
             assert!(DeviceConfig::parse(&bad).is_err());
         }
     }

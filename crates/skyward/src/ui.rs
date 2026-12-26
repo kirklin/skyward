@@ -1901,7 +1901,8 @@ impl<'a> Pages<'a> {
 
     /// The motor's ticks of the screen going off.
     fn ticks(&mut self) -> Result<()> {
-        self.motor_effect(Haptics::ticks)
+        let position = self.app.state.vibration;
+        self.motor_effect(|h| h.ticks(position))
     }
 
     fn motor_effect(&mut self, play: impl FnOnce(&mut Haptics) -> Result<Duration>) -> Result<()> {

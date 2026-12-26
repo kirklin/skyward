@@ -86,8 +86,15 @@ recovery = "e66b80e5f1c0f54383d5a7f4e0da2d52f69c927dab32ae88b69e6695767a4a70"
 # The CS40L26 probes before ODM is mounted and can miss its firmware.
 # Retry it with the installed ODM's firmware, then use its periodic effect.
 [haptics]
-strength = { lightest = 0.10, strongest = 1.0 }
+# The stock Cirrus HAL maps normalized effect strength to 34–100% gain.
+strength = { lightest = 0.34, strongest = 1.0 }
 
 [haptics.cirrus]
 firmware = "/odm/firmware"
-period_ms = 8
+period_ms = 6
+
+# The stock touch and screen-lock effects in this firmware's RAM bank.
+[haptics.cirrus.ram]
+revision = "42.0.26"
+click = { index = 3, samples = 121 }
+screen_off = { index = 37, samples = 516 }

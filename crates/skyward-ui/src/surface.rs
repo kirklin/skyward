@@ -14,6 +14,71 @@ pub trait Surface {
     fn settle(&mut self) -> Result<()>;
 }
 
+/// Copy a tightly packed RGBA canvas into a scanout buffer, turning it
+/// clockwise by `rotation` degrees (0, 90, 180 or 270) on the way, and
+/// swapping red and blue where the scanout buffer is BGRA.
+fn blit(dst: &mut [u8], pitch: usize, panel: (u32, u32), rotation: u32, src: &[u8], canvas: (u32, u32), bgra: bool) {
+    let (pw, ph) = (panel.0 as usize, panel.1 as usize);
+    let (sw, sh) = (canvas.0 as usize, canvas.1 as usize);
+    let put = |dst: &mut [u8], x: usize, y: usize, s: &[u8]| {
+        let o = y * pitch + x * 4;
+        if bgra {
+            dst[o] = s[2];
+            dst[o + 1] = s[1];
+            dst[o + 2] = s[0];
+            dst[o + 3] = s[3];
+        } else {
+            dst[o..o + 4].copy_from_slice(s);
+        }
+    };
+    match rotation % 360 {
+        90 => {
+            // Destination is sh wide and sw tall.
+            debug_assert_eq!((pw, ph), (sh, sw));
+            for y in 0..sh {
+                let row = &src[y * sw * 4..(y + 1) * sw * 4];
+                for x in 0..sw {
+                    put(dst, sh - 1 - y, x, &row[x * 4..x * 4 + 4]);
+                }
+            }
+        }
+        180 => {
+            debug_assert_eq!((pw, ph), (sw, sh));
+            for y in 0..sh {
+                let row = &src[y * sw * 4..(y + 1) * sw * 4];
+                for x in 0..sw {
+                    put(dst, sw - 1 - x, sh - 1 - y, &row[x * 4..x * 4 + 4]);
+                }
+            }
+        }
+        270 => {
+            // Destination is sh wide and sw tall.
+            debug_assert_eq!((pw, ph), (sh, sw));
+            for y in 0..sh {
+                let row = &src[y * sw * 4..(y + 1) * sw * 4];
+                for x in 0..sw {
+                    put(dst, y, sw - 1 - x, &row[x * 4..x * 4 + 4]);
+                }
+            }
+        }
+        _ => {
+            debug_assert_eq!((pw, ph), (sw, sh));
+            let row = sw * 4;
+            for y in 0..sh {
+                let s = &src[y * row..(y + 1) * row];
+                let o = y * pitch;
+                if bgra {
+                    for (d, s) in dst[o..o + row].as_chunks_mut::<4>().0.iter_mut().zip(s.as_chunks::<4>().0) {
+                        *d = [s[2], s[1], s[0], s[3]];
+                    }
+                } else {
+                    dst[o..o + row].copy_from_slice(s);
+                }
+            }
+        }
+    }
+}
+
 /// How Qualcomm's display driver drives a mode, from the text of the
 /// connector's mode_properties blob: key=value lines, a block per mode_name.
 #[cfg(any(target_os = "android", test))]
@@ -306,6 +371,10 @@ pub mod kms {
     fn open_card(path: &str) -> Result<Card> {
         let file = OpenOptions::new().read(true).write(true).open(path).with_context(|| format!("open {path}"))?;
         let card = Card(file);
+        // The first opener of the card becomes master automatically; after a
+        // panel switch released it to let the other surface open, ask for it
+        // explicitly so the new file description can modeset.
+        let _ = card.acquire_master_lock();
         card.set_client_capability(drm::ClientCapability::UniversalPlanes, true).context("enable universal planes")?;
         card.set_client_capability(drm::ClientCapability::Atomic, true).context("enable atomic modesetting")?;
         Ok(card)
@@ -510,39 +579,65 @@ pub mod kms {
         slow: bool,
         w: u32,
         h: u32,
+        panel_w: u32,
+        panel_h: u32,
+        rotation: u32,
         order: Order,
         summary: String,
     }
 
     impl KmsSurface {
         pub fn open(path: &str) -> Result<Self> {
+            Self::open_sized(path, None)
+        }
+
+        /// Open the connected panel whose mode is `mode` pixels, or the
+        /// first connected panel when none is asked for (or its mode is not
+        /// found). A folding phone with both its inner and cover panels
+        /// connected picks the one its configuration names.
+        pub fn open_sized(path: &str, mode: Option<(u32, u32)>) -> Result<Self> {
             let card = open_card(path)?;
             let res = card.resource_handles().context("read KMS resources")?;
 
             let mut panel = None;
+            let mut saw = false;
             for &h in res.connectors() {
                 let info = card.get_connector(h, true).context("read connector")?;
-                if is_panel(info.interface()) && info.state() == connector::State::Connected {
-                    panel = Some(info);
-                    break;
+                if !is_panel(info.interface()) || info.state() != connector::State::Connected {
+                    continue;
                 }
+                saw = true;
+                if let Some(want) = mode {
+                    let matches = info.modes().iter().any(|m| m.size() == (want.0 as u16, want.1 as u16));
+                    if !matches {
+                        continue;
+                    }
+                }
+                panel = Some(info);
+                break;
             }
-            let conn = panel.ok_or_else(|| anyhow!("no connected built-in panel"))?;
+            let conn = match panel {
+                Some(c) => c,
+                None if saw && mode.is_some() => anyhow::bail!("no connected panel has the mode {}x{}", mode.unwrap().0, mode.unwrap().1),
+                None => return Err(anyhow!("no connected built-in panel")),
+            };
             let preferred = conn
                 .modes()
                 .iter()
                 .find(|m| m.mode_type().contains(ModeTypeFlags::PREFERRED))
                 .ok_or_else(|| anyhow!("the panel reports no preferred mode"))?;
-            // The fastest refresh at the preferred size, the first listed among
+            // The fastest refresh at the preferred size, or at the requested
+            // size when the configuration names one, the first listed among
             // equals: Android scrolls at it, and the 13 Ultra's touch reports
             // come at the same 120 Hz.
+            let size = mode.map(|(w, h)| (w as u16, h as u16)).unwrap_or_else(|| preferred.size());
             let mode = *conn
                 .modes()
                 .iter()
-                .filter(|m| m.size() == preferred.size())
+                .filter(|m| m.size() == size)
                 .rev()
                 .max_by_key(|m| m.vrefresh())
-                .expect("the preferred mode itself has the preferred size");
+                .ok_or_else(|| anyhow!("the panel has no mode at {}x{}", size.0, size.1))?;
             let (w, h) = (mode.size().0 as u32, mode.size().1 as u32);
 
             // The CRTC already driving the panel, or the first one an
@@ -659,6 +754,10 @@ pub mod kms {
                 req.add_property(conn.handle(), id, property::Value::UnsignedRange(enum_value(&card, id, "posted_start")?));
             }
             let (mode_id, active) = (crtc_props.handle("MODE_ID")?, crtc_props.handle("ACTIVE")?);
+            // The panel comes up in its preferred mode, then switches to the
+            // requested/fastest one after the first frame has been made. On a
+            // panel whose preferred mode is the requested one there is no
+            // switch, and `preferred` is made equal to the requested mode.
             req.add_property(crtc, mode_id, first);
             req.add_property(crtc, active, property::Value::Boolean(true));
             // A panel whose sub-pixel rendering is the display processor's
@@ -708,8 +807,12 @@ pub mod kms {
             }
             // The panel comes up in its preferred mode, then switches to the
             // fastest, as `to_fastest` says why.
+            // The panel comes up in the mode it was configured with (normally the
+            // preferred one); if the preferred mode differs, the fastest at
+            // the requested size is selected with the first frame.
+            let fast_blob = if mode.size() != preferred.size() { Some(blob) } else { None };
             commit(&card, req, AtomicCommitFlags::ALLOW_MODESET).context("set the panel mode")?;
-            let fastest = (mode.vrefresh() != preferred.vrefresh()).then_some(blob);
+            let fastest = fast_blob.or_else(|| (mode.vrefresh() != preferred.vrefresh()).then_some(blob));
 
             let ids: Vec<u32> = planes.iter().map(|p| u32::from(p.0)).collect();
             let summary = format!(
@@ -746,11 +849,50 @@ pub mod kms {
                 slow: false,
                 w,
                 h,
+                panel_w: w,
+                panel_h: h,
+                rotation: 0,
                 order,
                 summary,
             };
             s.to_fastest()?;
             Ok(s)
+        }
+
+        /// Turn the panel's picture clockwise by `degrees` (0, 90, 180 or
+        /// 270), as a panel whose framebuffer is driven on its side needs.
+        pub fn orient(&mut self, degrees: u32) {
+            let degrees = degrees % 360;
+            if !matches!(degrees, 0 | 90 | 180 | 270) {
+                eprintln!("skyward: ignoring unsupported display rotation {degrees}");
+                return;
+            }
+            if degrees == 90 || degrees == 270 {
+                self.w = self.panel_h;
+                self.h = self.panel_w;
+            } else {
+                self.w = self.panel_w;
+                self.h = self.panel_h;
+            }
+            self.rotation = degrees;
+            if degrees != 0 {
+                self.summary.push_str(&format!(", turned {} degrees", degrees));
+            }
+        }
+
+        /// Drop master on the card while another display surface takes it
+        /// over to switch panels.
+        pub fn release_master(&self) {
+            let _ = self.card.release_master_lock();
+        }
+
+        /// Take master back, for a switch that could not open the other
+        /// panel.
+        pub fn resume(&mut self) -> Result<()> {
+            let _ = self.card.release_master_lock();
+            self.card.acquire_master_lock().context("take the display back")?;
+            self.flipping = false;
+            Ok(())
         }
 
         pub fn describe(&self) -> &str {
@@ -862,20 +1004,8 @@ pub mod kms {
             let order = self.order;
             let buf = &self.bufs[self.back];
             let pitch = buffer::Buffer::pitch(&buf.db) as usize;
-            let row = self.w as usize * 4;
             let dst = unsafe { std::slice::from_raw_parts_mut(buf.map, buf.len) };
-            for y in 0..self.h as usize {
-                let src = &canvas.data[y * row..(y + 1) * row];
-                let out = &mut dst[y * pitch..y * pitch + row];
-                match order {
-                    Order::Rgba => out.copy_from_slice(src),
-                    Order::Bgra => {
-                        for (o, s) in out.as_chunks_mut::<4>().0.iter_mut().zip(src.as_chunks::<4>().0) {
-                            *o = [s[2], s[1], s[0], s[3]];
-                        }
-                    }
-                }
-            }
+            blit(dst, pitch, (self.panel_w, self.panel_h), self.rotation, &canvas.data, (canvas.w, canvas.h), matches!(order, Order::Bgra));
             let mut req = atomic::AtomicModeReq::new();
             for &(plane, fb_prop) in &self.planes {
                 req.add_property(plane, fb_prop, property::Value::Framebuffer(Some(buf.fb)));

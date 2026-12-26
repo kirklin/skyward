@@ -377,7 +377,17 @@ pub fn settings(cx: &Ctx) -> Frame {
     if let Some(r) = slider.below {
         out.push(Hit { rect: r, action: Action::Open(Screen::ScreenOff) });
     }
-    y = widgets::section(&mut c, t, f, slider.bottom, l.pick(texts::settings::VIBRATION));
+    y = slider.bottom;
+    if s.has_cover {
+        y = widgets::section(&mut c, t, f, y, l.among("屏幕", "螢幕", "Screen"));
+        let panels = widgets::list(&mut c, t, f, y, &[
+            Row::new(l.among("内屏", "內螢幕", "Inner screen")).trail(Trail::Check(!s.cover)),
+            Row::new(l.among("外屏", "外螢幕", "Cover screen")).trail(Trail::Check(s.cover)),
+        ]);
+        out.extend(hits(&panels.rows, &[Action::Panel(false), Action::Panel(true)]));
+        y = panels.bottom;
+    }
+    y = widgets::section(&mut c, t, f, y, l.pick(texts::settings::VIBRATION));
     let below = Row::new(l.pick(texts::settings::TOUCH_VIBRATION)).trail(Trail::Switch(s.vibrate));
     let vibration = widgets::slider_card(&mut c, t, f, y, Caption::Vibrate, l.pick(texts::settings::VIBRATION_INTENSITY), s.vibration, Some(below));
     out.push(Hit { rect: vibration.track, action: Action::Slider(Slider::Vibration) });

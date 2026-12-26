@@ -10,6 +10,16 @@ use crate::Lang;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
+/// A settings file written before the screen version was stored has no
+/// `screen_version` field; serde's container default would fill it with the
+/// current version and hide the migration, so a missing field is version 0.
+fn version_before_screens() -> u8 {
+    0
+}
+
+/// The version of the screen settings written now.
+pub const SCREEN_VERSION: u8 = 2;
+
 /// How long settings stand unchanged before they are written, so a slider
 /// dragged across the page is written once, after the hand stops.
 pub const WAIT_MS: u64 = 2000;
@@ -58,6 +68,13 @@ pub struct Settings {
     pub file_transfer: bool,
     /// A computer connected over USB gets a root shell over adb.
     pub adb: bool,
+    /// The version of the screen settings; 0 means an earlier version that
+    /// stored only the screen name and no version, which migrates an old
+    /// "inner" choice to the cover screen on a folding phone.
+    #[serde(default = "version_before_screens")]
+    pub screen_version: u8,
+    /// Which panel to show: "inner" or "cover".
+    pub screen: String,
     /// The WLAN's switch is on, and the WLAN comes on again with the
     /// recovery.
     pub wlan: bool,
@@ -143,6 +160,8 @@ impl Settings {
             vibration: state.vibration,
             file_transfer: state.file_transfer,
             adb: state.adb,
+            screen_version: SCREEN_VERSION,
+            screen: if state.cover { "cover" } else { "inner" }.to_string(),
             wlan: state.wlan_on,
             install: Install { check_signature: state.check_signature, keep_recovery: state.keep_recovery },
             backup: Backup {
@@ -172,6 +191,15 @@ impl Settings {
     /// The language chosen on the language page.
     pub fn chosen(&self) -> Option<Lang> {
         self.language.as_deref().and_then(|tag| Lang::for_locale(tag).ok())
+    }
+
+    /// Whether a folding phone starts with the cover screen showing: true
+    /// unless a version-2-or-later settings file chose the inner screen.
+    /// An older file with no version and `screen = "inner"` was written
+    /// before the cover screen existed, so it migrates to the cover rather
+    /// than leaving the outer panel blank on first boot.
+    pub fn opens_cover_on_fold(&self) -> bool {
+        self.screen_version < SCREEN_VERSION || self.screen != "inner"
     }
 
     /// The language the pages last spoke.
@@ -207,6 +235,7 @@ impl Settings {
         }
         state.file_transfer = self.file_transfer;
         state.adb = self.adb;
+        state.cover = self.screen == "cover";
         state.wlan_on = self.wlan;
         state.check_signature = self.install.check_signature;
         state.keep_recovery = self.install.keep_recovery;
@@ -504,4 +533,20 @@ mod tests {
         keeper.remade();
         keeper.due(dark.clone(), 20_000);
         assert_eq!(keeper.due(dark.clone(), 22_000), Some(dark), "erasing takes the file with it, so it is written again");
-    }}
+    }
+
+    #[test]
+    fn folding_starts_on_cover_unless_a_current_settings_file_chose_inner() {
+        let legacy = Settings::read(r#"{ "screen": "inner" }"#).unwrap();
+        assert_eq!(legacy.screen_version, 0, "a file without the field is version 0, not the current default");
+        assert!(legacy.opens_cover_on_fold(), "an older file written before the cover screen existed migrates to cover");
+        let current = Settings::read(r#"{ "screen_version": 2, "screen": "inner" }"#).unwrap();
+        assert!(!current.opens_cover_on_fold(), "a version-2 file that chose the inner screen stays there");
+        let cover = Settings::read(r#"{ "screen_version": 2, "screen": "cover" }"#).unwrap();
+        assert!(cover.opens_cover_on_fold());
+        let mut s = Settings::default();
+        s.screen_version = SCREEN_VERSION - 1;
+        s.screen = "inner".into();
+        assert!(s.opens_cover_on_fold(), "an older version number migrates an inner choice to cover");
+    }
+}

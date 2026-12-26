@@ -54,6 +54,10 @@ pub struct State {
     pub file_transfer: bool,
     /// A computer connected over USB gets a root shell over adb.
     pub adb: bool,
+    /// The phone has a cover screen, which the settings then offer.
+    pub has_cover: bool,
+    /// Show the cover screen rather than the inner one.
+    pub cover: bool,
     pub reboot: usize,
     /// What the wipe page has chosen, by place in [`WIPES`].
     pub wipe: [bool; WIPES.len()],
@@ -283,6 +287,8 @@ impl Default for State {
             vibration: SLIDER_START,
             file_transfer: true,
             adb: true,
+            has_cover: false,
+            cover: false,
             reboot: 0,
             wipe: [false; WIPES.len()],
             keep_backups: true,

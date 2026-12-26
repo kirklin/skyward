@@ -1,7 +1,7 @@
 use anyhow::{anyhow, Context, Result};
 use evdev::raw_stream::RawDevice;
 use evdev::{AbsoluteAxisCode, EventSummary, InputEvent, KeyCode, PropType, SynchronizationCode};
-use skyward_config::Write;
+use skyward_config::Touch as TouchSetup;
 use skyward_sys::sleep::Wakeful;
 use skyward_ui::app::{Key, Touch};
 use skyward_ui::slots::Slots;
@@ -11,6 +11,11 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+/// How long a touch driver may take to wake its controller once the
+/// display is turned on; FocalTech's takes under a tenth of a second.
+const TOUCH_AWAKE: Duration = Duration::from_secs(1);
 
 pub enum Event {
     /// A touch and when the panel reported it, on [`monotonic_ms`]'s clock.
@@ -82,7 +87,10 @@ struct Panel {
 }
 
 impl Panel {
-    fn new(path: PathBuf, dev: RawDevice) -> Result<Self> {
+    /// `steps` is how many steps the controller tells a position in,
+    /// across and down, where that is not what the driver gives as its
+    /// range.
+    fn new(path: PathBuf, dev: RawDevice, steps: Option<[i32; 2]>) -> Result<Self> {
         let mut x_range = None;
         let mut y_range = None;
         let mut slots = 1;
@@ -94,8 +102,11 @@ impl Panel {
                 _ => {}
             }
         }
-        let x_range = x_range.ok_or_else(|| anyhow!("touch panel reports no X range"))?;
-        let y_range = y_range.ok_or_else(|| anyhow!("touch panel reports no Y range"))?;
+        let mut x_range = x_range.ok_or_else(|| anyhow!("touch panel reports no X range"))?;
+        let mut y_range = y_range.ok_or_else(|| anyhow!("touch panel reports no Y range"))?;
+        if let Some([across, down]) = steps {
+            (x_range, y_range) = ((0, across - 1), (0, down - 1));
+        }
         // Stamp events with the clock the UI keeps time by: how fast a
         // finger moved when it lifted is measured from these stamps.
         // EVIOCSCLOCKID: _IOW('E', 0xa0, int)
@@ -169,14 +180,15 @@ pub struct Inputs {
     panel: Option<Panel>,
     buttons: Vec<(PathBuf, RawDevice)>,
     seen: HashSet<PathBuf>,
-    /// What the touchscreen is told each time its panel is taken in.
-    touch_writes: Vec<Write>,
+    /// What the touchscreen is told as its panel is taken in, and again
+    /// each time its driver has woken it where the driver resets it then.
+    touch: TouchSetup,
     w: f32,
     h: f32,
 }
 
 impl Inputs {
-    pub fn open(w: u32, h: u32, touch_writes: Vec<Write>) -> Result<Self> {
+    pub fn open(w: u32, h: u32, touch: TouchSetup) -> Result<Self> {
         let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
         if fd < 0 {
             return Err(io::Error::last_os_error()).context("create inotify instance");
@@ -196,7 +208,7 @@ impl Inputs {
             panel: None,
             buttons: Vec::new(),
             seen: HashSet::new(),
-            touch_writes,
+            touch,
             w: w as f32,
             h: h as f32,
         };
@@ -224,15 +236,57 @@ impl Inputs {
             eprintln!("input {}: {:?} direct={direct} multitouch={mt} keys={keys}", path.display(), dev.name().unwrap_or("?"));
             if direct && mt && self.panel.is_none() {
                 self.wakeful.add(dev.as_raw_fd())?;
-                self.panel = Some(Panel::new(path, dev)?);
-                for w in &self.touch_writes {
-                    fs::write(&w.path, &w.value).with_context(|| format!("write {} to {}", w.value, w.path))?;
-                    skyward_sys::kmsg(&format!("wrote {} to {} for the touchscreen", w.value, w.path))?;
-                }
+                self.panel = Some(Panel::new(path, dev, self.touch.steps)?);
+                self.tell_touchscreen()?;
             } else if keys {
                 set_nonblocking(dev.as_raw_fd()).context("make buttons non-blocking")?;
                 self.wakeful.add(dev.as_raw_fd())?;
                 self.buttons.push((path, dev));
+            }
+        }
+        Ok(())
+    }
+
+    /// The display has been turned on again. A controller its driver
+    /// resets then forgets what it was told, as FocalTech's does and goes
+    /// back to handing raw frames to the host, and what is written while
+    /// the driver is still waking it is lost with the rest: so the driver
+    /// is waited for, and the touchscreen told again.
+    pub fn display_on(&self) -> Result<()> {
+        let Some(awake) = &self.touch.awake else { return Ok(()) };
+        if self.panel.is_none() {
+            return Ok(());
+        }
+        let until = Instant::now() + TOUCH_AWAKE;
+        loop {
+            match fs::read_to_string(&awake.path) {
+                Ok(read) if read.trim() == awake.reads => break,
+                Ok(_) => {}
+                // A driver built for another system may have no such file.
+                Err(e) if e.kind() == ErrorKind::NotFound => {
+                    skyward_sys::kmsg(&format!("the driver has no {}, and the touchscreen is told without waiting for it", awake.path))?;
+                    break;
+                }
+                Err(e) => return Err(e).with_context(|| format!("read {}", awake.path)),
+            }
+            if Instant::now() >= until {
+                skyward_sys::kmsg(&format!("{} does not read {} after {} ms, and the touchscreen is told all the same", awake.path, awake.reads, TOUCH_AWAKE.as_millis()))?;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        self.tell_touchscreen()
+    }
+
+    /// Tell the touchscreen what the device description writes to it. A
+    /// file the driver does not have is left out: drivers built for
+    /// different systems differ in what they offer.
+    fn tell_touchscreen(&self) -> Result<()> {
+        for w in &self.touch.writes {
+            match fs::write(&w.path, &w.value) {
+                Ok(()) => skyward_sys::kmsg(&format!("wrote {} to {} for the touchscreen", w.value, w.path))?,
+                Err(e) if e.kind() == ErrorKind::NotFound => skyward_sys::kmsg(&format!("the driver has no {} to write {} to", w.path, w.value))?,
+                Err(e) => return Err(e).with_context(|| format!("write {} to {}", w.value, w.path)),
             }
         }
         Ok(())

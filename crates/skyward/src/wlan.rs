@@ -835,16 +835,20 @@ fn start_supplicant(cfg: &Config, libraries: Option<&Path>) -> Result<Child> {
     if let Some(dir) = libraries {
         path.push(dir.to_string_lossy().into_owned());
     }
-    let mut child = Process::new(&cfg.supplicant)
+    let path = crate::services::found_in(&cfg.supplicant, path)?;
+    let mut supplicant = Process::new(&cfg.supplicant);
+    supplicant
         .args(["-i", &cfg.interface, "-D", "nl80211", "-c"])
         .arg(&settings)
         .env("LD_LIBRARY_PATH", path.join(":"))
         .current_dir("/")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .with_context(|| format!("start {}", cfg.supplicant))?;
+        .stderr(Stdio::null());
+    // It registers with the service directory the phone's other programs
+    // find.
+    unsafe { std::os::unix::process::CommandExt::pre_exec(&mut supplicant, crate::services::see_system_device) };
+    let mut child = supplicant.spawn().with_context(|| format!("start {}", cfg.supplicant))?;
     let until = Instant::now() + SOCKET_WAIT;
     while !socket.exists() {
         if let Some(status) = child.try_wait().context("look at wpa_supplicant")? {

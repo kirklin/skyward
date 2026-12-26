@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 mod avb;
 mod described;
+mod root;
 
 use skyward_bootimg::{BootImage, Ramdisk};
 
@@ -68,6 +69,13 @@ enum Cmd {
         /// The monospaced typeface's licence, which goes with it.
         #[arg(long)]
         mono_license: PathBuf,
+        /// The root tools the image carries, as `root` downloaded them,
+        /// for a device whose configuration names its kernel's family.
+        #[arg(long, requires = "root_licence")]
+        root: Option<PathBuf>,
+        /// The licence the root tools are under, which goes with them.
+        #[arg(long, requires = "root")]
+        root_licence: Option<PathBuf>,
         #[arg(long)]
         out: PathBuf,
     },
@@ -84,6 +92,41 @@ enum Cmd {
         /// Where to write the stock recovery image.
         #[arg(long)]
         out: Option<PathBuf>,
+    },
+    /// Download the root tools a manifest names for one family of kernel,
+    /// each from its project's own release, into a folder of its own under
+    /// `out`: the tool's first program, its module for the family, and its
+    /// name and version. A file whose SHA-256 is not the one the manifest
+    /// names is not taken.
+    Root {
+        /// The manifest, resources/root.toml.
+        #[arg(long)]
+        manifest: PathBuf,
+        /// The family of kernel the tools are for.
+        #[arg(long, conflicts_with = "config", required_unless_present = "config")]
+        kmi: Option<String>,
+        /// A device configuration to take the family from. A device that
+        /// names none has no root tools, and nothing is downloaded.
+        #[arg(long)]
+        config: Option<PathBuf>,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Root an init_boot image with a tool `root` downloaded, or take the
+    /// root out of one, as the recovery's root page does on the phone. The
+    /// image written is as large as the one read, to go into the same
+    /// partition.
+    RootImage {
+        #[arg(long)]
+        image: PathBuf,
+        /// The tool's folder, as `root` left it.
+        #[arg(long, conflicts_with = "remove", required_unless_present = "remove")]
+        tool: Option<PathBuf>,
+        /// Take the root out.
+        #[arg(long)]
+        remove: bool,
+        #[arg(long)]
+        out: PathBuf,
     },
     /// Take what a device's own partitions say of the programs they carry
     /// out of its stock build's full update package on its server: the
@@ -125,7 +168,7 @@ fn main() -> Result<()> {
             img.kernel = BootImage::read(&kernel)?.kernel;
             write(&out, &img, &img.to_bytes()?)
         }
-        Cmd::Recovery { stock, binary, system_init, config, font, mono, mono_license, out } => {
+        Cmd::Recovery { stock, binary, system_init, config, font, mono, mono_license, root, root_licence, out } => {
             let size = partition_size(&stock)?;
             let mut img = BootImage::read(&stock)?;
             let mut rd = Ramdisk::decode(&img.ramdisk)?;
@@ -135,7 +178,11 @@ fn main() -> Result<()> {
                 anyhow::bail!("{} holds {}, which is not a stock recovery", stock.display(), e.name);
             }
             let read = |p: &PathBuf| std::fs::read(p).with_context(|| format!("read {}", p.display()));
-            skyward_config::DeviceConfig::load(&config)?;
+            let device = skyward_config::DeviceConfig::load(&config)?;
+            if let (Some(tools), Some(licence)) = (&root, &root_licence) {
+                let family = device.root.as_ref().with_context(|| format!("{} names no family of kernel for root tools to be for", config.display()))?;
+                root::add(&mut rd, tools, licence, &family.kmi)?;
+            }
             rd.replace(paths::RECOVERY, read(&binary)?)?;
             // Install scripts look for the commands a stock recovery lacks
             // among its programs, and its unzip there too, a link to ziptool
@@ -185,6 +232,34 @@ fn main() -> Result<()> {
                 Some(out) => take_stock_recovery(&stock, &out),
                 None => Ok(()),
             }
+        }
+        Cmd::Root { manifest, kmi, config, out } => {
+            let kmi = match (kmi, &config) {
+                (Some(kmi), _) => Some(kmi),
+                (None, Some(config)) => skyward_config::DeviceConfig::load(config)?.root.map(|root| root.kmi),
+                (None, None) => unreachable!("one of the two is asked for"),
+            };
+            let Some(kmi) = kmi else {
+                println!("the device names no family of kernel, and gets no root tools");
+                return Ok(());
+            };
+            let text = std::fs::read_to_string(&manifest).with_context(|| format!("read {}", manifest.display()))?;
+            root::fetch(&text, &kmi, &out)
+        }
+        Cmd::RootImage { image, tool, remove, out } => {
+            let stock = std::fs::read(&image).with_context(|| format!("read {}", image.display()))?;
+            let mut changed = match (&tool, remove) {
+                (Some(tool), false) => {
+                    let (init, module) = root::files(tool)?;
+                    skyward_bootimg::root::patched(&stock, stock.len(), |rd| skyward_bootimg::root::root(rd, &init, &module))
+                }
+                _ => skyward_bootimg::root::patched(&stock, stock.len(), skyward_bootimg::root::unroot),
+            }
+            .with_context(|| format!("change {}", image.display()))?;
+            changed.resize(stock.len(), 0);
+            std::fs::write(&out, &changed).with_context(|| format!("write {}", out.display()))?;
+            println!("wrote {} ({} bytes)", out.display(), changed.len());
+            Ok(())
         }
         Cmd::Described { config, partitions, out } => {
             let stock = skyward_config::DeviceConfig::load(&config)?.stock.with_context(|| format!("{} names no stock build", config.display()))?;

@@ -15,7 +15,7 @@ use crate::ota::{self, Log, Status};
 use crate::package::{self, Build, Package, Phone, Update};
 use crate::script::{self, Bar, Request};
 use crate::signature::{self, Verdict};
-use crate::{Command, Event, Failure, Options, Outcome, Reflash, Refusal, Stage, ENGINE_LOG, SCRIPT_LOG};
+use crate::{Command, Event, Failure, Options, Outcome, Reflash, Refusal, Stage, ENGINE_CERTIFICATES, ENGINE_LOG, SCRIPT_LOG};
 use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use skyward_sys::worker::{Teller, Worker};
 use skyward_sys::{kmsg, prop};
@@ -574,6 +574,9 @@ fn update_system<S>(ctx: &mut Context, mount: &Mount<S>, update: &Update) -> Res
     if state != SnapshotState::None {
         return Ok(Done::Decided(Outcome::Refused(Refusal::Pending(state))));
     }
+    if let Some(refusal) = trust(ctx.options)? {
+        return Ok(Done::Decided(Outcome::Refused(refusal)));
+    }
     // The screen may have left the page before it heard the package came.
     if ctx.shared.cancelled() {
         return Ok(Done::Decided(Outcome::Cancelled));
@@ -651,6 +654,39 @@ fn reflash(ctx: &Context, kept: &Kept, next: Result<Slot>) {
     }));
 }
 
+/// Write out the certificates update_engine checks the package being
+/// served against: the recovery's own, and those of the installed system,
+/// whose updates are signed with keys of its own where it was not built by
+/// the phone's maker. A package that names another certificate is refused
+/// here, before anything is written, where the screen asked for signed
+/// packages alone; otherwise that certificate is taken as well, and the
+/// package is checked to be whole against the key it names.
+fn trust(options: Options) -> Result<Option<Refusal>> {
+    let recovery = File::open(signature::CERTIFICATES).with_context(|| format!("open {}", signature::CERTIFICATES))?;
+    let mut trusted = signature::certificates(BufReader::new(recovery)).with_context(|| format!("read {}", signature::CERTIFICATES))?;
+    match File::open(signature::SYSTEM_CERTIFICATES) {
+        Ok(system) => {
+            let system = signature::certificates(BufReader::new(system)).with_context(|| format!("read {}", signature::SYSTEM_CERTIFICATES))?;
+            trusted.extend(system.into_iter().filter(|c| !trusted.contains(c)).collect::<Vec<_>>());
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(e) => return Err(e).with_context(|| format!("open {}", signature::SYSTEM_CERTIFICATES)),
+    }
+    let package = File::open(fuse::PACKAGE).context("open the package")?;
+    if let Some(named) = signature::of_package(BufReader::new(package))?
+        && !trusted.contains(&named)
+    {
+        if options.signed {
+            return Ok(Some(Refusal::Unverified));
+        }
+        kmsg("install: the package names a key neither the recovery nor the installed system keeps, and is checked against that one")?;
+        trusted.push(named);
+    }
+    fs::write(ENGINE_CERTIFICATES, signature::zip_of(&trusted)?).with_context(|| format!("write {ENGINE_CERTIFICATES}"))?;
+    fs::set_permissions(ENGINE_CERTIFICATES, fs::Permissions::from_mode(0o644)).with_context(|| format!("let every user read {ENGINE_CERTIFICATES}"))?;
+    Ok(None)
+}
+
 fn remount_metadata() -> Result<()> {
     let metadata = Path::new(METADATA);
     if !skyward_block::mount::is_mount_point(metadata)? {
@@ -702,10 +738,36 @@ fn apply<S>(ctx: &Context, mount: &Mount<S>, update: &Update) -> Result<i32> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
-    // The program keeps its end of the status pipe across exec.
+    let (root, data) = (c"/", c"/data");
+    let shown = std::ffi::CString::new(ENGINE_CERTIFICATES).expect("a path without a zero byte");
+    let own = std::ffi::CString::new(signature::CERTIFICATES).expect("a path without a zero byte");
+    // The program keeps its end of the status pipe across exec. It runs
+    // with mounts of its own, which follow the recovery's and are not
+    // followed by them: without the data partition, where it would
+    // keep the new system as snapshots that a recovery cannot make whole
+    // and erasing the partition would lose, so that it writes the
+    // partitions themselves as it does in the phone's own recovery; and
+    // with the certificates made out for this package where it looks for
+    // the recovery's.
     unsafe {
         command.pre_exec(move || {
             if libc::fcntl(status_fd, libc::F_SETFD, 0) == -1 {
+                return Err(io::Error::last_os_error());
+            }
+            if libc::unshare(libc::CLONE_NEWNS) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if libc::mount(std::ptr::null(), root.as_ptr(), std::ptr::null(), libc::MS_REC | libc::MS_SLAVE, std::ptr::null()) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            // Not mounted is as good as taken off.
+            if libc::umount2(data.as_ptr(), libc::MNT_DETACH) != 0 {
+                let error = io::Error::last_os_error();
+                if !matches!(error.raw_os_error(), Some(libc::EINVAL) | Some(libc::ENOENT)) {
+                    return Err(error);
+                }
+            }
+            if libc::mount(shown.as_ptr(), own.as_ptr(), std::ptr::null(), libc::MS_BIND, std::ptr::null()) != 0 {
                 return Err(io::Error::last_os_error());
             }
             Ok(())

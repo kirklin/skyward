@@ -15,6 +15,53 @@ use std::sync::Arc;
 /// The driver every program on the phone reaches its neighbours through.
 const DEVICE: &str = "/dev/binder";
 
+/// A second device of the same driver, made in the driver's own
+/// filesystem for the installed system's service directory and what
+/// registers with it, on a phone whose own programs were built apart from
+/// the recovery: one device has one directory, and the recovery's own
+/// programs keep theirs.
+pub const SYSTEM_DEVICE: &str = "/dev/binderfs/system";
+const SYSTEM_DEVICE_NAME: &[u8] = b"system";
+
+/// Where the driver's filesystem takes requests for further devices, and
+/// the request for one: _IOWR('b', 1, struct binderfs_device).
+const CONTROL: &str = "/dev/binderfs/binder-control";
+const ADD_DEVICE: u32 = 0xC108_6201;
+
+/// What the request for a device carries: its name, and the numbers the
+/// driver gives it.
+#[repr(C)]
+struct NewDevice {
+    name: [u8; 256],
+    major: u32,
+    minor: u32,
+}
+
+/// Whether this program speaks over [`SYSTEM_DEVICE`].
+static ON_SYSTEM_DEVICE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Make [`SYSTEM_DEVICE`], open to every program as the driver's first
+/// device is, where it is not there yet, and speak over it from here on.
+pub fn use_system_device() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let device = Path::new(SYSTEM_DEVICE);
+    if !device.exists() {
+        let control = File::options().read(true).write(true).open(CONTROL).with_context(|| format!("open {CONTROL}"))?;
+        let mut new = NewDevice { name: [0; 256], major: 0, minor: 0 };
+        new.name[..SYSTEM_DEVICE_NAME.len()].copy_from_slice(SYSTEM_DEVICE_NAME);
+        if unsafe { libc::ioctl(control.as_raw_fd(), ADD_DEVICE as libc::Ioctl, &mut new) } != 0 {
+            return Err(std::io::Error::last_os_error()).with_context(|| format!("ask {CONTROL} for {SYSTEM_DEVICE}"));
+        }
+    }
+    std::fs::set_permissions(device, std::fs::Permissions::from_mode(0o666)).with_context(|| format!("open {SYSTEM_DEVICE} to every program"))?;
+    ON_SYSTEM_DEVICE.store(true, std::sync::atomic::Ordering::Relaxed);
+    Ok(())
+}
+
+fn device() -> &'static Path {
+    Path::new(if ON_SYSTEM_DEVICE.load(std::sync::atomic::Ordering::Relaxed) { SYSTEM_DEVICE } else { DEVICE })
+}
+
 /// The second driver, which the phone's hardware services talk over. Older
 /// phones have the node itself; newer ones have the driver's own filesystem
 /// and the node inside it.
@@ -80,7 +127,7 @@ impl Waiting {
 
 impl Binder {
     pub fn open() -> Result<Binder> {
-        Binder::on(Path::new(DEVICE), None)
+        Binder::on(device(), None)
     }
 
     /// The driver the phone's hardware services talk over, which is a
@@ -99,7 +146,7 @@ impl Binder {
     /// these, by its number, and the calls made on them come to the
     /// threads that [`Binder::serve`] it.
     pub fn serving(objects: Arc<Objects<Binder>>) -> Result<Binder> {
-        Binder::on(Path::new(DEVICE), Some(objects))
+        Binder::on(device(), Some(objects))
     }
 
     fn on(node: &Path, served: Option<Arc<Objects<Binder>>>) -> Result<Binder> {

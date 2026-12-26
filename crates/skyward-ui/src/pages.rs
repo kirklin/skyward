@@ -1,7 +1,7 @@
 use crate::app::{
     Action, BackupAt, BackupEnd, BackupField, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
     FileOp, FileTask, Fold, Folder, Frame, FsAction, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, Keep, Keys, LeftOut, LeftOutWhy, Log,
-    Menu, Missing, Part, Pick, Place, Region, Rows,
+    Menu, Missing, Part, Pick, Place, Region, RootBlock, RootEnd, RootStanding, Rows,
     Screen, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, Target, UsbDrive, UsbLink, Wipe,
     ADDABLE, BACKUP_PARTS, DATA_PART, DATA_PARTITION, DOWNLOADS, FASTBOOT_CHOICES, LOGS, MEDIA_PART, SCREEN_OFF, TARGETS, TIME_ZONES, UTC, WIPES, installs, listed, slider_place, starting,
 };
@@ -91,6 +91,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::Unsaved => unsaved(cx),
         Screen::Terminal => terminal(cx),
         Screen::Relabel => relabel(cx),
+        Screen::Root => root(cx),
         Screen::Filesystems => filesystems(cx),
         Screen::Filesystem => filesystem(cx),
         Screen::PartWork => part_work(cx),
@@ -152,6 +153,8 @@ pub fn confirm_label(which: Confirm, s: &State) -> (&'static str, bool) {
         Confirm::RunScript => (confirm::INSTALL, true),
         Confirm::Merge => (confirm::MERGE, true),
         Confirm::Relabel => (confirm::FIX, true),
+        Confirm::Root => (confirm::ROOT, false),
+        Confirm::Unroot => (confirm::REMOVE, true),
         Confirm::SwitchSystem => (confirm::SWITCH_AND_REBOOT, false),
         Confirm::RemoveSystem => (confirm::REMOVE, true),
         Confirm::InstallSystem => (confirm::INSTALL, false),
@@ -2307,23 +2310,94 @@ pub fn advanced(cx: &Ctx) -> Frame {
     let (t, f, l) = (cx.t, cx.f, cx.state.lang);
     let mut c = page(cx);
     let top = t.m.content_top;
-    let tools = widgets::list(&mut c, t, f, top, &[
-        Row::new(l.pick(texts::page::FILES)).icon(BLUE, Icon::Folder),
-        Row::new(l.pick(texts::page::TERMINAL)).icon(SLATE, Icon::Terminal),
-        Row::new(l.pick(texts::page::RELABEL)).icon(PURPLE, Icon::Shield),
-        Row::new(l.pick(texts::page::FILESYSTEMS)).icon(RED, Icon::Mount),
-        Row::new(l.pick(texts::page::LOGS)).icon(ORANGE, Icon::Log),
-        Row::new(l.pick(texts::page::UPDATE)).icon(GREEN, Icon::Layers).trail(Trail::Value(update_value(cx))),
+    let mut rows = vec![
+        (Row::new(l.pick(texts::page::FILES)).icon(BLUE, Icon::Folder), Screen::Files),
+        (Row::new(l.pick(texts::page::TERMINAL)).icon(SLATE, Icon::Terminal), Screen::Terminal),
+        (Row::new(l.pick(texts::page::RELABEL)).icon(PURPLE, Icon::Shield), Screen::Relabel),
+    ];
+    if cx.state.offers(Screen::Root) {
+        rows.push((Row::new(l.pick(texts::page::ROOT)).icon(ORANGE, Icon::Lock), Screen::Root));
+    }
+    rows.extend([
+        (Row::new(l.pick(texts::page::FILESYSTEMS)).icon(RED, Icon::Mount), Screen::Filesystems),
+        (Row::new(l.pick(texts::page::LOGS)).icon(ORANGE, Icon::Log), Screen::Logs),
+        (Row::new(l.pick(texts::page::UPDATE)).icon(GREEN, Icon::Layers).trail(Trail::Value(update_value(cx))), Screen::Update),
     ]);
-    let out = hits(&tools.rows, &[
-        Action::Open(Screen::Files),
-        Action::Open(Screen::Terminal),
-        Action::Open(Screen::Relabel),
-        Action::Open(Screen::Filesystems),
-        Action::Open(Screen::Logs),
-        Action::Open(Screen::Update),
-    ]);
+    let (rows, opens): (Vec<Row>, Vec<Action>) = rows.into_iter().map(|(row, screen)| (row, Action::Open(screen))).unzip();
+    let tools = widgets::list(&mut c, t, f, top, &rows);
+    let out = hits(&tools.rows, &opens);
     Frame::new(t, c, out, l.pick(texts::page::ADVANCED), top)
+}
+
+/// Rooting the installed system: what it does, the kernel and whether it
+/// is rooted; then the tools to pick from and a swipe to root, or a swipe
+/// to take the root away, or why neither is offered.
+pub fn root(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = page(cx);
+    let mut out = Vec::new();
+    let top = t.m.content_top;
+    let title = l.pick(texts::page::ROOT);
+    let page = &s.root;
+    let mut y = widgets::paragraph(&mut c, t, f, top, l.pick(texts::root::WHAT));
+    let overview = match &page.overview {
+        None => return Frame::new(t, c, out, title, top),
+        Some(Err(why)) => {
+            widgets::footnote(&mut c, t, f, y, &texts::root::unread(l, why));
+            return Frame::new(t, c, out, title, top);
+        }
+        Some(Ok(overview)) => overview,
+    };
+    let named = |id: &str| overview.tools.iter().find(|tool| tool.id == id).map_or_else(|| id.to_string(), |tool| tool.name.clone());
+    let standing = match &overview.standing {
+        RootStanding::NotRooted => l.pick(texts::root::NOT_ROOTED).to_string(),
+        RootStanding::Rooted { tool: Some(id) } => texts::root::rooted_with(l, named(id)),
+        RootStanding::Rooted { tool: None } => l.pick(texts::root::ROOTED_OTHER).to_string(),
+    };
+    let facts = widgets::list(&mut c, t, f, y + t.m.card_gap, &[
+        Row::new(l.pick(texts::root::KERNEL)).trail(Trail::Text(&overview.release)),
+        Row::new(&standing).trail(Trail::None),
+    ]);
+    y = facts.bottom;
+    if let Some(block) = overview.block {
+        y = widgets::footnote(&mut c, t, f, y, l.pick(match block {
+            RootBlock::Locked => texts::root::LOCKED,
+            RootBlock::SecondSystem => texts::root::SECOND_SYSTEM,
+            RootBlock::Restart => texts::root::RESTART,
+            RootBlock::OwnKernel => texts::root::OWN_KERNEL,
+            RootBlock::OtherFamily => texts::root::OTHER_FAMILY,
+            RootBlock::BuiltIn => texts::root::BUILT_IN,
+        }));
+    }
+    if let Some(end) = &page.ended {
+        y = widgets::footnote(&mut c, t, f, y, &match end {
+            RootEnd::Rooted(id) => texts::root::rooted(l, named(id)),
+            RootEnd::Removed => l.pick(texts::root::REMOVED).to_string(),
+            RootEnd::Failed(why) => texts::root::failed(l, why),
+        });
+    }
+    if page.working {
+        widgets::footnote(&mut c, t, f, y, l.pick(texts::root::WORKING));
+        return Frame { back: false, ..Frame::new(t, c, out, title, top) };
+    }
+    let rooted = matches!(overview.standing, RootStanding::Rooted { .. });
+    let which = match (rooted, overview.block) {
+        (true, block) if !block.is_some_and(RootBlock::stops_removal) => Some(Confirm::Unroot),
+        (false, block) if !block.is_some_and(RootBlock::stops_rooting) && !overview.tools.is_empty() => Some(Confirm::Root),
+        _ => None,
+    };
+    if which == Some(Confirm::Root) {
+        let rows: Vec<Row> = overview.tools.iter().enumerate().map(|(k, tool)| Row::new(&tool.name).trail(Trail::CheckValue(&tool.version, Some(page.picked == k)))).collect();
+        let tools = widgets::list(&mut c, t, f, y + t.m.card_gap, &rows);
+        out.extend(hits(&tools.rows, &(0..rows.len()).map(Action::PickRootTool).collect::<Vec<_>>()));
+        y = tools.bottom;
+    }
+    if let Some(which) = which {
+        let (label, danger) = confirm_label(which, cx.state);
+        let track = widgets::confirm(&mut c, t, f, y + t.m.dp(24.0), label, danger, s.confirm);
+        out.push(Hit { rect: track, action: Action::Confirm(which) });
+    }
+    Frame::new(t, c, out, title, top)
 }
 
 /// Giving the data partition's files the SELinux labels the installed

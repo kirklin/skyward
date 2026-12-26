@@ -34,6 +34,9 @@ pub mod ramdisk {
     pub const TASK_PROFILES: &str = "system/etc/task_profiles.json";
     /// The init rules that set up file transfer's USB function.
     pub const MTP_RC: &str = "system/etc/init/skyward-mtp.rc";
+    /// The folder of the tools that root an installed system, one folder
+    /// to a tool, on a phone whose image carries them.
+    pub const ROOT: &str = "skyward/root";
 
     /// Whether the running root is Skyward's recovery ramdisk.
     pub fn in_recovery() -> bool {
@@ -86,6 +89,10 @@ pub struct DeviceConfig {
     /// whose server the recovery knows.
     #[serde(default)]
     pub update: Option<Update>,
+    /// How the phone's stock kernel takes root, on phones the recovery
+    /// carries root tools for.
+    #[serde(default)]
+    pub root: Option<Root>,
     /// The stock build the recovery is made on.
     #[serde(default)]
     pub stock: Option<Stock>,
@@ -323,6 +330,11 @@ pub struct Display {
     /// sliding over another rounds its leading corners to it.
     #[serde(default)]
     pub corner_radius: u32,
+    /// What is written each time the display has come back on and shows a
+    /// frame again, each value to its file, on a phone whose display
+    /// driver leaves something of turning the panel on to its own system.
+    #[serde(default)]
+    pub woken: Vec<Write>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -352,6 +364,25 @@ pub struct Touch {
     /// step of starting the controller.
     #[serde(default)]
     pub writes: Vec<Write>,
+    /// How the driver says it has its controller awake again once the
+    /// display is turned back on, on a phone whose driver resets the
+    /// controller then: the controller forgets what was written to it, so
+    /// the writes are made again once the driver says so.
+    #[serde(default)]
+    pub awake: Option<Awake>,
+    /// How many steps the controller tells a position in, across and down,
+    /// where it works positions out itself and the driver gives the range
+    /// of the finer ones the phone's touch service would work out.
+    #[serde(default)]
+    pub steps: Option<[i32; 2]>,
+}
+
+/// A file of a driver's and what it reads while the driver has its device
+/// awake.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Awake {
+    pub path: String,
+    pub reads: String,
 }
 
 /// Partitions as the phone itself mounts them.
@@ -501,6 +532,65 @@ fn default_true() -> bool {
 
 fn default_os_version_prop() -> String {
     "ro.build.display.id".into()
+}
+
+/// A phone whose installed system the recovery can root with a module its
+/// kernel loads.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Root {
+    /// The family the phone's stock kernel is of, as Android names it,
+    /// such as android14-6.1: a module loads only on a kernel of the
+    /// family it was built for.
+    pub kmi: String,
+}
+
+/// What the root page says of a tool the image carries, as the image
+/// packer wrote it into the tool's folder.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct RootTool {
+    pub name: String,
+    pub version: String,
+    /// Where the tool's source is.
+    pub source: String,
+    /// The family of kernel its module in the image is for.
+    pub kmi: String,
+}
+
+impl RootTool {
+    pub fn parse(text: &str) -> Result<RootTool> {
+        toml::from_str(text).context("read what the image says of a root tool")
+    }
+}
+
+/// What a family's name starts with in a kernel's release.
+const FAMILY: &str = "android";
+
+/// The family a kernel is of, by its release: `6.1.75-android14-11-g…` is
+/// of android14-6.1. A kernel its system's maker built for itself names
+/// no family, and is of none a module can count on.
+pub fn kernel_family(release: &str) -> Option<String> {
+    let mut fields = release.split('-');
+    let mut numbers = fields.next()?.split('.');
+    let (major, minor) = (numbers.next()?, numbers.next()?);
+    let number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+    let family = fields.next().filter(|f| f.strip_prefix(FAMILY).is_some_and(number))?;
+    (number(major) && number(minor)).then(|| format!("{family}-{major}.{minor}"))
+}
+
+/// The properties Android's own build names itself in: what it shows as
+/// its build, and the build's number.
+const BUILD_ID: &str = "ro.build.display.id";
+const BUILD_NUMBER: &str = "ro.build.version.incremental";
+
+/// The version of the installed system as the phone's maker numbers it,
+/// which the property named `prop` holds; none where the system is not the
+/// maker's. A maker's own property holds what its build is numbered, and a
+/// system built by others that carries the property, so that the maker's
+/// apps run on it, is numbered otherwise.
+pub fn makers_version(prop: &str, get: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let version = get(prop)?;
+    let makers = prop == BUILD_ID || prop == BUILD_NUMBER || get(BUILD_NUMBER).is_none_or(|number| number == version);
+    makers.then_some(version)
 }
 
 fn default_module_sources() -> Vec<String> {
@@ -903,6 +993,53 @@ mod tests {
         assert!(DeviceConfig::parse(&format!("{base}partition = \"modem\"\n")).is_ok());
         assert!(DeviceConfig::parse(&format!("{base}partition = \"by-name/modem\"\n")).is_err());
         assert!(DeviceConfig::parse(&format!("{base}partition = \"\"\n")).is_err());
+    }
+
+    #[test]
+    fn a_system_built_by_others_is_not_numbered_as_the_makers() {
+        let props = |pairs: &'static [(&'static str, &'static str)]| move |name: &str| pairs.iter().find(|(n, _)| *n == name).map(|(_, v)| v.to_string());
+        let makers = props(&[("ro.mi.os.version.incremental", "OS3.0.309.0.WOKCNXM"), ("ro.build.version.incremental", "OS3.0.309.0.WOKCNXM")]);
+        assert_eq!(makers_version("ro.mi.os.version.incremental", makers).as_deref(), Some("OS3.0.309.0.WOKCNXM"));
+        let others = props(&[("ro.mi.os.version.incremental", "OS3.0.304.0.WOKMIXM"), ("ro.build.version.incremental", "1796964177"), ("ro.build.display.id", "BP4A.251205.006")]);
+        assert_eq!(makers_version("ro.mi.os.version.incremental", others), None, "it carries the property for the maker's apps");
+        assert_eq!(makers_version("ro.build.display.id", others).as_deref(), Some("BP4A.251205.006"), "a build's own name is its own");
+        assert_eq!(makers_version("ro.mi.os.version.incremental", |_| None), None);
+    }
+
+    #[test]
+    fn a_kernels_release_names_its_family_where_it_is_a_standard_build() {
+        assert_eq!(kernel_family("6.1.75-android14-11-g2bc5a4cb9c33-ab12345").as_deref(), Some("android14-6.1"));
+        assert_eq!(kernel_family("5.15.148-android14-11-00001").as_deref(), Some("android14-5.15"));
+        assert_eq!(kernel_family("6.12.23-android16-5-gabc").as_deref(), Some("android16-6.12"));
+        assert_eq!(kernel_family("6.1.176-gedb8ab6735be"), None, "a maker's own build names none");
+        assert_eq!(kernel_family("6.1.75-androidx-1"), None);
+        assert_eq!(kernel_family("6-android14-11"), None);
+        assert_eq!(kernel_family(""), None);
+    }
+
+    #[test]
+    fn zorn_names_the_family_its_stock_kernel_is_of() {
+        let zorn = DeviceConfig::parse(include_str!("../../../devices/zorn.toml")).unwrap();
+        assert_eq!(zorn.root.map(|r| r.kmi).as_deref(), Some("android14-6.1"));
+        let nezha = DeviceConfig::parse(include_str!("../../../devices/nezha.toml")).unwrap();
+        assert!(nezha.root.is_none());
+    }
+
+    #[test]
+    fn zorn_waits_for_its_touch_driver_before_telling_the_touchscreen_again() {
+        let zorn = DeviceConfig::parse(include_str!("../../../devices/zorn.toml")).unwrap();
+        assert_eq!(zorn.partitions.mounted, ["persist"], "the secure world keeps its own files there");
+        assert_eq!(
+            zorn.touch.awake,
+            Some(Awake { path: "/sys/bus/spi/devices/spi2.0/fts_irq".into(), reads: "irq_depth:0".into() }),
+            "its driver resets the controller as the display comes back on"
+        );
+        let nezha = DeviceConfig::parse(include_str!("../../../devices/nezha.toml")).unwrap();
+        assert_eq!(nezha.touch.awake, None, "a controller that keeps what it was told is told once");
+        assert_eq!(zorn.touch.steps, Some([23040, 51200]), "sixteen steps to each of its 1440 by 3200 pixels");
+        assert_eq!(nezha.touch.steps, None, "a driver's own range is taken where it is the controller's");
+        assert_eq!(zorn.display.woken.len(), 1, "the panel is told to show what it is sent");
+        assert!(nezha.display.woken.is_empty());
     }
 
     #[test]

@@ -250,6 +250,15 @@ impl App {
                 }
                 self.state.relabel = None;
             }
+            // init_boot is written whole or the phone does not start, so
+            // the work is not left while it is under way.
+            Screen::Root => {
+                if self.state.root.working {
+                    self.say(l.pick(texts::root::WORKING), now);
+                    return false;
+                }
+                self.state.root = RootPage::default();
+            }
             // Work on a partition cannot be stopped halfway. Done, the
             // partition may hold another filesystem, and what is to be done
             // to it is chosen afresh.
@@ -362,6 +371,7 @@ impl App {
             Screen::Filesystems => vec![Effect::ReadFilesystems],
             Screen::Slot | Screen::Reboot => vec![Effect::ReadSlots],
             Screen::Systems => vec![Effect::ReadSystems],
+            Screen::Root => vec![Effect::ReadRoot],
             Screen::Restore => vec![self.find_backups()],
             // The wipe pages tell what wiping takes of the backups kept in
             // internal storage and of a second system, and how much each

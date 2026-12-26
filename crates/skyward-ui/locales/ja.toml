@@ -531,6 +531,24 @@ other = "{n} 件の SELinux コンテキストをルールに従って設定し�
 [relabel.stopped]
 other = "停止しました。{n} 件を設定し直しました。"
 
+[root]
+what = "このリカバリーが持つツールでメインシステムを root 化します。システムのカーネルはそのままです。完了後、Android でそのツールのアプリをインストールしてください。"
+kernel = "カーネル"
+not_rooted = "root 化されていません"
+rooted_with = "{tool} で root 化済み"
+rooted_other = "root 化済み（このリカバリーにないツールまたはバージョン）"
+working = "init_boot を書き込み中…"
+locked = "ブートローダーがロックされています。ロックされた端末は変更された init_boot を起動しません。"
+second_system = "ブートパーティションにセカンドシステムのイメージが入っています。先にメインシステムへ切り替えてください。"
+restart = "アップデートがインストール済みで、まだ起動していません。先にリカバリーへ再起動してください。"
+own_kernel = "このシステムのカーネルは系列を示していないため、ツールのモジュールを受け入れるかどうかは事前に分かりません。受け入れない場合、システムはこれまでどおり root なしで起動します。"
+other_family = "このカーネルは、このリカバリーのツールが対応するものとは別の系列です。"
+built_in = "このカーネルには root が組み込まれています。Android でそのアプリをインストールしてください。"
+rooted = "{tool} で root 化しました。Android でそのアプリをインストールしてください。"
+removed = "root を解除しました。ブートローダーを再ロックする前に、システム本来の init_boot を書き込んでください。"
+failed = "完了しませんでした: {why}"
+unread = "システムを root 化できるか読み取れませんでした: {why}"
+
 [logs]
 exported = "{folder} にエクスポートしました"
 export_failed = "エクスポートできませんでした：{why}"
@@ -575,6 +593,7 @@ delete = "スライドして削除"
 install_and_wipe = "スライドしてインストールと消去"
 merge = "スライドしてマージ"
 fix = "スライドして修復"
+root = "スライドして root 化"
 switch_and_reboot = "スライドして切り替えと再起動"
 remove = "スライドして削除"
 
@@ -604,6 +623,7 @@ restore = "復元"
 mount = "マウント"
 wipe = "データを消去"
 relabel = "SELinux コンテキストを修復"
+root = "Root"
 filesystems = "ファイルシステム"
 
 [home]
@@ -950,6 +970,7 @@ advanced = "shousaisettei shousai"
 files = "fairumaneja fairu kanri"
 terminal = "taminaru sheru"
 relabel = "kontekisuto shuufuku raberu"
+root = "root su ruuto kernelsu sukisu suupaayuuzaa"
 filesystems = "fairushisutemu shuufuku henkou"
 logs = "rogu ekusupoto roguekusupoto"
 update = "shisutemuappudeto appudeto koushin maji daunrodo"

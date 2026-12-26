@@ -1,9 +1,20 @@
 use anyhow::{bail, Context, Result};
+use std::sync::atomic::{AtomicI32, Ordering};
 
 /// The mark libbinder writes into every call header. Both ends have to agree
 /// on it: it tells apart the copies of libbinder a phone carries, and the one
-/// the recovery's own programs are built from is the recovery copy.
-const HEADER: i32 = i32::from_be_bytes(*b"RECO");
+/// the recovery's own programs are built from is the recovery copy. Where
+/// the installed system's service directory is the one spoken to, it and
+/// what registers with it are built from the system's copy.
+const RECOVERY_COPY: i32 = i32::from_be_bytes(*b"RECO");
+const SYSTEM_COPY: i32 = i32::from_be_bytes(*b"SYST");
+
+static HEADER: AtomicI32 = AtomicI32::new(RECOVERY_COPY);
+
+/// Open every call from here on with the mark of the system's copy.
+pub fn call_as_the_system() {
+    HEADER.store(SYSTEM_COPY, Ordering::Relaxed);
+}
 
 /// Strict mode gathers violations rather than acting on them; a caller with
 /// no policy of its own still sets that bit.
@@ -76,7 +87,7 @@ impl Parcel {
         let mut p = Parcel::default();
         p.i32(STRICT_MODE_PENALTY_GATHER);
         p.i32(UNSET_WORK_SOURCE);
-        p.i32(HEADER);
+        p.i32(HEADER.load(Ordering::Relaxed));
         p.string(interface);
         p
     }

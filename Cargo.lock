@@ -2475,6 +2475,7 @@ dependencies = [
  "skyward-backup",
  "skyward-binder",
  "skyward-block",
+ "skyward-bootimg",
  "skyward-config",
  "skyward-crypto",
  "skyward-files",
@@ -2696,13 +2697,16 @@ dependencies = [
  "hex",
  "rust-fs-core",
  "rust-fs-erofs",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "skyward-bootimg",
  "skyward-config",
  "skyward-programs",
  "tempfile",
+ "toml",
  "unpayload",
+ "ureq",
 ]
 
 [[package]]

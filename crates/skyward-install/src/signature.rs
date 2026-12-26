@@ -22,6 +22,68 @@ use zip::ZipArchive;
 /// updates are signed with.
 pub const CERTIFICATES: &str = "/system/etc/security/otacerts.zip";
 
+/// Where the installed system keeps the certificates of the keys its own
+/// updates are signed with, and where a package keeps the certificate of
+/// the key it says it was signed with.
+pub const SYSTEM_CERTIFICATES: &str = "/mnt/system/system/etc/security/otacerts.zip";
+pub const PACKAGE_CERTIFICATE: &str = "META-INF/com/android/otacert";
+
+/// The ending Android gives a certificate's name in a zip of them.
+const CERTIFICATE_ENDING: &str = ".x509.pem";
+
+/// The certificates in a zip of them, each as it is encoded under its PEM
+/// wrapping, which is what tells two of them apart.
+pub fn certificates<R: Read + Seek>(zip: R) -> Result<Vec<Vec<u8>>> {
+    let mut zip = ZipArchive::new(zip).context("read the certificates' zip")?;
+    let mut out = Vec::new();
+    for i in 0..zip.len() {
+        let mut entry = zip.by_index(i).context("open an entry of the certificates' zip")?;
+        if !entry.name().ends_with(CERTIFICATE_ENDING) {
+            continue;
+        }
+        let name = entry.name().to_string();
+        let mut pem = Vec::new();
+        entry.read_to_end(&mut pem).with_context(|| format!("read {name}"))?;
+        out.push(certificate(&pem).with_context(|| format!("read the certificate {name}"))?);
+    }
+    Ok(out)
+}
+
+/// A PEM certificate as it is encoded under its wrapping.
+pub fn certificate(pem: &[u8]) -> Result<Vec<u8>> {
+    Certificate::from_pem(pem).context("read the certificate")?.to_der().context("encode the certificate")
+}
+
+/// The certificate a package says it was signed with; none where it
+/// carries none.
+pub fn of_package<R: Read + Seek>(package: R) -> Result<Option<Vec<u8>>> {
+    let mut zip = ZipArchive::new(package).context("read what is in the package")?;
+    let mut entry = match zip.by_name(PACKAGE_CERTIFICATE) {
+        Ok(entry) => entry,
+        Err(zip::result::ZipError::FileNotFound) => return Ok(None),
+        Err(e) => return Err(e).with_context(|| format!("open the package's {PACKAGE_CERTIFICATE}")),
+    };
+    let mut pem = Vec::new();
+    entry.read_to_end(&mut pem).with_context(|| format!("read the package's {PACKAGE_CERTIFICATE}"))?;
+    certificate(&pem).map(Some)
+}
+
+/// A zip of `certificates` as Android's recovery and update_engine read
+/// one: each a PEM file of its own.
+pub fn zip_of(certificates: &[Vec<u8>]) -> Result<Vec<u8>> {
+    use std::io::Write;
+    use x509_cert::der::pem::LineEnding;
+    use x509_cert::der::EncodePem;
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (i, der) in certificates.iter().enumerate() {
+        let pem = Certificate::from_der(der).context("read a certificate")?.to_pem(LineEnding::LF).context("write a certificate out")?;
+        zip.start_file(format!("{i}{CERTIFICATE_ENDING}"), stored).context("add a certificate to the zip")?;
+        zip.write_all(pem.as_bytes()).context("add a certificate to the zip")?;
+    }
+    Ok(zip.finish().context("end the certificates' zip")?.into_inner())
+}
+
 /// A signed package ends in six bytes: how far back from its end the
 /// signature starts, two bytes of 0xff, and how long the zip's comment is,
 /// both little-endian.
@@ -93,7 +155,7 @@ pub fn keys<R: Read + Seek>(zip: R) -> Result<Vec<Key>> {
     let mut keys = Vec::new();
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).context("open an entry of the certificates' zip")?;
-        if !entry.name().ends_with(".x509.pem") {
+        if !entry.name().ends_with(CERTIFICATE_ENDING) {
             continue;
         }
         let name = entry.name().to_string();
@@ -231,6 +293,20 @@ mod tests {
     const RSA1024: &str = include_str!("../tests/signature/rsa1024.crt");
 
     /// An otacerts zip of these entries.
+    #[test]
+    fn a_zip_made_of_certificates_gives_them_back() {
+        let (a, b) = (certificate(TESTKEY.as_bytes()).unwrap(), certificate(EC.as_bytes()).unwrap());
+        let made = zip_of(&[a.clone(), b.clone()]).unwrap();
+        assert_eq!(super::certificates(Cursor::new(&made)).unwrap(), [a.clone(), b]);
+        assert_eq!(keys(Cursor::new(&made)).unwrap().len(), 2, "its keys are read as from the phone's own zip");
+        let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        w.start_file(PACKAGE_CERTIFICATE, zip::write::SimpleFileOptions::default()).unwrap();
+        std::io::Write::write_all(&mut w, TESTKEY.as_bytes()).unwrap();
+        let package = w.finish().unwrap().into_inner();
+        assert_eq!(of_package(Cursor::new(&package)).unwrap(), Some(a), "a package names the certificate it was signed with");
+        assert_eq!(of_package(Cursor::new(&made)).unwrap(), None, "and one that names none gives none");
+    }
+
     fn certificates(entries: &[(&str, &str)]) -> Vec<u8> {
         let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
         for (name, text) in entries {

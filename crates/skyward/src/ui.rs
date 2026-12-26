@@ -47,9 +47,11 @@ use skyward_ui::settings::{Keeper, Kept};
 use skyward_ui::surface::kms::KmsSurface;
 use skyward_ui::{Canvas, Fonts, Lang, Surface};
 use skyward_vab::{Merge, Standing};
+use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeSet, VecDeque};
 use std::fs;
-use std::io::Write;
+use std::hash::{Hash, Hasher};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -88,8 +90,12 @@ struct Backlight {
     path: PathBuf,
     /// The raw level at the top of the slider: the panel's normal maximum.
     top: u32,
-    /// The raw level last written; at first the one the bootloader left.
-    level: u32,
+    /// The raw level last written, where it is known to stand. It starts
+    /// unknown, and is forgotten as the panel comes on from off: enabling
+    /// a panel can set its backlight to 0 in the driver while the file
+    /// still reads the level from before, and a level only written where
+    /// it changes would then never be written again.
+    level: Option<u32>,
 }
 
 impl Backlight {
@@ -114,20 +120,36 @@ impl Backlight {
                 .with_context(|| format!("parse {name}"))
         };
         let top = normal_max(read("max_brightness")?)?;
-        let level = read("brightness")?;
-        Ok(Backlight { path: dir.join("brightness"), top, level })
+        // Read once so a file that cannot be read is told of now; the
+        // level itself is not taken as standing, as above.
+        let _ = read("brightness")?;
+        Ok(Backlight { path: dir.join("brightness"), top, level: None })
     }
 
     /// Light the panel at `level` of its normal maximum, or turn it off
     /// with `None`. The file is written only when the raw level changes.
     fn show(&mut self, level: Option<f32>) -> Result<()> {
         let raw = level.map_or(0, |v| ((v.clamp(0.0, 1.0) * self.top as f32).round() as u32).max(1));
-        if raw != self.level {
+        if self.level != Some(raw) {
             fs::write(&self.path, raw.to_string()).with_context(|| format!("write {}", self.path.display()))?;
             eprintln!("backlight {raw}");
-            self.level = raw;
+            self.level = Some(raw);
         }
         Ok(())
+    }
+
+    /// Forget the level last written, so the next one is written whatever
+    /// it is: the panel coming on from off may have set its backlight to
+    /// 0 in the driver after it was written.
+    fn forget(&mut self) {
+        self.level = None;
+    }
+
+    /// How the backlight stands, for a wake log: the file, the level last
+    /// written where it is known, and what the file reads now.
+    fn describe(&self) -> String {
+        let reads = fs::read_to_string(&self.path).map(|s| s.trim().to_string()).unwrap_or_else(|e| format!("unreadable: {e}"));
+        format!("backlight {} last written {:?}, reads {reads}", self.path.display(), self.level)
     }
 }
 
@@ -448,6 +470,359 @@ fn export_logs(logs: &[Log], device: &str, into: &Path, zone: &TimeZone) -> Resu
         }
     }
     Ok(folder)
+}
+
+/// The last `most` bytes of `text`, from the start of a line.
+fn tail(text: &[u8], most: usize) -> String {
+    let from = text.len().saturating_sub(most);
+    let text = &text[from..];
+    let text = match text.iter().position(|&b| b == b'\n') {
+        Some(at) if from > 0 => &text[at + 1..],
+        _ => text,
+    };
+    String::from_utf8_lossy(text).into_owned()
+}
+
+/// The marker that tells an automatic session folder from a folder of
+/// logs exported by hand, and the markers its ending leaves: one where
+/// the recovery was left in the ordinary way, the other where a later
+/// start found the session with no such ending, as a forced restart
+/// leaves it.
+const SESSION_MARKER: &str = "session.txt";
+const SESSION_CLEAN: &str = "CLEAN.txt";
+const SESSION_UNCLEAN: &str = "UNCLEAN.txt";
+
+/// How often the session's logs are brought up to date in internal
+/// storage, how often the kernel log among them is taken afresh, and how
+/// long a failure to write them waits before it is tried again. The
+/// recovery log is appended to; the kernel log is a snapshot of its tail,
+/// taken over the one before only where it changed.
+const SESSION_SYNC_EVERY: Duration = Duration::from_secs(1);
+const SESSION_KERNEL_EVERY: Duration = Duration::from_secs(5);
+const SESSION_RETRY_AFTER: Duration = Duration::from_secs(30);
+const SESSION_KERNEL_TAIL: usize = 1024 * 1024;
+const SESSION_RECOVERY_MOST: u64 = 2 * 1024 * 1024;
+
+/// This start's logs, kept in internal storage as they grow, in a folder
+/// of their own under `Skyward/logs`, so that a phone restarted by force
+/// -- a dark panel, the power key held -- still holds them in Android
+/// afterwards. Internal storage opens only once the data partition does,
+/// so until then the logs wait where they are written anyway, in the
+/// recovery's own folder and the kernel's ring, and are copied over
+/// whole when it opens. Leaving in the ordinary way takes the folder
+/// away again, so nothing is saved but where the phone is restarted
+/// by force; a later start that finds a session still standing marks
+/// and renames it as unclean, and leaves it there to be sent in.
+struct SessionLogs {
+    folder: Option<PathBuf>,
+    ownership: Option<Ownership>,
+    /// How much of the recovery log has been mirrored, and how much of
+    /// it the mirror holds where the cap cut it short.
+    mirrored: u64,
+    kept: u64,
+    truncated: bool,
+    /// A hash of the kernel snapshot last written, where one was.
+    kernel: Option<u64>,
+    next_sync: Instant,
+    next_kernel: Instant,
+    failing: bool,
+    clean: bool,
+}
+
+impl SessionLogs {
+    fn new() -> SessionLogs {
+        SessionLogs {
+            folder: None,
+            ownership: None,
+            mirrored: 0,
+            kept: 0,
+            truncated: false,
+            kernel: None,
+            next_sync: Instant::now(),
+            next_kernel: Instant::now(),
+            failing: false,
+            clean: false,
+        }
+    }
+
+    fn started(&self) -> bool {
+        self.folder.is_some()
+    }
+
+    /// Bring the session's folder up to date, starting it where internal
+    /// storage has just opened. A failure is told to the kernel log once
+    /// and tried again later; it never takes the pages down.
+    fn keep(&mut self, zone: &TimeZone, device: Option<&str>, force: bool, kernel_now: bool) {
+        if self.clean || (!force && Instant::now() < self.next_sync) {
+            return;
+        }
+        // The folder went with the data partition where that was erased
+        // and made afresh under this same start; a new session begins in
+        // the storage that stands now.
+        if self.folder.as_ref().is_some_and(|folder| !folder.exists()) {
+            self.folder = None;
+            self.ownership = None;
+            self.mirrored = 0;
+            self.kept = 0;
+            self.truncated = false;
+            self.kernel = None;
+        }
+        match self.sync(zone, device, kernel_now) {
+            Ok(()) => {
+                self.failing = false;
+                self.next_sync = Instant::now() + SESSION_SYNC_EVERY;
+            }
+            Err(e) => {
+                if !self.failing {
+                    let _ = skyward_sys::kmsg(&format!("the session logs were not kept: {e:#}"));
+                }
+                self.failing = true;
+                self.next_sync = Instant::now() + SESSION_RETRY_AFTER;
+            }
+        }
+    }
+
+    fn sync(&mut self, zone: &TimeZone, device: Option<&str>, kernel_now: bool) -> Result<()> {
+        if self.folder.is_none() {
+            self.start(zone, device)?;
+        }
+        let folder = self.folder.clone().context("the session folder stands")?;
+        let ownership = self.ownership.context("the session folder's ownership is known")?;
+        self.mirror_recovery(&folder)?;
+        if kernel_now || Instant::now() >= self.next_kernel {
+            self.snapshot_kernel(&folder, ownership)?;
+            self.next_kernel = Instant::now() + SESSION_KERNEL_EVERY;
+        }
+        Ok(())
+    }
+
+    /// Make this session's folder, first marking any earlier session
+    /// that ended without its clean marker and clearing any that ended
+    /// with one. Neither is allowed to keep this session from starting.
+    fn start(&mut self, zone: &TimeZone, device: Option<&str>) -> Result<()> {
+        let root = Path::new(skyward_crypto::data::SDCARD).join(STORAGE_LOGS);
+        let there = root.ancestors().find(|p| p.exists()).context("the root is always there")?;
+        let root_ownership = ownership(there)?;
+        skyward_files::make_folders(&root, root_ownership)?;
+        let stamp = skyward_ui::fmt::stamp(unix_now()?, zone);
+        match preserve_unclean(&root, root_ownership, &stamp) {
+            Ok(kept) => {
+                for folder in kept {
+                    let _ = skyward_sys::kmsg(&format!("a session that did not end cleanly is kept as {}", folder.display()));
+                }
+            }
+            Err(e) => {
+                let _ = skyward_sys::kmsg(&format!("sessions that did not end cleanly were not marked: {e:#}"));
+            }
+        }
+        if let Err(e) = prune_clean(&root, 0) {
+            let _ = skyward_sys::kmsg(&format!("old session logs were not cleared: {e:#}"));
+        }
+        let mut folder = None;
+        for nth in 1.. {
+            let name = if nth == 1 { format!("session-{stamp}") } else { format!("session-{stamp}-{nth}") };
+            match skyward_files::make_folder(&root, &name, root_ownership) {
+                Ok(made) => {
+                    folder = Some(made);
+                    break;
+                }
+                Err(e) if e.is::<skyward_files::Taken>() => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        let folder = folder.context("a name is found")?;
+        let ownership = ownership(&folder).unwrap_or(root_ownership);
+        write_new(&folder.join(SESSION_MARKER), format!("Skyward session logs, started {stamp}.\nrecovery.log and kernel.log are kept up to date here while internal storage is open.\nLeaving recovery in the ordinary way takes this folder away; a session found still standing at a later start ended by a forced restart, is marked {SESSION_UNCLEAN} and renamed with -unclean, and kept.\n").as_bytes(), ownership)?;
+        if let Some(device) = device {
+            write_new(&folder.join("device.txt"), device.as_bytes(), ownership)?;
+        }
+        write_new(&folder.join("recovery.log"), b"", ownership)?;
+        write_new(&folder.join("kernel.log"), b"", ownership)?;
+        sync_folder(&folder)?;
+        sync_folder(&root)?;
+        let _ = skyward_sys::kmsg(&format!("the session logs are kept in {}", folder.display()));
+        self.folder = Some(folder);
+        self.ownership = Some(ownership);
+        Ok(())
+    }
+
+    /// Append what the recovery log has grown by since the last mirror,
+    /// up to the cap. What is past the cap is passed over, so the mirror
+    /// stays the size it is allowed.
+    fn mirror_recovery(&mut self, folder: &Path) -> Result<()> {
+        let mut source = fs::File::open(skyward_sys::LOG).with_context(|| format!("read {}", skyward_sys::LOG))?;
+        let len = source.metadata().with_context(|| format!("look at {}", skyward_sys::LOG))?.len();
+        if len < self.mirrored {
+            self.mirrored = len;
+            return Ok(());
+        }
+        if len == self.mirrored {
+            return Ok(());
+        }
+        let room = SESSION_RECOVERY_MOST.saturating_sub(self.kept);
+        let take = (len - self.mirrored).min(room);
+        let mut bytes = vec![0u8; take as usize];
+        source.seek(SeekFrom::Start(self.mirrored)).with_context(|| format!("read {}", skyward_sys::LOG))?;
+        source.read_exact(&mut bytes).with_context(|| format!("read {}", skyward_sys::LOG))?;
+        let path = folder.join("recovery.log");
+        let mut file = fs::OpenOptions::new().append(true).open(&path).with_context(|| format!("write {}", path.display()))?;
+        file.write_all(&bytes).with_context(|| format!("write {}", path.display()))?;
+        self.kept += take;
+        if len - self.mirrored > take && !self.truncated {
+            file.write_all(b"\n[the session recovery log is cut here; later lines are not kept]\n").with_context(|| format!("write {}", path.display()))?;
+            self.truncated = true;
+        }
+        file.sync_data().with_context(|| format!("write {}", path.display()))?;
+        self.mirrored = len;
+        Ok(())
+    }
+
+    /// Write the kernel log's tail over the snapshot before, by way of a
+    /// file beside it, so a restart in the middle leaves the earlier
+    /// snapshot whole. One that has not changed is not written again.
+    fn snapshot_kernel(&mut self, folder: &Path, ownership: Ownership) -> Result<()> {
+        let kernel = skyward_sys::kernel_log().unwrap_or_default();
+        let text = tail(kernel.as_bytes(), SESSION_KERNEL_TAIL);
+        let mut hasher = DefaultHasher::new();
+        text.hash(&mut hasher);
+        let hash = hasher.finish();
+        let path = folder.join("kernel.log");
+        if self.kernel == Some(hash) && path.exists() {
+            return Ok(());
+        }
+        let writing = folder.join("kernel.log.new");
+        match fs::remove_file(&writing) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e).with_context(|| format!("take away {}", writing.display())),
+            _ => {}
+        }
+        write_new(&writing, text.as_bytes(), ownership)?;
+        fs::rename(&writing, &path).with_context(|| format!("move {} over {}", writing.display(), path.display()))?;
+        sync_folder(folder)?;
+        self.kernel = Some(hash);
+        Ok(())
+    }
+
+    /// Take the session folder away, where one stands, for leaving in
+    /// the ordinary way: nothing is saved but where the phone is
+    /// restarted by force. Where leaving then fails, the next keeping
+    /// finds the folder gone and starts a fresh session.
+    fn discard(&self) -> Result<()> {
+        let Some(folder) = &self.folder else { return Ok(()) };
+        fs::remove_dir_all(folder).with_context(|| format!("take away {}", folder.display()))?;
+        if let Some(root) = folder.parent() {
+            sync_folder(root)?;
+        }
+        Ok(())
+    }
+
+    /// Write the clean marker, where a session folder stands: the
+    /// fallback where the folder cannot be taken away on leaving, so
+    /// a later start clears it instead of keeping it as unclean. The
+    /// caller takes it away again where leaving then fails, so the
+    /// session goes on as one that has not ended.
+    fn mark_clean(&self, zone: &TimeZone, target: Target) -> Result<()> {
+        let Some(folder) = &self.folder else { return Ok(()) };
+        let ownership = self.ownership.context("the session folder's ownership is known")?;
+        let stamp = skyward_ui::fmt::stamp(unix_now()?, zone);
+        write_new(&folder.join(SESSION_CLEAN), format!("ended cleanly {stamp}, leaving for {target:?}\n").as_bytes(), ownership)?;
+        sync_folder(folder)
+    }
+
+    fn unmark_clean(&self) {
+        if let Some(folder) = &self.folder {
+            let _ = fs::remove_file(folder.join(SESSION_CLEAN));
+        }
+    }
+}
+
+/// Write `contents` into a new file at `path`, flushed before it is
+/// counted written.
+fn write_new(path: &Path, contents: &[u8], ownership: Ownership) -> Result<()> {
+    let mut file = skyward_files::make_file(path, ownership)?;
+    file.write_all(contents).with_context(|| format!("write {}", path.display()))?;
+    file.sync_all().with_context(|| format!("write {}", path.display()))
+}
+
+/// Flush a folder, so the names made or moved in it stand.
+fn sync_folder(folder: &Path) -> Result<()> {
+    fs::File::open(folder).and_then(|file| file.sync_all()).with_context(|| format!("write {}", folder.display()))
+}
+
+/// The automatic session folders in `root`, by name.
+fn session_folders(root: &Path) -> Result<Vec<PathBuf>> {
+    let mut folders = Vec::new();
+    let entries = match fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(folders),
+        Err(e) => return Err(e).with_context(|| format!("read {}", root.display())),
+    };
+    for entry in entries {
+        let entry = entry.with_context(|| format!("read {}", root.display()))?;
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with("session-") && path.is_dir() && path.join(SESSION_MARKER).exists() {
+            folders.push(path);
+        }
+    }
+    folders.sort();
+    Ok(folders)
+}
+
+/// Mark every session in `root` that has no clean marker as unclean and
+/// rename it so, where it is not already, and give where each stands
+/// now. One that cannot be marked does not keep the others from being.
+fn preserve_unclean(root: &Path, ownership: Ownership, stamp: &str) -> Result<Vec<PathBuf>> {
+    let mut kept = Vec::new();
+    let mut failed = None;
+    for folder in session_folders(root)? {
+        if folder.join(SESSION_CLEAN).exists() {
+            continue;
+        }
+        match preserve_one(&folder, ownership, stamp) {
+            Ok(there) => kept.push(there),
+            Err(e) => failed = Some(e),
+        }
+    }
+    match failed {
+        Some(e) if kept.is_empty() => Err(e),
+        _ => Ok(kept),
+    }
+}
+
+fn preserve_one(folder: &Path, ownership: Ownership, stamp: &str) -> Result<PathBuf> {
+    let marker = folder.join(SESSION_UNCLEAN);
+    if !marker.exists() {
+        write_new(&marker, format!("found without {SESSION_CLEAN} at the start of {stamp}: the session before ended by a forced restart, a crash, or a restart asked for outside the pages.\nIts logs are kept here as they stood.\n").as_bytes(), ownership)?;
+        sync_folder(folder)?;
+    }
+    let name = folder.file_name().context("a session folder has a name")?.to_string_lossy().into_owned();
+    if name.ends_with("-unclean") {
+        return Ok(folder.to_path_buf());
+    }
+    let renamed = folder.with_file_name(format!("{name}-unclean"));
+    if renamed.exists() {
+        return Ok(folder.to_path_buf());
+    }
+    fs::rename(folder, &renamed).with_context(|| format!("rename {} to {}", folder.display(), renamed.display()))?;
+    if let Some(root) = folder.parent() {
+        sync_folder(root)?;
+    }
+    Ok(renamed)
+}
+
+/// Take away all but the newest `keep` sessions in `root` that ended
+/// cleanly. The rest stand, however many there are.
+fn prune_clean(root: &Path, keep: usize) -> Result<()> {
+    let mut clean: Vec<PathBuf> = session_folders(root)?.into_iter().filter(|folder| folder.join(SESSION_CLEAN).exists()).collect();
+    clean.sort();
+    let spare = clean.len().saturating_sub(keep);
+    for folder in clean.into_iter().take(spare) {
+        fs::remove_dir_all(&folder).with_context(|| format!("take away {}", folder.display()))?;
+    }
+    if spare > 0 {
+        sync_folder(root)?;
+    }
+    Ok(())
 }
 
 /// Save `frame`, what the panel shows, as a picture named for when it was
@@ -1284,7 +1659,11 @@ struct Pages<'a> {
     info: skyward_info::DeviceInfo,
     unread: Untaken,
     fonts: Fonts,
-    surface: KmsSurface,
+    /// The display surface. It is taken out only while a wake from off
+    /// rebuilds it, the old DRM file being closed before the new one is
+    /// opened; a rebuild that fails ends the pages, as a failed wake
+    /// did before, and the process starts again.
+    surface: Option<KmsSurface>,
     /// The frame last drawn.
     screen: Canvas,
     inputs: Inputs,
@@ -1315,6 +1694,16 @@ struct Pages<'a> {
     blanked: bool,
     /// When the panel gone dark began to rest.
     rested_at: Option<Instant>,
+    /// When the backlight is written again after a wake from off, the
+    /// panel's enabling being done by then where it reset the backlight
+    /// after it was first written.
+    backlight_again_at: Option<Instant>,
+    /// When how a wake from off went is told to the kernel log, the
+    /// panel's enabling and the backlight's rewriting being in the logs
+    /// by then.
+    wake_outcome_at: Option<Instant>,
+    /// This start's logs, kept in internal storage as they grow.
+    session_logs: SessionLogs,
     /// Started for fastboot, the port goes to the phone's own fastbootd. The
     /// page says whether it came up and how far a computer has the port;
     /// why it did not come up goes to the kernel log and on screen.
@@ -1603,7 +1992,7 @@ impl<'a> Pages<'a> {
             info,
             unread,
             fonts,
-            surface,
+            surface: Some(surface),
             screen,
             inputs,
             started,
@@ -1620,6 +2009,9 @@ impl<'a> Pages<'a> {
             asked: None,
             blanked: false,
             rested_at: None,
+            backlight_again_at: None,
+            wake_outcome_at: None,
+            session_logs: SessionLogs::new(),
             fastboot,
             port_at,
             transfer,
@@ -1810,7 +2202,7 @@ impl<'a> Pages<'a> {
         let now = monotonic_ms();
         if self.leave_at.is_some_and(|at| now >= at) {
             self.leave_at = None;
-            power(self.leave)?;
+            self.leave(self.leave)?;
         }
         if !self.touch_known && self.started.elapsed() >= TOUCH_WAIT {
             self.touch_known = true;
@@ -1821,6 +2213,7 @@ impl<'a> Pages<'a> {
         }
         self.tick(now)?;
         self.take_readings(now)?;
+        self.wake_outcome_due();
         // In fastboot the page follows fastbootd and the cable each second.
         if self.fastboot && self.port_at.elapsed().as_secs() >= 1 {
             let (running, link) = fastboot_status()?;
@@ -1868,6 +2261,7 @@ impl<'a> Pages<'a> {
         self.decrypt_told(now)?;
         self.shell_told()?;
         self.take_in(drive_told, now)?;
+        self.sync_session_logs(false, false);
         self.offer_storage(now)
     }
 
@@ -1948,6 +2342,96 @@ impl<'a> Pages<'a> {
         Ok(())
     }
 
+    /// Tell the kernel log how the last wake from off went, once it
+    /// is due, and bring the session logs up to date with it. No file
+    /// of its own is saved: the session logs stand only where the
+    /// phone is restarted by force.
+    fn wake_outcome_due(&mut self) {
+        if self.wake_outcome_at.is_some_and(|at| Instant::now() >= at) {
+            self.wake_outcome_at = None;
+            let backlight = self.backlight.as_ref().map_or_else(|| "no backlight opened".to_string(), Backlight::describe);
+            let outcome = format!(
+                "wake from off: presenting the frame succeeded; the surface is {}; {backlight}",
+                if self.surface().is_on() { "on" } else if self.surface().is_off() { "off" } else { "resting" }
+            );
+            let _ = skyward_sys::kmsg(&outcome);
+            self.sync_session_logs(true, true);
+        }
+    }
+
+    /// Keep this start's logs in internal storage, where it is open:
+    /// brought up to date each second, and at once where `force` says,
+    /// with the kernel snapshot taken afresh where `kernel_now` says.
+    /// Before storage opens they wait where they are written anyway and
+    /// are copied over whole when it does. A failure is the kernel
+    /// log's to tell; the pages carry on.
+    fn sync_session_logs(&mut self, force: bool, kernel_now: bool) {
+        if !self.app.state.data.storage_open() {
+            return;
+        }
+        let device = (!self.session_logs.started()).then(|| self.info.report(&skyward_info::reported_props()));
+        self.session_logs.keep(self.app.state.zone(), device.as_deref(), force, kernel_now);
+    }
+
+    /// Leave recovery for `target` in the ordinary way: the session
+    /// logs are taken away before the phone is told to go, so nothing
+    /// is saved but where it is restarted by force. Where they cannot
+    /// be taken away they carry their clean marker instead, and a
+    /// later start clears them; neither keeps the phone here. Where
+    /// leaving itself fails, the marker is taken away and the session
+    /// goes on, in a fresh folder where the old one went.
+    fn leave(&mut self, target: Target) -> Result<()> {
+        let _ = skyward_sys::kmsg(&format!("leaving recovery for {target:?}"));
+        self.sync_session_logs(true, true);
+        if let Err(e) = self.session_logs.discard() {
+            let _ = skyward_sys::kmsg(&format!("the session logs were not taken away: {e:#}"));
+            if let Err(e) = self.session_logs.mark_clean(self.app.state.zone(), target) {
+                let _ = skyward_sys::kmsg(&format!("the session logs were not marked clean: {e:#}"));
+            }
+        }
+        match power(target) {
+            Ok(()) => {
+                self.session_logs.clean = true;
+                Ok(())
+            }
+            Err(e) => {
+                self.session_logs.unmark_clean();
+                Err(e)
+            }
+        }
+    }
+
+    /// The display surface, open whenever the pages are running.
+    fn surface(&self) -> &KmsSurface {
+        self.surface.as_ref().expect("the display surface is open")
+    }
+
+    fn surface_mut(&mut self) -> &mut KmsSurface {
+        self.surface.as_mut().expect("the display surface is open")
+    }
+
+    /// Rebuild the display surface after a wake from off was refused:
+    /// the old surface is dropped, closing its DRM file, and a fresh
+    /// one opened, whose first commit sets everything and brings the
+    /// panel straight on, as the first commit after the process
+    /// restarted did on the Turbo 3. Retrying on the old surface is
+    /// accepted there but leaves the panel dark in its doze mode, so
+    /// it is not tried. The panel is then put to rest and woken with
+    /// a dark frame, as `Pages::open` does when the recovery runs
+    /// again, so a touch controller that follows the panel wakes with
+    /// it. The pages and their state are untouched.
+    fn rebuild_surface(&mut self) -> Result<()> {
+        let (w, h) = self.surface().size();
+        drop(self.surface.take());
+        let mut surface = KmsSurface::open("/dev/dri/card0").context("rebuild the display surface")?;
+        surface.rest()?;
+        surface.present(&Canvas::new(w, h))?;
+        surface.settle()?;
+        eprintln!("display {}", surface.describe());
+        self.surface = Some(surface);
+        Ok(())
+    }
+
     /// Put the page on the panel where it changed, and light the panel,
     /// rest it or turn it off as the page asks. Gives whether the panel is
     /// lit, and whether a frame was shown.
@@ -1956,10 +2440,50 @@ impl<'a> Pages<'a> {
         let mut shown = false;
         if panel.is_some() {
             // A display turned off comes on again with a frame drawn for it.
-            if self.app.take_dirty() || !self.surface.is_on() {
+            if self.app.take_dirty() || !self.surface().is_on() {
+                let waking = self.surface().is_off();
                 let t0 = Instant::now();
                 self.app.compose(&mut self.screen, &self.fonts, &self.info, &self.shown_clock, now);
-                self.surface.present(&self.screen)?;
+                if let Err(e) = self.surface.as_mut().expect("the display surface is open").present(&self.screen) {
+                    if !waking {
+                        return Err(e);
+                    }
+                    // The display would not come on again on the surface
+                    // it went off on. Rebuild the surface and present the
+                    // frame on the fresh one, as a restarted process
+                    // would; only where that fails too is the wake given
+                    // up, and the process starts again as it did before.
+                    let _ = skyward_sys::kmsg(&format!("wake from off: presenting the frame failed: {e:#}; rebuilding the surface"));
+                    let mut rebuilt = self.rebuild_surface();
+                    if rebuilt.is_ok() {
+                        rebuilt = self.surface.as_mut().expect("the display surface is open").present(&self.screen);
+                    }
+                    if let Err(rebuild) = rebuilt {
+                        let outcome = format!("wake from off: presenting the frame failed: {e:#}; rebuilding the surface failed: {rebuild:#}");
+                        let _ = skyward_sys::kmsg(&outcome);
+                        self.sync_session_logs(true, true);
+                        return Err(rebuild);
+                    }
+                    let _ = skyward_sys::kmsg("wake from off: the surface was rebuilt and the frame presented");
+                }
+                if waking {
+                    // Enabling the panel can reset its backlight after the
+                    // level below is written, and can take a few hundred
+                    // milliseconds over it; the level is written again
+                    // once that is done, and how the wake went is told
+                    // to the kernel log once both are in the logs.
+                    if let Some(backlight) = &mut self.backlight {
+                        backlight.forget();
+                    }
+                    self.backlight_again_at = Some(Instant::now() + Duration::from_millis(400));
+                    self.wake_outcome_at = Some(Instant::now() + Duration::from_millis(700));
+                    // The recovery log of the wake stands in internal
+                    // storage at once, where it is open, so a panel that
+                    // stays dark through it and is restarted by force
+                    // leaves it there; the kernel snapshot follows when
+                    // the outcome is told above.
+                    self.sync_session_logs(true, false);
+                }
                 eprintln!("frame {:?} in {} ms", self.app.screen(), t0.elapsed().as_millis());
                 if let Some(path) = self.dump {
                     fs::write(path, &self.screen.data).with_context(|| format!("write {}", path.display()))?;
@@ -1972,33 +2496,43 @@ impl<'a> Pages<'a> {
             // to 0 and the display off, so an OLED that floors the backlight
             // above zero rather than cutting it shows nothing as it goes off.
             self.screen.data.fill(0);
-            self.surface.present(&self.screen)?;
-            self.surface.settle()?;
+            self.surface.as_mut().expect("the display surface is open").present(&self.screen)?;
+            self.surface_mut().settle()?;
             self.blanked = true;
         }
         // After the frame is on the panel, so a panel coming back on lights
         // with what it should show now, never with what it showed when it
         // went off.
-        if let Some(backlight) = &mut self.backlight {
-            if backlight.level == 0 && panel.is_some() {
-                self.surface.settle()?;
+        if panel.is_some() && self.backlight_again_at.is_some_and(|at| Instant::now() >= at) {
+            self.backlight_again_at = None;
+            if let Some(backlight) = &mut self.backlight {
+                backlight.forget();
             }
+        }
+        if panel.is_some() && self.backlight.as_ref().is_some_and(|backlight| backlight.level.is_none()) {
+            self.surface_mut().settle()?;
+        }
+        if let Some(backlight) = &mut self.backlight {
             backlight.show(panel)?;
         }
         if panel.is_some() {
             // Lit, a panel that came on again switches to its fastest
             // refresh.
-            self.surface.speed_up()?;
+            self.surface_mut().speed_up()?;
             self.rested_at = None;
-        } else if self.surface.is_on() {
+        } else if self.surface().is_on() {
             // With the backlight off, the panel rests, and the touch
             // controller following it stops drawing power.
-            self.surface.rest()?;
+            self.surface_mut().rest()?;
             self.rested_at = Some(Instant::now());
         } else if self.rested_at.is_some_and(|at| at.elapsed() >= REST) {
             // Rested long enough, the display goes off: the panel and the
-            // display processor feeding it stop drawing power.
-            self.surface.turn_off()?;
+            // display processor feeding it stop drawing power. The
+            // session logs stand whole in internal storage first, where
+            // it is open: the phone may sleep now, and a wake that stays
+            // dark may end in a forced restart.
+            self.sync_session_logs(true, true);
+            self.surface_mut().turn_off()?;
             self.rested_at = None;
         }
         Ok((panel.is_some(), shown))
@@ -2016,9 +2550,14 @@ impl<'a> Pages<'a> {
         // gets at least a millisecond.
         let floor = if shown { 0 } else { 1 };
         let until_due = self.app.deadline(now).map(|d| d.saturating_sub(now) as i32);
-        // A resting panel turns off once its rest is over.
+        // A resting panel turns off once its rest is over; a wake's
+        // backlight is written again and its outcome told once each is due.
         let rest_left = self.rested_at.map(|at| REST.saturating_sub(at.elapsed()).as_millis() as i32);
-        let timeout = if ahead { 0 } else { until_due.into_iter().chain(rest_left).min().map_or(1000, |t| t.clamp(floor, 1000)) };
+        let again_left = [self.backlight_again_at, self.wake_outcome_at]
+            .into_iter()
+            .flatten()
+            .map(|at| at.saturating_duration_since(Instant::now()).as_millis() as i32);
+        let timeout = if ahead { 0 } else { until_due.into_iter().chain(rest_left).chain(again_left).min().map_or(1000, |t| t.clamp(floor, 1000)) };
         sleeper.allow(self.may_sleep()?);
         let mut fds = vec![self.inputs.fd(), uevents.fd(), sleeper.fd()];
         if let Some(i) = &self.installer {
@@ -2101,7 +2640,7 @@ impl<'a> Pages<'a> {
             Some(sh) => !sh.waiting()?,
             None => false,
         };
-        Ok(self.surface.is_off()
+        Ok(self.surface().is_off()
             && !busy
             && !self.fastboot
             && !self.sideloading
@@ -2203,7 +2742,7 @@ impl Pages<'_> {
                     if again {
                         bcb::write(&self.misc, &bcb::Bcb { command: "boot-rescue".into(), args: Vec::new() })?;
                     }
-                    power(target)?;
+                    self.leave(target)?;
                 }
             }
         }
@@ -2457,7 +2996,7 @@ impl Pages<'_> {
                     }
                     self.switch_asked = false;
                     self.switched = true;
-                    power(Target::System)?;
+                    self.leave(Target::System)?;
                 }
                 systems::Event::Failed(why) => {
                     skyward_sys::kmsg(&format!("work on the systems failed: {why}"))?;
@@ -2845,7 +3384,7 @@ impl Pages<'_> {
             // still kept in misc asked.
             Effect::Reboot(target) => {
                 self.done_with_request()?;
-                power(target)?
+                self.leave(target)?
             }
             Effect::Dismiss => self.done_with_request()?,
             Effect::FactoryReset { keep, systems } => self.reset(keep, systems, now)?,
@@ -3515,6 +4054,57 @@ mod tests {
         let mut names: Vec<String> = fs::read_dir(folder).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         names.sort();
         names
+    }
+
+    #[test]
+    fn a_log_tail_starts_at_a_line() {
+        assert_eq!(tail(b"one\ntwo\nthree\n", 100), "one\ntwo\nthree\n");
+        assert_eq!(tail(b"one\ntwo\nthree\n", 10), "three\n");
+        assert_eq!(tail(b"", 10), "");
+    }
+
+    #[test]
+    fn a_session_without_a_clean_end_is_marked_renamed_and_kept() {
+        let root = std::env::temp_dir().join(format!("skyward-session-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let make = |name: &str, clean: bool| {
+            let folder = root.join(name);
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join(SESSION_MARKER), "session\n").unwrap();
+            fs::write(folder.join("recovery.log"), "log\n").unwrap();
+            if clean {
+                fs::write(folder.join(SESSION_CLEAN), "clean\n").unwrap();
+            }
+            folder
+        };
+        // A folder exported by hand carries no session marker and is
+        // left alone, however it is named.
+        let manual = root.join("20261226-120000");
+        fs::create_dir_all(&manual).unwrap();
+        fs::write(manual.join("recovery.log"), "log\n").unwrap();
+        make("session-20261226-100000", true);
+        make("session-20261226-110000", true);
+        make("session-20261226-120000", false);
+
+        let kept = preserve_unclean(&root, Ownership::Kept, "20261226-130000").unwrap();
+        assert_eq!(kept, [root.join("session-20261226-120000-unclean")]);
+        assert!(root.join("session-20261226-120000-unclean").join(SESSION_UNCLEAN).exists());
+        assert!(root.join("session-20261226-120000-unclean").join("recovery.log").exists());
+        // Marking again changes nothing.
+        assert_eq!(preserve_unclean(&root, Ownership::Kept, "20261226-140000").unwrap(), kept);
+
+        // Only the newest clean session is spared where one is kept; the
+        // unclean one and the manual export stand.
+        prune_clean(&root, 1).unwrap();
+        assert_eq!(
+            names_in(&root),
+            ["20261226-120000", "session-20261226-110000", "session-20261226-120000-unclean"]
+        );
+        // Keeping none, as a start does, clears every clean session and
+        // still leaves the unclean one and the manual export.
+        prune_clean(&root, 0).unwrap();
+        assert_eq!(names_in(&root), ["20261226-120000", "session-20261226-120000-unclean"]);
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

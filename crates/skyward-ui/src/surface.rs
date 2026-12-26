@@ -833,6 +833,17 @@ pub mod kms {
         }
     }
 
+    /// Tell the kernel log how a wake from off went, as well as stderr:
+    /// the kernel log is what is kept in internal storage, where stderr
+    /// alone would be lost with the process.
+    fn wake_log(text: &str) {
+        eprintln!("{text}");
+        if let Ok(mut kmsg) = OpenOptions::new().write(true).open("/dev/kmsg") {
+            use std::io::Write;
+            let _ = writeln!(kmsg, "<6>skyward: {text}");
+        }
+    }
+
     impl Drop for KmsSurface {
         fn drop(&mut self) {
             for buf in &self.bufs {
@@ -897,12 +908,32 @@ pub mod kms {
                 flags |= AtomicCommitFlags::ALLOW_MODESET;
             }
             self.settle()?;
-            self.card.atomic_commit(flags, req).context(if self.power == Power::On { "flip" } else { "turn the display on" })?;
             if self.power == Power::Off {
-                self.slow = self.fastest.is_some();
+                match self.card.atomic_commit(flags, req) {
+                    Ok(()) => {
+                        self.slow = self.fastest.is_some();
+                        self.flipping = true;
+                    }
+                    Err(e) => {
+                        // The Turbo 3's display driver refuses this commit
+                        // once the phone has slept with the display off:
+                        // its own log has the power mode staying off and
+                        // the refresh falling to 0, and the commit comes
+                        // back EINVAL. Giving the same surface everything
+                        // the first commit set is accepted, but takes the
+                        // panel only to its doze mode and leaves it dark,
+                        // so the pages rebuild the surface instead: a
+                        // fresh DRM file's first commit, as after the
+                        // process restarted, brings the panel straight on.
+                        wake_log(&format!("turn the display on: {e}; the surface is to be rebuilt"));
+                        return Err(e).context("turn the display on");
+                    }
+                }
+            } else {
+                self.card.atomic_commit(flags, req).context(if self.power == Power::On { "flip" } else { "turn the display on" })?;
+                self.flipping = true;
             }
             self.power = Power::On;
-            self.flipping = true;
             self.back = (self.back + 1) % self.bufs.len();
             Ok(())
         }

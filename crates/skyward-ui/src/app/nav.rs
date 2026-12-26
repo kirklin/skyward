@@ -134,6 +134,7 @@ impl App {
             Screen::Restore => fx.push(self.find_backups()),
             s @ (Screen::Wipe | Screen::FactoryReset) if left != Screen::FactoryReset => fx.extend(self.arrive_at(s)),
             Screen::Filesystem | Screen::Filesystems if left == Screen::PartWork => fx.push(Effect::ReadFilesystems),
+            Screen::KernelSu => fx.push(Effect::ReadKsu),
             _ => {}
         }
         fx
@@ -280,6 +281,21 @@ impl App {
                 }
                 None => {}
             },
+            Screen::KernelSu => {
+                if let Some(stage) = self.state.ksu_job.as_ref().filter(|j| j.outcome.is_none()).map(|j| j.stage) {
+                    let msg = match stage {
+                        Some(KsuStage::Patching | KsuStage::Write { .. }) => texts::toast::back::WRITING,
+                        _ => WAIT_OR_STOP,
+                    };
+                    self.say(l.pick(msg), now);
+                    return false;
+                }
+                self.state.asking_delete = false;
+            }
+            Screen::KernelSuModule => {
+                self.state.ksu_module = None;
+                self.state.asking_delete = false;
+            }
             // A restore that has begun writing cannot be stopped.
             Screen::BackupJob => {
                 let job = self.state.backup_job.as_ref().expect("the backup page shows work");
@@ -404,6 +420,7 @@ impl App {
                 self.state.skyward_check = SkywardCheck::Asking;
                 vec![Effect::CheckSkyward]
             }
+            Screen::KernelSu => vec![Effect::ReadKsu],
             Screen::Wlan if self.state.wlan.as_ref().is_some_and(|w| w.power == Power::On) => vec![Effect::ScanWlan],
             _ => Vec::new(),
         }

@@ -387,6 +387,9 @@ impl Phone {
                     None => folder.join(&file),
                 };
                 let text = fs::read_to_string(&at).with_context(|| format!("read {}", at.display()))?;
+                if text.trim().is_empty() {
+                    continue;
+                }
                 for described in description::read(&text).with_context(|| format!("read {}", in_its_place.as_deref().unwrap_or(&named)))? {
                     self.services.push(Service { described, file: named.clone() });
                 }

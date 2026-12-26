@@ -667,6 +667,76 @@ impl App {
                     return vec![Effect::StopSkywardUpdate];
                 }
             }
+            Action::PickKsuChannel(channel) => {
+                if self.state.ksu_working() {
+                    return Vec::new();
+                }
+                if self.state.ksu_channel != channel {
+                    self.state.ksu_channel = channel;
+                    self.state.ksu_check = KsuCheck::Idle;
+                    self.state.asking_delete = false;
+                    if self.state.ksu_job.as_ref().is_some_and(|j| j.outcome.is_some()) {
+                        self.state.ksu_job = None;
+                    }
+                    if self.state.online()
+                        && let Some(Ok(kmi)) = self.state.ksu_env.as_ref().map(|e| e.kmi.clone())
+                    {
+                        self.state.ksu_check = KsuCheck::Asking;
+                        self.refresh();
+                        return vec![Effect::CheckKsu { channel, kmi }];
+                    }
+                    self.refresh();
+                }
+            }
+            Action::CheckKsu => {
+                if !self.state.online() {
+                    self.open(Screen::Wlan);
+                    return self.arrive_at(Screen::Wlan);
+                }
+                if self.state.ksu_check != KsuCheck::Asking
+                    && let Some(Ok(kmi)) = self.state.ksu_env.as_ref().map(|e| e.kmi.clone())
+                {
+                    self.state.ksu_check = KsuCheck::Asking;
+                    self.refresh();
+                    return vec![Effect::CheckKsu { channel: self.state.ksu_channel, kmi }];
+                }
+            }
+            Action::StopKsuJob => {
+                if let Some(job) = self.state.ksu_job.as_mut()
+                    && job.outcome.is_none()
+                    && !job.stopping
+                    && matches!(job.stage, None | Some(KsuStage::Download { .. }))
+                {
+                    job.stopping = true;
+                    self.refresh();
+                    return vec![Effect::StopKsuJob];
+                }
+            }
+            Action::AskKsuRestore => {
+                self.state.asking_delete = !self.state.asking_delete;
+                self.state.confirm = 0.0;
+                self.refresh();
+            }
+            Action::KsuRefreshModules => return vec![Effect::KsuRefreshModules],
+            Action::OpenKsuModule(i) => {
+                if let Some(Ok(modules)) = &self.state.ksu_modules
+                    && let Some(m) = modules.get(i)
+                {
+                    self.state.ksu_module = Some(m.id.clone());
+                    self.state.asking_delete = false;
+                    self.state.confirm = 0.0;
+                    self.open(Screen::KernelSuModule);
+                }
+            }
+            Action::KsuToggleModule => {
+                if let Some(id) = self.state.ksu_module.clone()
+                    && let Some(Ok(modules)) = &self.state.ksu_modules
+                    && let Some(m) = modules.iter().find(|m| m.id == id)
+                {
+                    return vec![Effect::KsuSetModuleEnabled { id, enabled: !m.enabled }];
+                }
+            }
+            Action::KsuDisableAllModules => return vec![Effect::KsuDisableAllModules],
             Action::Unavailable(text) => self.say(text, now),
         }
         Vec::new()
@@ -990,6 +1060,44 @@ impl App {
                     fx.push(Effect::InstallSystem { size: choice.sizes[choice.size] });
                     self.state.install = Install::Systeming { name: choice.name.clone(), stage: None };
                     self.refresh();
+                }
+            }
+            Confirm::KsuPatch => {
+                if !self.state.online() {
+                    self.open(Screen::Wlan);
+                    return self.arrive_at(Screen::Wlan);
+                }
+                if !matches!(self.state.install, Install::Idle | Install::Finished { .. }) {
+                    self.say(l.pick(INSTALL_UNFINISHED), now);
+                    return fx;
+                }
+                if !self.state.ksu_working()
+                    && let KsuCheck::Answered(release) = &self.state.ksu_check
+                    && release.ready()
+                {
+                    let release = (**release).clone();
+                    self.state.asking_delete = false;
+                    self.state.ksu_job = Some(KsuJob { restore: false, stage: None, rate: 0, waiting: false, outcome: None, stopping: false });
+                    self.refresh();
+                    fx.push(Effect::PatchKsu(release));
+                }
+            }
+            Confirm::KsuRestore => {
+                if !matches!(self.state.install, Install::Idle | Install::Finished { .. }) {
+                    self.say(l.pick(INSTALL_UNFINISHED), now);
+                    return fx;
+                }
+                if !self.state.ksu_working() {
+                    self.state.asking_delete = false;
+                    self.state.ksu_job = Some(KsuJob { restore: true, stage: Some(KsuStage::Patching), rate: 0, waiting: false, outcome: None, stopping: false });
+                    self.refresh();
+                    fx.push(Effect::RestoreKsu);
+                }
+            }
+            Confirm::DeleteKsuModule => {
+                if let Some(id) = self.state.ksu_module.clone() {
+                    self.state.asking_delete = false;
+                    fx.push(Effect::KsuDeleteModule(id));
                 }
             }
         }

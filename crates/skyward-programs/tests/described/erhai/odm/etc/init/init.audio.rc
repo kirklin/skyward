@@ -1,0 +1,7 @@
+on post-fs-data
+	chown audioserver audio /dev/sipa_cmd
+	chmod 0666 /dev/sipa_cmd
+	chown audioserver audio /dev/sipa_tool
+	chmod 0666 dev/sipa_tool
+	chown audioserver audio /dev/aw882xx_smartpa
+	chmod 0666 /dev/aw882xx_smartpa

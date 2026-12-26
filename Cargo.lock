@@ -2026,6 +2026,7 @@ version = "0.8.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e058c7de0b26af77780c769414d6257830bb240f3c38477dbc2c16e5f54d6d4c"
 dependencies = [
+ "libc",
  "rand_chacha",
  "rand_core 0.6.4",
 ]
@@ -2475,11 +2476,13 @@ dependencies = [
  "skyward-backup",
  "skyward-binder",
  "skyward-block",
+ "skyward-bootimg",
  "skyward-config",
  "skyward-crypto",
  "skyward-files",
  "skyward-info",
  "skyward-install",
+ "skyward-ksu",
  "skyward-lp",
  "skyward-modules",
  "skyward-mtp",
@@ -2539,6 +2542,7 @@ dependencies = [
  "abootimg-oxide",
  "anyhow",
  "cpio",
+ "flate2",
  "libc",
  "lz4_flex 0.14.0",
  "tempfile",
@@ -2625,6 +2629,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "skyward-ksu"
+version = "0.6.1"
+dependencies = [
+ "abootimg-oxide",
+ "anyhow",
+ "hex",
+ "sha1 0.10.7",
+ "skyward-bootimg",
+ "tempfile",
+]
+
+[[package]]
 name = "skyward-lp"
 version = "0.6.1"
 dependencies = [
@@ -2663,15 +2679,19 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "cbc",
+ "ctr",
  "dhcproto",
  "hex",
  "hickory-proto",
  "httparse",
  "libc",
  "md-5",
+ "rand 0.8.8",
+ "rsa",
  "semver",
  "serde",
  "serde_json",
+ "sha1 0.10.7",
  "sha2 0.10.9",
  "skyward-block",
  "sntpc",
@@ -2798,6 +2818,7 @@ dependencies = [
  "serde_json",
  "skyward-info",
  "skyward-install",
+ "skyward-ksu",
  "skyward-net",
  "skyward-systems",
  "skyward-vab",

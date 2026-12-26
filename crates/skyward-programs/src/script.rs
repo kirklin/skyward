@@ -156,6 +156,21 @@ fn lines(text: &str) -> Result<Vec<(usize, Vec<String>)>> {
             '#' if word.is_none() => {
                 while chars.next_if(|&c| c != '\n').is_some() {}
             }
+            '/' if word.is_none() && words.is_empty() && chars.peek() == Some(&'/') => {
+                while chars.next_if(|&c| c != '\n').is_some() {}
+            }
+            '/' if word.is_none() && words.is_empty() && chars.peek() == Some(&'*') => {
+                chars.next();
+                while let Some(ch) = chars.next() {
+                    if ch == '\n' {
+                        number += 1;
+                    } else if ch == '*' && chars.peek() == Some(&'/') {
+                        chars.next();
+                        break;
+                    }
+                }
+                began = number;
+            }
             '"' => {
                 let quoted = word.get_or_insert_with(String::new);
                 loop {
@@ -400,5 +415,25 @@ mod tests {
         assert!(read("service a\n").is_err(), "a service without its program");
         assert!(read("service a /a\n    user\n").is_err(), "a user line that names none");
         assert!(read("service a /a\n    setenv \"A\n").is_err(), "a quote left open");
+    }
+
+    #[test]
+    fn c_style_comments_at_start_of_line_are_ignored() {
+        let script = read(
+            "/***************************************************************\n\
+             ** Copyright (C), 2020-2030, OPLUS Mobile Comm Corp., Ltd.\n\
+             ***************************************************************/\n\
+             //move to odm to control project\n\
+             //service vendor.contexthub-default /vendor/bin/hw/android.hardware.contexthub-service.qmi\n\
+             \x20   // class hal\n\
+             service vendor.a /vendor/bin/a\n\
+             \x20   // disabled\n\
+             \x20   user system\n",
+        )
+        .unwrap();
+        assert_eq!(script.programs.len(), 1);
+        assert_eq!(script.programs[0].name, "vendor.a");
+        assert!(!script.programs[0].disabled);
+        assert_eq!(script.programs[0].user.as_deref(), Some("system"));
     }
 }

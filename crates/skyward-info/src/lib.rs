@@ -311,8 +311,12 @@ pub fn collect_with(cfg: &DeviceConfig, battery: Option<Battery>) -> Result<Devi
     let system = SystemProps::current()?;
     Ok(DeviceInfo {
         // The system names the exact edition; the configured model covers a
-        // system whose partitions are not mounted.
-        model: system.get("ro.product.marketname").unwrap_or_else(|| cfg.device.model.clone()),
+        // system whose partitions are not mounted or whose market name is empty.
+        model: system
+            .get("ro.product.marketname")
+            .filter(|s| !s.is_empty())
+            .or_else(|| system.get("ro.vendor.oplus.market.enname").filter(|s| !s.is_empty()))
+            .unwrap_or_else(|| cfg.device.model.clone()),
         codename: cfg.device.codename.clone(),
         soc: cfg.device.soc.clone(),
         cpu: Some(cpu(Path::new(CPU))?),
@@ -423,23 +427,32 @@ const PROP_ORDER: [&str; 8] = ["system", "system_ext", "system_dlkm", "vendor", 
 const BOOT_PROPS: &str = "ro.boot.";
 
 /// The installed system's build properties from its mounted partitions, in
-/// init's order. Partitions init does not list, such as Xiaomi's mi_ext,
-/// come after the ones it does. Init has the properties the bootloader
-/// passes before it reads any of these, and a file may import another named
-/// after them, as Xiaomi's odm imports what each hardware version sets; so
-/// they come first here too, the same in a recovery as in the system.
+/// init's order. Partitions init does not list, such as Xiaomi's mi_ext or
+/// OPLUS's my_* partitions, come after the ones it does, with my_manifest last
+/// as OPLUS's init loads it. Init has the properties the bootloader passes
+/// before it reads any of these, and a file may import another named after
+/// them, as Xiaomi's odm imports what each hardware version sets; so they
+/// come first here too, the same in a recovery as in the system.
 pub fn installed_props(slot: Slot) -> Result<HashMap<String, String>> {
     let base = |m: &skyward_vab::Mounted| -> String {
         m.partition.strip_suffix(slot.suffix()).expect("mounted partitions carry the slot suffix").to_string()
     };
     let mut parts = skyward_vab::mounted_partitions(slot)?;
-    parts.sort_by_key(|m| PROP_ORDER.iter().position(|b| *b == base(m)).unwrap_or(PROP_ORDER.len()));
+    parts.sort_by_key(|m| {
+        let name = base(m);
+        if name == "my_manifest" {
+            PROP_ORDER.len() + 1
+        } else {
+            PROP_ORDER.iter().position(|b| *b == name).unwrap_or(PROP_ORDER.len())
+        }
+    });
     let mut props: HashMap<String, String> = skyward_sys::props(BOOT_PROPS).into_iter().collect();
     for m in &parts {
         let files: &[&str] = match base(m).as_str() {
             "system" => &["system/build.prop"],
             "vendor" => &["default.prop", "build.prop"],
-            _ => &["etc/build.prop"],
+            "odm" => &["build.prop", "etc/build.prop"],
+            _ => &["etc/build.prop", "build.prop"],
         };
         for f in files {
             let path = m.mount_point.join(f);

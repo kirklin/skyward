@@ -264,6 +264,18 @@ pub struct State {
     pub skyward_job: Option<SkywardJob>,
     /// How fast data went over the network joined in the last second.
     pub traffic: Traffic,
+    /// Selected KernelSU distribution channel.
+    pub ksu_channel: Channel,
+    /// Probed on-device KernelSU environment details.
+    pub ksu_env: Option<KsuEnv>,
+    /// Latest GitHub release check result for the selected KernelSU channel.
+    pub ksu_check: KsuCheck,
+    /// Active or finished KernelSU patch/restore job.
+    pub ksu_job: Option<KsuJob>,
+    /// Installed KernelSU modules under `/data/adb/modules`.
+    pub ksu_modules: Option<Result<Vec<KsuModule>, String>>,
+    /// ID of the module currently inspected on [`Screen::KernelSuModule`].
+    pub ksu_module: Option<String>,
 }
 
 impl Default for State {
@@ -372,6 +384,12 @@ impl Default for State {
             skyward_check: SkywardCheck::Idle,
             skyward_job: None,
             traffic: Traffic::default(),
+            ksu_channel: Channel::Official,
+            ksu_env: None,
+            ksu_check: KsuCheck::Idle,
+            ksu_job: None,
+            ksu_modules: None,
+            ksu_module: None,
         }
     }
 }
@@ -518,6 +536,11 @@ impl State {
     /// Whether Skyward is being updated.
     pub fn updating_skyward(&self) -> bool {
         self.skyward_job.as_ref().is_some_and(|j| j.outcome.is_none())
+    }
+
+    /// Whether a KernelSU boot patch or restore is currently under way.
+    pub fn ksu_working(&self) -> bool {
+        self.ksu_job.as_ref().is_some_and(|j| j.outcome.is_none())
     }
 
     /// What the list open under the file manager's round button offers in

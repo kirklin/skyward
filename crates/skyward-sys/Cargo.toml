@@ -9,5 +9,7 @@ workspace = true
 
 [dependencies]
 anyhow = { workspace = true }
-libc = { workspace = true }
 skyward-block = { path = "../skyward-block" }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }

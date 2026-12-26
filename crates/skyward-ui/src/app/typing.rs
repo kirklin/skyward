@@ -62,7 +62,7 @@ impl App {
         if matches!(self.drag, Drag::Caret { .. }) {
             self.drag = Drag::Held;
         }
-        let mut fx = self.act(action, now);
+        let mut fx = self.activate(action, now);
         self.keep_keys_of_page();
         for k in 0..self.key_holds.len() {
             if let KeyStage::Modifier { was, .. } = self.key_holds[k].stage {
@@ -105,6 +105,7 @@ impl App {
         }
         let stage = match self.modifier_on(action) {
             Some(was) => {
+                fx.extend(self.touch_feedback(HapticScene::Key, false));
                 fx.extend(self.set_modifier(action, true, now));
                 KeyStage::Modifier { was, chorded: false }
             }
@@ -317,6 +318,18 @@ mod tests {
 
     fn cursor(app: &App) -> (usize, usize) {
         app.state.editor.as_ref().expect("a file is open").cursor()
+    }
+
+    #[test]
+    fn detailed_feedback_taps_once_for_a_typed_key_and_stays_quiet_when_muted() {
+        let (f, i) = (fonts(), info());
+        let mut app = opened(Screen::Search, &f, &i);
+        app.enable_detailed_haptics();
+        assert!(down(&mut app, &f, &i, 0, key('a'), 0).is_empty());
+        assert_eq!(app.touch(Touch::Up(0), &f, 10), [Effect::HapticScene(HapticScene::Key)]);
+        app.state.vibrate = false;
+        assert!(tap_with(&mut app, &f, &i, 0, key('b'), 20).is_empty());
+        assert_eq!(app.state.search, "ab");
     }
 
     #[test]

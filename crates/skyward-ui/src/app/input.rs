@@ -4,6 +4,45 @@
 use super::*;
 
 impl App {
+    /// An existing cue uses the original click on phones without profiles.
+    pub(super) fn touch_feedback(&self, scene: HapticScene, existing: bool) -> Option<Effect> {
+        if !self.state.vibrate {
+            return None;
+        }
+        if self.detailed_haptics { Some(Effect::HapticScene(scene)) } else { existing.then_some(Effect::Haptic) }
+    }
+
+    /// A control activated by the user, with feedback before its work starts.
+    pub(super) fn activate(&mut self, action: Action, now: u64) -> Vec<Effect> {
+        let scene = match action {
+            Action::Back | Action::CloseSearch => Some(HapticScene::Back),
+            Action::Toggle(_) | Action::MountToggle(_) | Action::TickEntry(_) | Action::TickAll => Some(HapticScene::Switch),
+            action if typing::is_key(action) => Some(HapticScene::Key),
+            Action::Slider(_) | Action::Pattern | Action::Confirm(_) => None,
+            _ => Some(HapticScene::Click),
+        };
+        let mut fx = self.act(action, now);
+        if let Some(cue) = scene.and_then(|scene| self.touch_feedback(scene, false)) {
+            fx.insert(0, cue);
+        }
+        fx
+    }
+
+    /// Preview a new slider detent. On release include a detent skipped
+    /// while moving too quickly for short pulses to be distinct.
+    fn slider_feedback(&mut self, which: Slider, now: u64, released: bool) -> Option<Effect> {
+        if !self.detailed_haptics {
+            return self.touch_feedback(HapticScene::Slider, released && which == Slider::Vibration);
+        }
+        let cue = self.touch_feedback(HapticScene::Slider, false)?;
+        let detent = (self.level(which) * 10.0).round() as u8;
+        if self.slider_haptic.is_some_and(|(last, at)| last == detent || (!released && now.saturating_sub(at) < 80)) {
+            return None;
+        }
+        self.slider_haptic = Some((detent, now));
+        Some(cue)
+    }
+
     pub fn touch(&mut self, mut ev: Touch, f: &Fonts, now: u64) -> Vec<Effect> {
         // A finger on the dark panel lights nothing, as on the phone's own
         // system, where the power key lights it.
@@ -199,7 +238,9 @@ impl App {
                     // A handle of the editor's selection is held at once.
                     Some((Action::Edit(EditPart::Handle(end)), _)) => self.grab_handle(end, x, y + scroll, now),
                     Some((Action::Slider(which), track)) => {
+                        self.slider_haptic = None;
                         self.set_slider(&t, which, track, x);
+                        fx.extend(self.slider_feedback(which, now, false));
                         Drag::Slider(which, track)
                     }
                     Some((Action::Confirm(which), track)) if self.on_knob(track, x) => {
@@ -209,6 +250,9 @@ impl App {
                     Some((Action::Pattern, _)) => {
                         self.state.pattern.clear();
                         self.trace(&t, x, y + scroll);
+                        if !self.state.pattern.is_empty() {
+                            fx.extend(self.touch_feedback(HapticScene::Key, false));
+                        }
                         Drag::Pattern
                     }
                     _ => {
@@ -301,14 +345,15 @@ impl App {
                     let ready = travel > m.dp(BACK_SWIPE_DP);
                     // A tap of the motor as the `<` appears, as the system
                     // gives.
-                    if ready && !armed && self.state.vibrate {
-                        fx.push(Effect::Haptic);
+                    if ready && !armed {
+                        fx.extend(self.touch_feedback(HapticScene::Back, true));
                     }
                     self.drag = Drag::Edge { start, from_left, armed: ready, x, cy };
                     self.dirty = true;
                 }
                 Drag::Slider(which, track) => {
                     self.set_slider(&t, which, track, x);
+                    fx.extend(self.slider_feedback(which, now, false));
                     self.drag = Drag::Slider(which, track);
                 }
                 Drag::Confirm { which, track, grab } => {
@@ -318,7 +363,11 @@ impl App {
                     self.drag = Drag::Confirm { which, track, grab };
                 }
                 Drag::Pattern => {
+                    let before = self.state.pattern.len();
                     self.trace(&t, x, y + scroll);
+                    if self.state.pattern.len() > before {
+                        fx.extend(self.touch_feedback(HapticScene::Key, false));
+                    }
                     self.drag = Drag::Pattern;
                 }
                 Drag::History { last, carry, pitch } => {
@@ -354,7 +403,7 @@ impl App {
                         p.lift(now);
                     }
                     let field = self.field.take();
-                    fx.extend(self.act(a, now));
+                    fx.extend(self.activate(a, now));
                     // A tap on a field also puts its cursor where the
                     // finger was.
                     if let Some(field) = field {
@@ -407,13 +456,14 @@ impl App {
                     self.state.confirm = 0.0;
                     self.repaint_confirm(&t, f, which, track);
                     if done {
+                        fx.extend(self.touch_feedback(HapticScene::Click, false));
                         fx.extend(self.confirmed(which, now));
                     }
                 }
                 Drag::Pattern => fx.extend(self.drawn(now)),
                 // Let go, the strength slider taps the motor as strongly as
                 // it was left at.
-                Drag::Slider(Slider::Vibration, _) if self.state.vibrate => fx.push(Effect::Haptic),
+                Drag::Slider(which, _) => fx.extend(self.slider_feedback(which, now, true)),
                 _ => {}
             },
         }
@@ -570,7 +620,7 @@ impl App {
         match key {
             Key::Back => {
                 self.button = Some((key, Press::Spent));
-                self.act(Action::Back, at)
+                self.activate(Action::Back, at)
             }
             Key::VolumeUp | Key::VolumeDown => {
                 let down = key == Key::VolumeDown;
@@ -597,7 +647,7 @@ impl App {
                     None => {
                         self.button = Some((key, Press::Spent));
                         self.sleep(now);
-                        return vec![Effect::Ticks];
+                        return if !self.detailed_haptics || self.state.vibrate { vec![Effect::Ticks] } else { Vec::new() };
                     }
                 }
                 Vec::new()

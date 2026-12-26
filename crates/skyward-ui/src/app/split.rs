@@ -547,6 +547,7 @@ impl App {
             return fx;
         }
         if let Some(Action::Open(target)) = tap_action {
+            fx.extend(self.touch_feedback(HapticScene::Click, false));
             fx.extend(self.open_from_sidebar(target, now));
         }
         fx

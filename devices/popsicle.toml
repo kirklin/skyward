@@ -93,8 +93,13 @@ strength = { lightest = 0.34, strongest = 1.0 }
 firmware = "/odm/firmware"
 period_ms = 6
 
-# The stock touch and screen-lock effects in this firmware's RAM bank.
+# The stock effects in this firmware's RAM bank.
 [haptics.cirrus.ram]
 revision = "42.0.26"
 click = { index = 3, samples = 121 }
 screen_off = { index = 37, samples = 516 }
+key = { index = 7, samples = 107 }
+back = { index = 0, samples = 92 }
+switch = { index = 9, samples = 92 }
+slider = { index = 5, samples = 78 }
+long_press = { index = 0, samples = 92 }

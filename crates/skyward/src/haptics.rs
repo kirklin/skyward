@@ -1,7 +1,8 @@
 use crate::waveform::{linear_share, made, scaled, share, ticks, RATE, TICKS_RATE};
 use anyhow::{ensure, Context, Result};
 use evdev::raw_stream::RawDevice;
-use skyward_config::{CirrusWaveform, Strength};
+use skyward_config::{CirrusRam, CirrusWaveform, Strength};
+use skyward_ui::app::HapticScene;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::os::fd::AsRawFd;
@@ -44,6 +45,7 @@ pub struct Haptics {
     dev: File,
     click: Click,
     ticks: Click,
+    ram: Option<CirrusRam>,
     strength: Strength,
     /// Whether the driver is given the strength in the samples it plays.
     scale_samples: bool,
@@ -78,15 +80,15 @@ impl Haptics {
     /// fills the driver's queue with what it plays, so the click is loaded
     /// only as it is played.
     pub fn open(cfg: &skyward_config::Haptics) -> Result<Haptics> {
-        let (dev, click, ticks) = if let Some(profile) = &cfg.cirrus {
+        let (dev, click, ticks, ram) = if let Some(profile) = &cfg.cirrus {
             let (path, dev) = cirrus_motor(&profile.firmware)?;
             let revision = path.file_name().and_then(|event| fs::read_to_string(Path::new("/sys/class/input").join(event).join("device/default/fw_rev")).ok());
             if let Some(ram) = profile.ram.as_ref().filter(|ram| revision.as_deref().map(str::trim) == Some(ram.revision.as_str())) {
                 eprintln!("haptics {}: CS40L26 factory RAM effects with firmware {}", path.display(), ram.revision);
-                (dev, Click::CirrusRam(ram.click), Click::CirrusRam(ram.screen_off))
+                (dev, Click::CirrusRam(ram.click), Click::CirrusRam(ram.screen_off), Some(ram.clone()))
             } else {
                 eprintln!("haptics {}: CS40L26 periodic pulse, period {} ms, firmware {:?}", path.display(), profile.period_ms, revision.as_deref().map(str::trim));
-                (dev, Click::Cirrus { period_ms: profile.period_ms }, Click::Cirrus { period_ms: profile.period_ms })
+                (dev, Click::Cirrus { period_ms: profile.period_ms }, Click::Cirrus { period_ms: profile.period_ms }, None)
             }
         } else {
             let (path, dev) = motor(None)?.context("no input device takes force-feedback effects")?;
@@ -101,20 +103,9 @@ impl Haptics {
                     Click::Samples { data: made(hz), rate: RATE }
                 }
             };
-            (dev, click, Click::Samples { data: ticks(hz), rate: TICKS_RATE })
+            (dev, click, Click::Samples { data: ticks(hz), rate: TICKS_RATE }, None)
         };
-        Ok(Haptics { dev, click, ticks, strength: cfg.strength, scale_samples: cfg.scale_samples, playing: Arc::new(Mutex::new(None)), clicks: 0 })
-    }
-
-    /// One short click at the strength the slider's `position` gives, after
-    /// taking away one still playing. Gives how long it plays.
-    pub fn click(&mut self, position: f32) -> Result<Duration> {
-        self.start(false, self.strength_at(position, false))
-    }
-
-    /// The screen-off effect. Cirrus uses the same slider range as touches.
-    pub fn ticks(&mut self, position: f32) -> Result<Duration> {
-        self.start(true, self.strength_at(position, true))
+        Ok(Haptics { dev, click, ticks, ram, strength: cfg.strength, scale_samples: cfg.scale_samples, playing: Arc::new(Mutex::new(None)), clicks: 0 })
     }
 
     fn strength_at(&self, position: f32, ticks: bool) -> f32 {
@@ -127,15 +118,24 @@ impl Haptics {
         }
     }
 
-    /// Play the ticks, or else the click, at `share` of its full strength,
-    /// after taking away what still plays.
-    fn start(&mut self, ticks: bool, share: f32) -> Result<Duration> {
+    /// Play the requested feedback at the strength the slider gives.
+    pub fn play(&mut self, scene: HapticScene, position: f32) -> Result<Duration> {
+        let ticks = scene == HapticScene::ScreenOff;
+        let share = self.strength_at(position, ticks);
+        let wave = self.ram.as_ref().and_then(|ram| match scene {
+            HapticScene::Key => ram.key,
+            HapticScene::Back => ram.back,
+            HapticScene::Switch => ram.switch,
+            HapticScene::Slider => ram.slider,
+            HapticScene::LongPress => ram.long_press,
+            HapticScene::Click | HapticScene::ScreenOff => None,
+        }).map(Click::CirrusRam);
+        let effect = wave.as_ref().unwrap_or(if ticks { &self.ticks } else { &self.click });
         let dev = self.dev.try_clone().context("share the motor")?;
         let mut playing = self.playing.lock().expect("no thread panics while it holds the click playing");
         if let Some((slot, _)) = playing.take() {
             erase(&self.dev, slot).context("take away the click still playing")?;
         }
-        let effect = if ticks { &self.ticks } else { &self.click };
         let rest = if effect.is_cirrus() {
             // Cirrus takes master gain as a percentage and buzz level as a byte.
             event(&mut self.dev, FF_GAIN, (share.clamp(0.0, 1.0) * 100.0).round() as i32).context("set CS40L26 gain")?;
@@ -184,11 +184,12 @@ impl Haptics {
 pub fn probe(cfg: &skyward_config::Haptics, position: f32, ticks: bool) -> Result<()> {
     let mut haptics = Haptics::open(cfg)?;
     let strength = haptics.strength_at(position, ticks);
-    let (what, length) = if ticks {
-        ("ticks", haptics.ticks(position)?)
+    let (what, scene) = if ticks {
+        ("ticks", HapticScene::ScreenOff)
     } else {
-        ("click", haptics.click(position)?)
+        ("click", HapticScene::Click)
     };
+    let length = haptics.play(scene, position)?;
     // Once it has played out, what played goes with the device as the
     // command ends.
     std::thread::sleep(length);

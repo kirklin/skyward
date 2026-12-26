@@ -254,11 +254,7 @@ impl App {
         self.state.file = Some(entry);
         self.state.asking_delete = false;
         self.open(Screen::FileInfo);
-        if self.state.vibrate {
-            vec![Effect::Haptic]
-        } else {
-            Vec::new()
-        }
+        self.touch_feedback(HapticScene::LongPress, true).into_iter().collect()
     }
 
     /// Have the entries of the folder shown ticked, none of them yet, or

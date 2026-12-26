@@ -260,6 +260,11 @@ pub struct CirrusRam {
     pub revision: String,
     pub click: CirrusWaveform,
     pub screen_off: CirrusWaveform,
+    pub key: Option<CirrusWaveform>,
+    pub back: Option<CirrusWaveform>,
+    pub switch: Option<CirrusWaveform>,
+    pub slider: Option<CirrusWaveform>,
+    pub long_press: Option<CirrusWaveform>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -608,7 +613,8 @@ impl DeviceConfig {
                 ensure!(cirrus.period_ms > 0, "[haptics.cirrus] period_ms must be positive");
                 if let Some(ram) = &cirrus.ram {
                     ensure!(!ram.revision.trim().is_empty(), "[haptics.cirrus.ram] needs a firmware revision");
-                    for wave in [ram.click, ram.screen_off] {
+                    let waves = [Some(ram.click), Some(ram.screen_off), ram.key, ram.back, ram.switch, ram.slider, ram.long_press];
+                    for wave in waves.into_iter().flatten() {
                         ensure!(i16::try_from(wave.index).is_ok() && wave.samples > 0, "[haptics.cirrus.ram] needs a valid RAM index and nonempty waveform");
                     }
                 }
@@ -764,6 +770,11 @@ mod tests {
             revision: "42.0.26".into(),
             click: CirrusWaveform { index: 3, samples: 121 },
             screen_off: CirrusWaveform { index: 37, samples: 516 },
+            key: Some(CirrusWaveform { index: 7, samples: 107 }),
+            back: Some(CirrusWaveform { index: 0, samples: 92 }),
+            switch: Some(CirrusWaveform { index: 9, samples: 92 }),
+            slider: Some(CirrusWaveform { index: 5, samples: 78 }),
+            long_press: Some(CirrusWaveform { index: 0, samples: 92 }),
         }));
         for bad in [text.replace("period_ms = 6", "period_ms = 0"), text.replace("/odm/firmware", "odm/firmware"), text.replace("samples = 121", "samples = 0")] {
             assert!(DeviceConfig::parse(&bad).is_err());

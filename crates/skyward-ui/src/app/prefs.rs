@@ -462,6 +462,22 @@ mod tests {
     }
 
     #[test]
+    fn detailed_switch_feedback_respects_the_vibration_setting() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Settings, W, H, PPD);
+        app.enable_detailed_haptics();
+        assert!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::Vibrate), 500).is_empty());
+        let action = Action::Toggle(Switch::FileTransfer);
+        let (_, y) = spot(&mut app, &f, &i, action);
+        if y > H as f32 * 0.9 {
+            scroll_to(&mut app, &f, y - H as f32 * 0.8, 600);
+        }
+        assert_eq!(tap_at(&mut app, &f, &i, action, 2000), [Effect::FileTransfer(false)]);
+        assert_eq!(app.activate(Action::Toggle(Switch::Vibrate), 2500), [Effect::HapticScene(HapticScene::Switch)]);
+        assert_eq!(tap_at(&mut app, &f, &i, action, 3000), [Effect::HapticScene(HapticScene::Switch), Effect::FileTransfer(true)]);
+    }
+
+    #[test]
     fn the_adb_switch_has_the_runtime_follow_it_and_leaves_file_transfer_alone() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Settings, W, H, PPD);
@@ -560,6 +576,23 @@ mod tests {
         app.touch(Touch::Down(0, track.x, y), &f, 0);
         assert!(app.touch(Touch::Up(0), &f, 0).is_empty(), "with touch vibration off, the motor stays still");
         assert_eq!(app.state.vibration, 0.0, "the strength still moves, down to the slider's left end");
+    }
+
+    #[test]
+    fn detailed_slider_feedback_limits_drag_pulses_and_previews_the_final_detent() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Settings, W, H, PPD);
+        app.enable_detailed_haptics();
+        let track = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::Slider(Slider::Vibration)).unwrap().rect;
+        let y = track.centre().1 - app.top().1;
+        let x = |position| track.x + track.h / 2.0 + (track.w - track.h) * position;
+        let cue = [Effect::HapticScene(HapticScene::Slider)];
+        assert_eq!(app.touch(Touch::Down(0, x(0.2), y), &f, 100), cue);
+        assert!(app.touch(Touch::Move(0, x(0.5), y), &f, 120).is_empty());
+        assert_eq!(app.touch(Touch::Move(0, x(0.8), y), &f, 200), cue);
+        assert!(app.touch(Touch::Move(0, x(1.0), y), &f, 230).is_empty());
+        assert_eq!(app.touch(Touch::Up(0), &f, 240), cue);
+        assert_eq!(app.state.vibration, 1.0);
     }
 
     #[test]

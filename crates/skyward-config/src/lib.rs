@@ -8,8 +8,26 @@ use std::path::Path;
 pub mod ramdisk {
     /// The device configuration, copied from `devices/<codename>.toml`.
     pub const CONFIG: &str = "skyward/device.toml";
-    /// The UI typeface.
+    /// The UI typeface: MiSans, or the one a device's image is packed with
+    /// in its place, which keeps the same path.
     pub const FONT: &str = "skyward/MiSansVF.ttf";
+    /// The UI typeface's licence, where its terms ask that it travel with
+    /// every copy of the font, as the SIL Open Font License does.
+    pub const FONT_LICENSE: &str = "skyward/interface-license.txt";
+    /// Where it is there, the recovery starts in read-only mode: every
+    /// partition but misc is held, and nothing that writes starts.
+    pub const READ_ONLY: &str = "skyward/read-only";
+    /// The recovery's own mount table, which init and install scripts read
+    /// (as /etc/recovery.fstab, /etc linking to /system/etc).
+    pub const RECOVERY_FSTAB: &str = "system/etc/recovery.fstab";
+    /// The reboot command adbd and the shell run.
+    pub const REBOOT: &str = "system/bin/reboot";
+    /// Skyward's own command line in a shell on the phone, `skyward
+    /// sideload` among it: a link to the recovery service binary, which
+    /// started by this name reads its arguments as a command line.
+    pub const CLI: &str = "system/bin/skyward";
+    /// The SELinux policy init loads in recovery mode.
+    pub const SEPOLICY: &str = "sepolicy";
     /// The terminal's monospaced typeface.
     pub const MONO: &str = "skyward/KirkMono-Regular.ttf";
     /// The monospaced typeface's licence, which travels with every copy of
@@ -21,19 +39,25 @@ pub mod ramdisk {
     /// which Skyward puts in that system's init_boot image: linked
     /// statically, since it runs before any system's libraries are there.
     pub const SYSTEM_INIT: &str = "skyward/system-init";
+    /// A wpa_supplicant the recovery carries, for a phone whose own does
+    /// not run inside it: linked statically, so that it holds no partition.
+    pub const SUPPLICANT: &str = "skyward/bin/wpa_supplicant";
     /// The commands install scripts written for other recoveries run that
     /// Skyward answers itself: 7za, avbctl, resetprop and zstd, which a
     /// stock recovery does not carry, and unzip, whose stock version holds
     /// all that `-p` takes out in memory. Each is a link to the recovery
     /// service binary beside it, which runs the command it is started as.
-    pub const COMMANDS: [&str; 5] =
-        ["system/bin/7za", "system/bin/avbctl", "system/bin/resetprop", "system/bin/unzip", "system/bin/zstd"];
+    pub const COMMANDS: [&str; 6] =
+        ["system/bin/7za", "system/bin/avbctl", "system/bin/resetprop", "system/bin/twrp", "system/bin/unzip", "system/bin/zstd"];
     /// The first property file init loads in recovery mode.
     pub const PROP_DEFAULT: &str = "prop.default";
     /// The scheduling profiles libprocessgroup reads.
     pub const TASK_PROFILES: &str = "system/etc/task_profiles.json";
     /// The init rules that set up file transfer's USB function.
     pub const MTP_RC: &str = "system/etc/init/skyward-mtp.rc";
+    /// The init rules a device's configuration asks for, such as services
+    /// to stop.
+    pub const DEVICE_RC: &str = "system/etc/init/skyward-device.rc";
 
     /// Whether the running root is Skyward's recovery ramdisk.
     pub fn in_recovery() -> bool {
@@ -89,6 +113,24 @@ pub struct DeviceConfig {
     /// The stock build the recovery is made on.
     #[serde(default)]
     pub stock: Option<Stock>,
+    /// What the packer changes in the stock recovery's SELinux policy.
+    #[serde(default)]
+    pub selinux: Selinux,
+    /// Services of the stock recovery's init the recovery stops as it
+    /// starts, such as one that fails and is started again and again.
+    /// None unless named.
+    #[serde(default)]
+    pub stopped: Vec<String>,
+}
+
+/// SELinux in the recovery, as the packer leaves its policy.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Selinux {
+    /// Domains made permissive in the stock recovery's `/sepolicy`, such as
+    /// `recovery` on a phone whose stock policy keeps the recovery's own
+    /// domain from what Skyward does. None unless named.
+    #[serde(default)]
+    pub permissive: Vec<String>,
 }
 
 /// The stock build a recovery is made on: the phone maker's full update
@@ -129,8 +171,22 @@ pub struct Wlan {
     pub libraries: Vec<String>,
     /// The service it registers with the service directory as it starts,
     /// which the directory takes only from a program the running system
-    /// describes.
-    pub service: String,
+    /// describes. A supplicant the recovery carries itself registers none.
+    #[serde(default)]
+    pub service: Option<String>,
+    /// Programs of the phone's own the driver needs running before it
+    /// brings the chip up, as the phone's init starts them, in this order.
+    /// Each runs from a copy in memory, with copies of the libraries it
+    /// asks for, so that nothing the WLAN runs holds a partition an install
+    /// writes anew.
+    #[serde(default)]
+    pub helpers: Vec<Helper>,
+    /// A partition mounted read-only where the phone's own table mounts it
+    /// while the driver comes up, and unmounted after: what the chip's
+    /// companions, such as the network accelerator the driver checks for,
+    /// load their firmware from.
+    #[serde(default)]
+    pub firmware_partition: Option<String>,
     /// The page the stock system asks over plain HTTP to tell whether a
     /// network reaches the internet, which answers 204 with nothing.
     pub probe: String,
@@ -141,6 +197,25 @@ pub struct Wlan {
 pub struct Write {
     pub path: String,
     pub value: String,
+    /// How long, in milliseconds, what the write starts is given before
+    /// the next step, where nothing can be asked whether it has ended.
+    #[serde(default)]
+    pub wait_ms: u64,
+}
+
+/// A program of the phone's own, started as its init starts it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Helper {
+    /// Where the phone keeps it.
+    pub path: String,
+    /// What it is given after its path.
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// Libraries it opens by name as it runs, which nothing in the program
+    /// says it asks for: copied beside the ones it asks for, so that it
+    /// finds them there and not on the partition it came from.
+    #[serde(default)]
+    pub opens: Vec<String>,
 }
 
 /// The partition holding the firmware images of a phone's processors and
@@ -208,6 +283,27 @@ pub struct Wipe {
     /// records, the folders staying.
     #[serde(default)]
     pub logs: Vec<String>,
+    /// Whether the data partition is made case folded, where neither the
+    /// recovery's properties nor the installed system's say: the system's
+    /// `external_storage.casefold.enabled`, as its vendor partition sets it.
+    #[serde(default)]
+    pub data_casefold: Option<bool>,
+    /// Whether a factory reset makes here a data partition the system
+    /// encrypts whole and does not make afresh itself, its key kept under
+    /// /metadata, which the reset makes afresh after it: the system then
+    /// encrypts the plain filesystem in place under a new key as it first
+    /// starts. Off, as for a phone this has not been worked out for, such a
+    /// partition is refused, as before.
+    #[serde(default)]
+    pub data_made_here: bool,
+    /// Whether a factory reset makes sure of all it needs before it erases
+    /// anything: the programs and partitions, /metadata let go, and charge
+    /// enough; says the phone is left part erased where it fails after it
+    /// began; and making the cache partition afresh keeps a kernel update's
+    /// way back and the mark of an install cut off, besides the logs. Off,
+    /// a reset goes as it always has.
+    #[serde(default)]
+    pub careful_reset: bool,
 }
 
 /// The data partition, which the folders erasing takes in are in.
@@ -300,12 +396,46 @@ pub struct Device {
     pub model: String,
     #[serde(default = "default_true")]
     pub ab: bool,
+    /// Whether the bootloader's own mode is Samsung's Download mode, which
+    /// `reboot,download` enters: the reboot page then offers it in the
+    /// bootloader's place and leaves out EDL, which Samsung keeps closed.
+    #[serde(default)]
+    pub download_mode: bool,
+    /// Whether the recovery's `reboot` command is Skyward's, which with no
+    /// target starts the system with no reason. A Samsung kernel takes no
+    /// reason as a normal start and clears the one that keeps the phone
+    /// coming back to the recovery; the stock `reboot` says `shell`, which
+    /// it leaves standing. A target given goes through as it is.
+    #[serde(default)]
+    pub reboot_command: bool,
     /// SoC marketing name shown on the About page.
     #[serde(default)]
     pub soc: Option<Names>,
     /// System property that carries the vendor OS version.
     #[serde(default = "default_os_version_prop")]
     pub os_version_prop: String,
+    /// The model numbers this recovery is made for, as Samsung writes them
+    /// (`SM-G780G`), where one codename covers several models. A phone that
+    /// is none of them starts the recovery in read-only mode. None: every
+    /// phone of the codename is taken as one.
+    #[serde(default)]
+    pub models: Vec<String>,
+}
+
+impl Device {
+    /// Which of [`Device::models`] the phone is: by its bootloader's
+    /// version, which starts with the model number without `SM-`
+    /// (`G781BXXSIHYJ1`) and which nothing on the phone can change, or,
+    /// where the bootloader gives none, by the model it names
+    /// (`androidboot.em.model`). None where it is none of them, or where
+    /// no models are named.
+    pub fn model_of(&self, bootloader: Option<&str>, em_model: Option<&str>) -> Option<&str> {
+        let bootloader = bootloader.filter(|b| !b.is_empty());
+        self.models.iter().map(String::as_str).find(|m| match bootloader {
+            Some(b) => b.starts_with(m.strip_prefix("SM-").unwrap_or(m)),
+            None => em_model == Some(*m),
+        })
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -323,6 +453,16 @@ pub struct Display {
     /// sliding over another rounds its leading corners to it.
     #[serde(default)]
     pub corner_radius: u32,
+    /// The raw backlight level of the panel's normal maximum, its brightest
+    /// short of the boost it keeps for direct sunlight, on phones whose
+    /// device tree does not say it the way Xiaomi's panels do.
+    #[serde(default)]
+    pub backlight_normal_max: Option<u32>,
+    /// Where the brightness slider starts, as a share of the normal
+    /// maximum, until the brightness is set and kept: for a panel the
+    /// interface's own start leaves too dim to read.
+    #[serde(default)]
+    pub start_brightness: Option<f32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -362,6 +502,18 @@ pub struct Partitions {
     /// them starts.
     #[serde(default)]
     pub mounted: Vec<String>,
+    /// Partitions the recovery never writes, such as the boot chain's
+    /// firmware, the phone's identity and the whole storage devices: each
+    /// is marked read-only in the kernel as the recovery starts, and
+    /// Skyward's own writes to it are refused. None unless named.
+    #[serde(default)]
+    pub protected: Vec<String>,
+    /// Where named, the only partitions the recovery writes: every other
+    /// partition `/dev/block/by-name` holds is held as a protected one is,
+    /// so one the configuration does not know, such as a newer firmware's,
+    /// is held too. None means only `protected` is held.
+    #[serde(default)]
+    pub writable: Vec<String>,
 }
 
 /// A program from the phone's own partitions that the recovery keeps
@@ -544,6 +696,9 @@ impl DeviceConfig {
         for name in &cfg.backup.efs {
             ensure!(!name.is_empty() && !name.contains('/'), "[backup] efs: {name} is not a partition's name");
         }
+        if let Some(start) = cfg.display.start_brightness {
+            ensure!((0.02..=1.0).contains(&start), "[display] start_brightness: {start} is not a share of the normal maximum from 0.02 to 1");
+        }
         if let Some(firmware) = &cfg.firmware {
             let name = &firmware.partition;
             ensure!(!name.is_empty() && !name.contains('/'), "[firmware] partition: {name} is not a partition's name");
@@ -624,6 +779,15 @@ impl DeviceConfig {
         }
         if let Some(wlan) = &cfg.wlan {
             ensure!(wlan.probe.starts_with("http://"), "[wlan] probe: {} is not a plain HTTP address", wlan.probe);
+            for helper in &wlan.helpers {
+                ensure!(from_the_top(Path::new(&helper.path)), "[wlan] helpers: {} is not an absolute path", helper.path);
+                for name in &helper.opens {
+                    ensure!(!name.is_empty() && !name.contains('/'), "[wlan] helpers: {} opens {name}, which is not a library's name", helper.path);
+                }
+            }
+            if let Some(partition) = &wlan.firmware_partition {
+                ensure!(!partition.is_empty() && !partition.contains('/'), "[wlan] firmware_partition: {partition} is not a partition's name");
+            }
             for file in &wlan.firmware {
                 let name = Path::new(&file.name);
                 let plain = name.components().all(|c| matches!(c, std::path::Component::Normal(_)));
@@ -651,9 +815,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_starting_brightness_is_a_share_of_the_normal_maximum() {
+        let cfg = DeviceConfig::parse(include_str!("../../../devices/r8q.toml")).unwrap();
+        assert_eq!(cfg.display.start_brightness, Some(0.5), "the S20 FE starts where OrangeFox does, raw 128 of 255");
+        let r8q = include_str!("../../../devices/r8q.toml");
+        for bad in ["0", "1.5", "-0.2"] {
+            let text = r8q.replace("start_brightness = 0.5", &format!("start_brightness = {bad}"));
+            assert!(DeviceConfig::parse(&text).is_err(), "{bad} is refused");
+        }
+    }
+
+
+    #[test]
     fn the_commands_sit_beside_the_recovery_service_binary() {
         let folder = |path: &str| Path::new(path).parent().map(Path::to_path_buf);
-        for command in ramdisk::COMMANDS {
+        for command in ramdisk::COMMANDS.iter().chain([&ramdisk::CLI]) {
             assert_eq!(folder(command), folder(ramdisk::RECOVERY), "{command}");
         }
     }
@@ -775,7 +951,7 @@ mod tests {
         assert_eq!(cfg.modules.load, ["synaptics_tcm2"]);
         assert_eq!(
             cfg.touch.writes,
-            [Write { path: "/sys/class/touch/touch_dev/enable_touch_raw".into(), value: "0".into() }],
+            [Write { path: "/sys/class/touch/touch_dev/enable_touch_raw".into(), value: "0".into(), wait_ms: 0 }],
             "its controller reports positions itself"
         );
         assert_eq!(cfg.firmware, Some(FirmwarePartition { partition: "modem".into() }));
@@ -972,14 +1148,61 @@ mod tests {
         let cfg = DeviceConfig::parse(include_str!("../../../devices/ishtar.toml")).unwrap();
         let wlan = cfg.wlan.expect("the 13 Ultra's WLAN is described");
         assert_eq!(wlan.modules, ["qca_cld3_kiwi_v2"]);
-        assert_eq!(wlan.writes, [Write { path: "/sys/kernel/cnss/fs_ready".into(), value: "1".into() }]);
+        assert_eq!(wlan.writes, [Write { path: "/sys/kernel/cnss/fs_ready".into(), value: "1".into(), wait_ms: 0 }]);
         assert_eq!(wlan.firmware[0].partition, None);
         assert_eq!(wlan.firmware[1].partition.as_deref(), Some("persist"));
         assert_eq!(wlan.firmware[1].path, "kiwi_v2/wlan_mac.bin");
         assert_eq!(wlan.interface, "wlan0");
-        assert_eq!(wlan.service, "android.hardware.wifi.supplicant.ISupplicant/default");
+        assert_eq!(wlan.service.as_deref(), Some("android.hardware.wifi.supplicant.ISupplicant/default"));
         assert_eq!(wlan.probe, "http://connect.rom.miui.com/generate_204");
         assert_eq!(cfg.update.expect("its update server is known").server, "https://update.miui.com/updates/miotaV3.php");
+    }
+
+    #[test]
+    fn r8q_is_made_for_the_sm_g780g_and_sm_g781b_and_no_other_s20_fe() {
+        let cfg = DeviceConfig::parse(include_str!("../../../devices/r8q.toml")).unwrap();
+        let d = &cfg.device;
+        assert_eq!(d.models, ["SM-G780G", "SM-G781B"]);
+        assert_eq!(d.model_of(Some("G780GXXSHEYJ1"), None), Some("SM-G780G"));
+        assert_eq!(d.model_of(Some("G781BXXSIHYJ1"), Some("SM-G781B")), Some("SM-G781B"));
+        for other in ["G781NKSU5HXX1", "G781UUEU4GVK1", "G781WVLS3GWA1", "G7810ZCU3GVK7", "G780FXXU9HXX1"] {
+            assert_eq!(d.model_of(Some(other), None), None, "{other}");
+            assert_eq!(d.model_of(Some(other), Some("SM-G781B")), None, "the bootloader decides: {other}");
+        }
+        assert_eq!(d.model_of(None, Some("SM-G781B")), Some("SM-G781B"), "no bootloader: the model it names");
+        assert_eq!(d.model_of(Some(""), Some("SM-G780G")), Some("SM-G780G"), "an empty bootloader counts as none");
+        assert_eq!(d.model_of(None, Some("SM-G781N")), None);
+        assert_eq!(d.model_of(None, None), None);
+        let open = DeviceConfig::parse("[device]\ncodename = \"x\"\n").unwrap();
+        assert_eq!(open.device.model_of(Some("anything"), None), None, "no models named, none matched (and none held)");
+    }
+
+    #[test]
+    fn only_a_phone_that_says_so_has_its_data_partition_made_here_and_its_reset_made_careful() {
+        let cfg = DeviceConfig::parse(include_str!("../../../devices/r8q.toml")).unwrap();
+        assert!(cfg.wipe.data_made_here && cfg.wipe.careful_reset, "the S20 FE says both");
+        let other = DeviceConfig::parse("[device]\ncodename = \"x\"\n").unwrap();
+        assert!(!other.wipe.data_made_here && !other.wipe.careful_reset, "a phone that says nothing resets as it always has");
+        for xiaomi in [include_str!("../../../devices/houji.toml"), include_str!("../../../devices/shennong.toml")] {
+            let cfg = DeviceConfig::parse(xiaomi).unwrap();
+            assert!(!cfg.wipe.data_made_here && !cfg.wipe.careful_reset);
+        }
+    }
+
+    #[test]
+    fn r8q_brings_its_wlan_up_from_memory_with_a_supplicant_of_its_own() {
+        let cfg = DeviceConfig::parse(include_str!("../../../devices/r8q.toml")).unwrap();
+        let wlan = cfg.wlan.expect("the S20 FE's WLAN is described");
+        assert!(wlan.modules.is_empty(), "the driver is built into the kernel");
+        assert_eq!(wlan.firmware_partition.as_deref(), Some("apnhlos"));
+        let helpers: Vec<&str> = wlan.helpers.iter().map(|h| h.path.as_str()).collect();
+        assert_eq!(helpers, ["/vendor/bin/qrtr-ns", "/vendor/bin/cnss-daemon"], "the name service first");
+        assert_eq!(wlan.helpers[1].opens, ["libqti-perfd-client.so"], "cnss-daemon opens the perf client by name");
+        let writes: Vec<&str> = wlan.writes.iter().map(|w| w.path.as_str()).collect();
+        assert_eq!(writes, ["/dev/ipa", "/sys/kernel/cnss/fs_ready", "/dev/wlan"], "the accelerator before the chip, the driver last");
+        assert_eq!(wlan.supplicant, format!("/{}", ramdisk::SUPPLICANT));
+        assert_eq!(wlan.service, None);
+        assert!(cfg.selinux.permissive.iter().any(|d| d == "kernel"), "the bundle opens over a loop device");
     }
 
     #[test]
@@ -988,7 +1211,7 @@ mod tests {
         assert!(cfg.modules.sources.iter().any(|s| s == "system_dlkm"), "the kernel's own modules are a source");
         let wlan = cfg.wlan.expect("the 17 Ultra's WLAN is described");
         assert_eq!(wlan.modules, ["rfkill", "qca_cld3_peach_v2"]);
-        assert_eq!(wlan.writes, [Write { path: "/sys/kernel/cnss/fs_ready".into(), value: "1".into() }]);
+        assert_eq!(wlan.writes, [Write { path: "/sys/kernel/cnss/fs_ready".into(), value: "1".into(), wait_ms: 0 }]);
         assert!(wlan.firmware.is_empty(), "the vendor's own links reach its settings and persist's MAC address");
         assert_eq!(wlan.libraries, ["/system/lib64", "/vendor/lib64"], "the recovery's own libraries come first");
         assert_eq!(wlan.probe, "http://connect.rom.miui.com/generate_204", "as the stock system asks it");

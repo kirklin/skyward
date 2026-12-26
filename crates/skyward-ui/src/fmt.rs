@@ -299,6 +299,7 @@ pub fn backup_refusal(l: Lang, r: &BackupRefusal, restore: bool) -> String {
             .into(),
         BackupRefusal::OtherPhone(device) => refused::other_phone(l, device),
         BackupRefusal::Resized(name) => refused::resized(l, name),
+        BackupRefusal::Held(name) => refused::held(l, name),
         BackupRefusal::OlderAndroid { was, now } => refused::older_android(l, was, now),
         BackupRefusal::LowCharge { level, charging } => low_charge(l, *level, *charging),
     }
@@ -442,6 +443,7 @@ pub fn erase_stop(l: Lang, s: &EraseStop) -> (String, Option<String>) {
         EraseStop::Update(Hold::MergeFailed) => (said(stopped::UPDATE_FAILED), None),
         EraseStop::NotRebuilt => (said(stopped::NOT_REBUILT), None),
         EraseStop::NoCache => (said(stopped::NO_CACHE), None),
+        EraseStop::Battery { level, charging } => (texts::install::refused::battery(l, level, skyward_install::least_charge(*charging)), None),
         EraseStop::Erased => (said(stopped::ERASED), None),
         EraseStop::Closed(why) => (said(stopped::CLOSED), Some(why.clone())),
         EraseStop::Locked(locked) => (stopped::locked(l, before_characters(l, &users(l, locked))), None),
@@ -465,6 +467,8 @@ pub fn erase_stop(l: Lang, s: &EraseStop) -> (String, Option<String>) {
             });
             (what, Some(why.clone()))
         }
+        EraseStop::Unready(why) => (said(stopped::UNREADY), Some(why.clone())),
+        EraseStop::Unfinished(p, why) => (stopped::unfinished(l, part(l, *p)), Some(why.clone())),
     }
 }
 
@@ -871,7 +875,7 @@ pub fn mount_failure(l: Lang, m: &MountFailure) -> String {
 /// before or of a package the system named.
 fn sent(source: Source) -> bool {
     match source {
-        Source::Computer | Source::Rescue => true,
+        Source::Computer | Source::Rescue | Source::Network => true,
         Source::File(_) | Source::Opened { .. } | Source::Asked { .. } => false,
     }
 }
@@ -942,6 +946,7 @@ pub fn failure(l: Lang, f: &Failure, source: Source) -> (String, Option<String>)
                 (Trouble::Older, _) => failed::OLDER,
                 (Trouble::NoSpace, _) => failed::NO_SPACE,
                 (Trouble::Transfer, Source::Computer | Source::Rescue) => failed::TRANSFER_CABLE,
+                (Trouble::Transfer, Source::Network) => failed::TRANSFER_WLAN,
                 (Trouble::Transfer, Source::File(Place::Storage) | Source::Opened { drive: false } | Source::Asked { .. }) => failed::TRANSFER,
                 (Trouble::Transfer, Source::File(Place::UsbDrive) | Source::Opened { drive: true }) => failed::TRANSFER_DRIVE,
                 (Trouble::Write, _) => failed::WRITE,
@@ -1600,6 +1605,12 @@ mod tests {
         assert_eq!(erase_stop(HANS, &EraseStop::Failed(Part::Logs, "x".into())), ("清除日志失败。".into(), Some("x".into())));
         assert_eq!(erase_stop(Lang::Hant, &EraseStop::Failed(Part::Logs, "x".into())).0, "清除記錄失敗。");
         assert_eq!(erase_stop(Lang::En, &EraseStop::Failed(Part::Data, "x".into())).0, "Couldn't wipe the data partition.");
+        assert_eq!(erase_stop(Lang::En, &EraseStop::Battery { level: 12, charging: false }).0, "The battery is at 12%. Charge it past 20%, then try again.");
+        assert_eq!(erase_stop(Lang::En, &EraseStop::Unready("no mke2fs".into())), ("Nothing was wiped: the factory reset couldn't get ready.".into(), Some("no mke2fs".into())));
+        let (what, why) = erase_stop(Lang::En, &EraseStop::Unfinished(Part::Metadata, "x".into()));
+        assert!(what.starts_with("The factory reset stopped partway (metadata partition). ") && what.contains("again before you start it"), "{what}");
+        assert_eq!(why.as_deref(), Some("x"));
+        assert!(erase_stop(HANS, &EraseStop::Unfinished(Part::Data, "x".into())).0.starts_with("恢复出厂设置中途停止（data 分区）。"));
         assert_eq!(erase_stop(Lang::En, &EraseStop::Failed(Part::AppData, "x".into())).0, "Couldn't wipe app data.");
     }
 

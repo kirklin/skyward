@@ -93,10 +93,10 @@ pub fn keys<R: Read + Seek>(zip: R) -> Result<Vec<Key>> {
     let mut keys = Vec::new();
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).context("open an entry of the certificates' zip")?;
-        if !entry.name().ends_with(".x509.pem") {
+        let name = entry.name().context("read the name of an entry of the certificates' zip")?.to_string();
+        if !name.ends_with(".x509.pem") {
             continue;
         }
-        let name = entry.name().to_string();
         let mut pem = Vec::new();
         entry.read_to_end(&mut pem).with_context(|| format!("read {name}"))?;
         keys.push(key(&pem).with_context(|| format!("take the key of {name}"))?);

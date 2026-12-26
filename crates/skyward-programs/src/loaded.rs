@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 use object::elf::{DT_NEEDED, DT_RUNPATH};
 use object::read::elf::ElfFile64;
 use object::Endianness;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 /// The folders Android's loader looks in when nothing names it others, in
@@ -102,4 +102,92 @@ pub fn beyond(program: &Path, loader: &[PathBuf], others: &[PathBuf], placed: &P
         }
     }
     Ok(out)
+}
+
+/// Where one library a copied program asks for is taken from.
+enum Taken {
+    /// This file, copied beside the program.
+    Copied(PathBuf),
+    /// The loader's own folder, which has it.
+    Own,
+    /// Nowhere: no folder has it with all it asks for.
+    Nowhere,
+}
+
+/// The libraries to copy beside `program` for it to run from a folder of
+/// its own, as the files to copy. Each is taken from the first of
+/// `folders` that has it with every library it asks for, in turn, to be
+/// had; one no folder has so is left to `own`, the folder the loader looks
+/// in by itself, where `own` has it. A library built against more than the
+/// recovery carries is so passed over for the recovery's own. The folders
+/// a file names for its loader are not looked in: the copies are all in
+/// one folder.
+pub fn taken(program: &Path, folders: &[PathBuf], own: &Path) -> Result<Vec<PathBuf>> {
+    taken_for(&asks(program)?.libraries, folders, own).with_context(|| format!("{} asks for it", program.display()))
+}
+
+/// The libraries to copy for the libraries named to be opened from a
+/// folder of their own, as a program opens them while it runs, by name:
+/// the named ones where they are copied, and what they ask for, taken as
+/// [`taken`] takes them.
+pub fn taken_for(names: &[String], folders: &[PathBuf], own: &Path) -> Result<Vec<PathBuf>> {
+    let mut taken = HashMap::new();
+    let mut taking = HashSet::new();
+    for name in names {
+        if !take(name, folders, own, &mut taken, &mut taking)? {
+            anyhow::bail!("no folder has {name} with all it asks for");
+        }
+    }
+    // What was taken while a library that was then passed over was looked
+    // at is copied only where the program comes to it otherwise.
+    let mut out = Vec::new();
+    let mut seen = HashSet::from([LOADER.to_string()]);
+    let mut loading = VecDeque::from(names.to_vec());
+    while let Some(name) = loading.pop_front() {
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        if let Some(Taken::Copied(file)) = taken.get(&name) {
+            loading.extend(asks(file)?.libraries);
+            out.push(file.clone());
+        }
+    }
+    Ok(out)
+}
+
+/// Whether the library `name` can be had, deciding where from as
+/// [`taken`] says. A library asked for again while it is looked at, in a
+/// loop of libraries that ask for each other, is taken to be had.
+fn take(name: &str, folders: &[PathBuf], own: &Path, taken: &mut HashMap<String, Taken>, taking: &mut HashSet<String>) -> Result<bool> {
+    if name == LOADER {
+        return Ok(true);
+    }
+    if let Some(t) = taken.get(name) {
+        return Ok(!matches!(t, Taken::Nowhere));
+    }
+    if !taking.insert(name.to_string()) {
+        return Ok(true);
+    }
+    let mut found = Taken::Nowhere;
+    for folder in folders {
+        let file = folder.join(name);
+        if !file.is_file() {
+            continue;
+        }
+        let mut all = true;
+        for asked in asks(&file)?.libraries {
+            all &= take(&asked, folders, own, taken, taking)?;
+        }
+        if all {
+            found = Taken::Copied(file);
+            break;
+        }
+    }
+    if matches!(found, Taken::Nowhere) && own.join(name).is_file() {
+        found = Taken::Own;
+    }
+    taking.remove(name);
+    let had = !matches!(found, Taken::Nowhere);
+    taken.insert(name.to_string(), found);
+    Ok(had)
 }

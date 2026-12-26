@@ -69,8 +69,13 @@ fn bytes(p: &Partition) -> u64 {
 /// Map partition `p` from super read-only with device-mapper and mount it
 /// over its point. A device that does not mount is removed again.
 fn map_and_mount(p: &Partition, devices: &[(u32, u32)], slot: Slot) -> Result<Mounted> {
+    map_and_mount_as(p, devices, base(p, slot))
+}
+
+/// Map partition `p` read-only and mount it over the mount point of `base`.
+fn map_and_mount_as(p: &Partition, devices: &[(u32, u32)], base: &str) -> Result<Mounted> {
     let device = dm::create(&p.name, &targets(p, devices), true)?;
-    let mount_point = mount_point(base(p, slot));
+    let mount_point = mount_point(base);
     let mounted = (|| -> Result<String> {
         fs::create_dir_all(&mount_point).with_context(|| format!("create {}", mount_point.display()))?;
         Ok(mount::mount_ro_over(&device, &mount_point).with_context(|| format!("mount {}", p.name))?.to_string())
@@ -139,6 +144,103 @@ pub fn mount_partitions(slot: Slot) -> Result<Mounts> {
         mounts.partitions.push(mounted);
     }
     Ok(mounts)
+}
+
+/// The partitions a phone without A/B slots keeps in super, each by its own
+/// name: those of its one metadata slot that hold data.
+fn single_partitions(md: &Metadata) -> Vec<&Partition> {
+    md.partitions.iter().filter(|p| !p.extents.is_empty() && p.attributes & ATTR_DISABLED == 0 && !p.name.ends_with("-cow")).collect()
+}
+
+/// On a phone without A/B slots, map the partitions in super from its one
+/// metadata slot and mount them, all read-only, each over the mount point
+/// of its own name: /vendor, /odm, /mnt/system. A partition an earlier run
+/// of the recovery service mounted, and that still shows, is taken as it
+/// is. Such a phone has no update snapshots, and /metadata is not needed.
+pub fn mount_single() -> Result<Mounts> {
+    let super_dev = super_device();
+    let md = skyward_lp::read(&super_dev, 0)?;
+    let devices = block_devices(&md, &super_dev)?;
+    let mut mounts = Mounts { partitions: Vec::new(), damaged: md.damaged.clone() };
+    for p in single_partitions(&md) {
+        let point = mount_point(&p.name);
+        if let Some(dev) = dm::status(&p.name)? {
+            if let Some(shown) = mount::visible(&point)?.filter(|v| v.device == dev) {
+                let device = Path::new("/dev/block").join(dm_node(&p.name)?);
+                mounts.partitions.push(Mounted { partition: p.name.clone(), device, mount_point: point, filesystem: shown.filesystem });
+                continue;
+            }
+            // Mapped by an earlier run and not mounted: mapped afresh.
+            dm::remove(&p.name)?;
+        }
+        mounts.partitions.push(map_and_mount_as(p, &devices, &p.name)?);
+    }
+    Ok(mounts)
+}
+
+/// On a phone without A/B slots, the partitions in super that hold data,
+/// by name, in the order super lists them.
+pub fn single_bases() -> Result<Vec<String>> {
+    let md = skyward_lp::read(&super_device(), 0)?;
+    Ok(single_partitions(&md).into_iter().map(|p| p.name.clone()).collect())
+}
+
+/// On a phone without A/B slots, map and mount one partition in super by
+/// its name, read-only, over the mount point of its name; one that already
+/// shows there is taken as it is, and one mapped but not mounted is mapped
+/// afresh, as [`mount_single`] does for them all.
+pub fn mount_one_single(name: &str) -> Result<Mounted> {
+    let super_dev = super_device();
+    let md = skyward_lp::read(&super_dev, 0)?;
+    let devices = block_devices(&md, &super_dev)?;
+    let p = single_partitions(&md).into_iter().find(|p| p.name == name).with_context(|| format!("super holds no {name}"))?;
+    let point = mount_point(name);
+    if let Some(dev) = dm::status(name)? {
+        if let Some(shown) = mount::visible(&point)?.filter(|v| v.device == dev) {
+            let device = Path::new("/dev/block").join(dm_node(name)?);
+            return Ok(Mounted { partition: name.to_string(), device, mount_point: point, filesystem: shown.filesystem });
+        }
+        dm::remove(name)?;
+    }
+    map_and_mount_as(p, &devices, name)
+}
+
+/// On a phone without A/B slots, unmount one partition in super by its name
+/// where its own device is what shows. Its device-mapper device stays, as
+/// [`release_single`] leaves it: an install script that only reads the
+/// installed system finds it at /dev/block/mapper/<name>.
+pub fn unmount_one_single(name: &str) -> Result<()> {
+    let Some(dev) = dm::status(name)? else { return Ok(()) };
+    let point = mount_point(name);
+    if mount::visible(&point)?.is_some_and(|v| v.device == dev) {
+        mount::umount_over(&point)?;
+    }
+    Ok(())
+}
+
+/// On a phone without A/B slots, the partitions in super that are mapped
+/// under their own names and show on their mount points, in the order they
+/// were mapped.
+pub fn mounted_single() -> Result<Vec<Mounted>> {
+    let names = single_bases()?;
+    mounted_where(|name| names.iter().any(|n| n == name).then_some(name))
+}
+
+/// On a phone without A/B slots, unmount the partitions in super before an
+/// install script runs and leave them mapped, read-only: a script that
+/// rewrites super, as Android's updater does, takes the mappings apart
+/// itself, and one that only reads, as a kernel update reading the
+/// installed system's build, finds /dev/block/mapper/<name> there.
+pub fn release_single() -> Result<()> {
+    let md = skyward_lp::read(&super_device(), 0)?;
+    for p in single_partitions(&md).into_iter().rev() {
+        let Some(dev) = dm::status(&p.name)? else { continue };
+        let point = mount_point(&p.name);
+        if mount::visible(&point)?.is_some_and(|v| v.device == dev) {
+            mount::umount_over(&point)?;
+        }
+    }
+    Ok(())
 }
 
 /// Start merging the update into `slot`, the slot it went to and the phone
@@ -243,6 +345,25 @@ pub fn map_whole(slot: Slot, base_name: &str, name: &str, readonly: bool) -> Res
     Ok(Whole { name: name.into(), device, size: bytes(p) })
 }
 
+/// On a phone without A/B slots, the partitions in super that hold data,
+/// by name with the bytes each holds, in the order super lists them.
+pub fn single_sizes() -> Result<Vec<(String, u64)>> {
+    let md = skyward_lp::read(&super_device(), 0)?;
+    Ok(single_partitions(&md).into_iter().map(|p| (p.name.clone(), bytes(p))).collect())
+}
+
+/// On a phone without A/B slots, map the partition in super `base_name`
+/// whole as `name`, read-only or not, beside the mapping the recovery
+/// mounts. Such a phone has no update snapshots.
+pub fn map_whole_single(base_name: &str, name: &str, readonly: bool) -> Result<Whole> {
+    let super_dev = super_device();
+    let md = skyward_lp::read(&super_dev, 0)?;
+    let devices = block_devices(&md, &super_dev)?;
+    let p = single_partitions(&md).into_iter().find(|p| p.name == base_name).with_context(|| format!("super holds no {base_name}"))?;
+    let device = dm::create(name, &targets(p, &devices), readonly)?;
+    Ok(Whole { name: name.into(), device, size: bytes(p) })
+}
+
 /// Remove a mapping [`map_whole`] made.
 pub fn unmap_whole(whole: &Whole) -> Result<()> {
     dm::remove(&whole.name)
@@ -310,6 +431,7 @@ fn remake_on(super_dev: &Path, slot: Slot, base_name: &str, bytes: u64) -> Resul
     md.resize(&name, bytes)?;
     let p = md.partition(&name).expect("resizing keeps the partition");
     if p.extents != before {
+        skyward_block::guard::check(super_dev)?;
         skyward_lp::write(super_dev, &md, &[Slot::A.number(), Slot::B.number()])?;
     }
     let table = targets(p, &block_devices(&md, super_dev)?);
@@ -452,6 +574,13 @@ pub fn unmount_one(slot: Slot, base_name: &str) -> Result<()> {
 /// The slot's partitions that are mapped and show on their mount points, in
 /// the order they were mapped.
 pub fn mounted_partitions(slot: Slot) -> Result<Vec<Mounted>> {
+    mounted_where(|name| name.strip_suffix(slot.suffix()))
+}
+
+/// The device-mapper devices whose names `base_of` takes for a partition,
+/// giving its base name, that show on that base's mount point, in the
+/// order they were mapped.
+fn mounted_where(base_of: impl Fn(&str) -> Option<&str>) -> Result<Vec<Mounted>> {
     let mut found = Vec::new();
     for entry in fs::read_dir("/sys/block").context("read /sys/block")? {
         let entry = entry?;
@@ -460,7 +589,7 @@ pub fn mounted_partitions(slot: Slot) -> Result<Vec<Mounted>> {
         let name_file = entry.path().join("dm/name");
         let name = fs::read_to_string(&name_file).with_context(|| format!("read {}", name_file.display()))?;
         let name = name.trim();
-        let Some(base) = name.strip_suffix(slot.suffix()) else { continue };
+        let Some(base) = base_of(name) else { continue };
         let device = Path::new("/dev/block").join(&node);
         let mount_point = mount_point(base);
         let Some(shown) = mount::visible(&mount_point)? else { continue };

@@ -171,6 +171,9 @@ pub enum BackupRefusal {
     /// This partition is not the size it was backed up at, as after an
     /// update.
     Resized(String),
+    /// This partition is one the recovery holds and never writes, as the
+    /// baseband's settings with the phone's identity.
+    Held(String),
     /// The data partition was backed up on a newer Android than the phone
     /// runs, which does not read its files: the release the backup was
     /// made on, and the phone's.

@@ -339,6 +339,17 @@ mod tests {
     }
 
     #[test]
+    fn a_file_with_the_keys_of_remembered_networks_still_reads_and_loses_them_when_written() {
+        // An S20 FE build before this one kept networks remembered by
+        // their keys in the settings file itself.
+        let written = Settings::of(&State::default()).text();
+        let old = written.replacen('{', r#"{"wlans": [{"ssid": "486f6d65", "psk": "00112233"}],"#, 1);
+        let read = Settings::read(&old).expect("an older file still reads");
+        assert_eq!(read, Settings::read(&written).expect("reads"));
+        assert!(!read.text().contains("wlans") && !read.text().contains("psk"), "and the keys go with the next write");
+    }
+
+    #[test]
     fn the_settings_go_round_through_their_file() {
         let state = State {
             lang: Lang::En,

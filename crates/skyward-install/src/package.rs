@@ -7,8 +7,10 @@
 use crate::image::{self, Image};
 use crate::Refusal;
 use anyhow::{bail, Context, Result};
+use std::cell::Cell;
 use std::collections::BTreeMap;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{self, Read, Seek, SeekFrom};
+use std::rc::Rc;
 use zip::{CompressionMethod, ZipArchive};
 
 const PAYLOAD: &str = "payload.bin";
@@ -19,6 +21,40 @@ pub const UPDATE_BINARY: &str = "META-INF/com/google/android/update-binary";
 
 /// What a zip starts with.
 const ZIP_MAGIC: &[u8] = b"PK\x03\x04";
+
+/// The most of a zip read to find and read its directory. A directory is
+/// at the zip's end and small: a few KiB for a phone's update, a few MiB
+/// for a zip of tens of thousands of files. One the zip crate cannot take
+/// sends it looking for another all the way back to the zip's start, which
+/// over sideload means reading gigabytes over USB for half an hour to end
+/// in an error about whatever it found; stopped here, it says what was
+/// wrong with the directory at once.
+const DIRECTORY_READ: u64 = 64 << 20;
+
+/// A reader that fails once it has read `left` bytes.
+struct Budget<R> {
+    inner: R,
+    left: Rc<Cell<u64>>,
+}
+
+impl<R: Read> Read for Budget<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let left = self.left.get();
+        if left == 0 {
+            return Err(io::Error::other(format!("read more than {} MiB looking for the zip's directory", DIRECTORY_READ >> 20)));
+        }
+        let most = buf.len().min(usize::try_from(left).unwrap_or(usize::MAX));
+        let n = self.inner.read(&mut buf[..most])?;
+        self.left.set(left - n as u64);
+        Ok(n)
+    }
+}
+
+impl<R: Seek> Seek for Budget<R> {
+    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+        self.inner.seek(pos)
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Package {
@@ -88,7 +124,9 @@ pub fn identify<R: Read + Seek>(mut file: R) -> Result<Package> {
         return image::open(&mut file, len).map(Package::Image);
     }
     file.seek(SeekFrom::Start(0)).context("rewind the package")?;
-    let mut zip = ZipArchive::new(file).context("read the zip directory")?;
+    let left = Rc::new(Cell::new(DIRECTORY_READ));
+    let mut zip = ZipArchive::new(Budget { inner: file, left: left.clone() }).context("read the zip directory")?;
+    left.set(u64::MAX);
     if zip.index_for_name(PAYLOAD).is_some() {
         return update(&mut zip).map(Package::Update);
     }
@@ -187,6 +225,7 @@ fn listed(name: &str, list: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testzip::{le, release_zip, Piece, Sparse};
     use std::io::{Cursor, Write};
     use zip::write::SimpleFileOptions;
 
@@ -219,6 +258,33 @@ METADATA_SIZE=1024
 
     fn update_with(metadata: &str, properties: &str) -> Update {
         Update { payload_offset: 0, payload_size: 0, properties: properties.into(), metadata: Metadata::parse(metadata) }
+    }
+
+    #[test]
+    fn a_zip64_release_zip_past_4_gib_with_short_directory_times_is_taken_reading_only_its_end() {
+        let script = b"#!/sbin/sh\nexit 0\n";
+        let mut zip = release_zip(script);
+        assert_eq!(identify(&mut zip).unwrap(), Package::Script);
+        assert!(zip.read < 1 << 20, "{} bytes read to tell what it is", zip.read);
+        let mut archive = ZipArchive::new(release_zip(script)).unwrap();
+        let mut got = Vec::new();
+        archive.by_name(UPDATE_BINARY).unwrap().read_to_end(&mut got).unwrap();
+        assert_eq!(got, script, "the script past 4 GiB, its checksum checked");
+        assert_eq!(archive.by_name("system.new.dat.br").unwrap().size(), 5 << 30);
+    }
+
+    #[test]
+    fn a_zip_whose_directory_cannot_be_taken_is_refused_without_reading_it_all() {
+        let mut end = Vec::new();
+        // The directory where there are only zeros.
+        le(&mut end, &[(0x0605_4b50, 4), (0, 2), (0, 2), (1, 2), (1, 2), (46, 4), (4096, 4), (0, 2)]);
+        let mut zip = Sparse::new(vec![Piece::Bytes(ZIP_MAGIC.to_vec()), Piece::Zeros(1 << 30), Piece::Bytes(end.clone())]);
+        let e = format!("{:#}", identify(&mut zip).unwrap_err());
+        assert!(e.starts_with("read the zip directory"), "{e}");
+        assert!(zip.read <= DIRECTORY_READ + (1 << 20), "{} bytes read of {}", zip.read, zip.len);
+        let mut whole = Sparse::new(vec![Piece::Bytes(ZIP_MAGIC.to_vec()), Piece::Zeros(1 << 30), Piece::Bytes(end)]);
+        assert!(ZipArchive::new(&mut whole).is_err());
+        assert!(whole.read > 1 << 29, "unbounded, the zip crate looks through it all: {} bytes", whole.read);
     }
 
     fn zip_with(entries: &[(&str, &[u8], CompressionMethod)]) -> Vec<u8> {

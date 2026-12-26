@@ -4,6 +4,7 @@
 //! has.
 
 use crate::adb::Link;
+use crate::usbring::{Gate, Queue, Ring, DEPTH};
 use anyhow::{bail, ensure, Context, Result};
 use skyward_sys::set_prop;
 use skyward_sys::usb::{resting, set};
@@ -362,9 +363,120 @@ impl Shared {
 /// non-blocking, so using one while the function is not configured fails
 /// at once instead of sleeping in the kernel, out of reach of cancelling.
 pub struct Endpoints {
+    /// The reads waiting on the out endpoint; before it, so they end
+    /// before it closes.
+    ring: Ring<Aio>,
+    #[allow(dead_code, reason = "kept open for the reads waiting on it")]
     out: File,
     inn: File,
     shared: Arc<Shared>,
+}
+
+impl Gate for Shared {
+    fn ready(&self) -> io::Result<()> {
+        Shared::ready(self)
+    }
+    fn settle(&self) {
+        Shared::settle(self)
+    }
+}
+
+// From linux/aio_abi.h.
+const IOCB_CMD_PREAD: u16 = 0;
+
+/// struct iocb.
+#[derive(Default)]
+#[repr(C)]
+struct Iocb {
+    data: u64,
+    key: u32,
+    rw_flags: i32,
+    opcode: u16,
+    reqprio: i16,
+    fildes: u32,
+    buf: u64,
+    nbytes: u64,
+    offset: i64,
+    reserved2: u64,
+    flags: u32,
+    resfd: u32,
+}
+
+/// struct io_event.
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+struct IoEvent {
+    data: u64,
+    obj: u64,
+    res: i64,
+    res2: i64,
+}
+
+const _: () = assert!(size_of::<Iocb>() == 64);
+const _: () = assert!(size_of::<IoEvent>() == 32);
+
+/// The kernel's asynchronous reads on the bulk out endpoint, as adbd and
+/// the MTP function use them.
+struct Aio {
+    ctx: libc::c_ulong,
+    fd: i32,
+    /// Each slot's request, kept in place while it waits, for cancelling:
+    /// the vector never grows, so it never moves.
+    iocbs: Vec<Iocb>,
+}
+
+impl Aio {
+    fn new(fd: i32) -> io::Result<Aio> {
+        let mut ctx: libc::c_ulong = 0;
+        if unsafe { libc::syscall(libc::SYS_io_setup, DEPTH as libc::c_long, &mut ctx) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Aio { ctx, fd, iocbs: (0..DEPTH).map(|_| Iocb::default()).collect() })
+    }
+}
+
+impl Queue for Aio {
+    unsafe fn submit(&mut self, slot: usize, buf: *mut u8, len: usize) -> io::Result<()> {
+        let iocb = &mut self.iocbs[slot];
+        *iocb = Iocb { data: slot as u64, opcode: IOCB_CMD_PREAD, fildes: self.fd as u32, buf: buf as u64, nbytes: len as u64, ..Iocb::default() };
+        let mut list = [iocb as *mut Iocb];
+        loop {
+            match unsafe { libc::syscall(libc::SYS_io_submit, self.ctx, 1, list.as_mut_ptr()) } {
+                1 => return Ok(()),
+                _ => {
+                    let e = io::Error::last_os_error();
+                    if e.kind() != ErrorKind::Interrupted {
+                        return Err(e);
+                    }
+                }
+            }
+        }
+    }
+
+    fn ended(&mut self, wait: Duration) -> io::Result<Vec<(usize, i64)>> {
+        let mut events = [IoEvent::default(); DEPTH];
+        let timeout = libc::timespec { tv_sec: wait.as_secs() as libc::time_t, tv_nsec: wait.subsec_nanos() as libc::c_long };
+        let n = unsafe { libc::syscall(libc::SYS_io_getevents, self.ctx, 1 as libc::c_long, DEPTH as libc::c_long, events.as_mut_ptr(), &timeout) };
+        if n < 0 {
+            let e = io::Error::last_os_error();
+            return if e.kind() == ErrorKind::Interrupted { Ok(Vec::new()) } else { Err(e) };
+        }
+        Ok(events[..n as usize].iter().map(|ev| (ev.data as usize, ev.res)).collect())
+    }
+
+    fn cancel(&mut self, slot: usize) {
+        let mut result = IoEvent::default();
+        // The kernel answers that cancelling is under way; a read that ended
+        // meanwhile is not found, and its end is on the way already.
+        unsafe { libc::syscall(libc::SYS_io_cancel, self.ctx, &mut self.iocbs[slot] as *mut Iocb, &mut result) };
+    }
+}
+
+impl Drop for Aio {
+    /// Waits for every read still waiting, which the ring cancelled.
+    fn drop(&mut self) {
+        unsafe { libc::syscall(libc::SYS_io_destroy, self.ctx) };
+    }
 }
 
 /// The cable came out while a transfer waited.
@@ -374,16 +486,7 @@ fn aborted(e: &io::Error) -> bool {
 
 impl Link for Endpoints {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        loop {
-            self.shared.ready()?;
-            match (&self.out).read(buf) {
-                Ok(n) => return Ok(n),
-                Err(e) if e.kind() == ErrorKind::WouldBlock => self.shared.settle(),
-                Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                Err(e) if aborted(&e) => return Err(io::Error::from(ErrorKind::ConnectionAborted)),
-                Err(e) => return Err(e),
-            }
-        }
+        self.ring.read(buf, &*self.shared)
     }
 
     fn write(&mut self, mut data: &[u8]) -> io::Result<()> {
@@ -450,7 +553,8 @@ impl Usb {
 
         set_prop("sys.usb.ffs.ready", "1")?;
         set("sideload", SWITCH)?;
-        Ok((usb, Endpoints { out, inn, shared }))
+        let ring = Ring::new(Aio::new(out.as_raw_fd()).context("set up asynchronous reads of the bulk out endpoint")?);
+        Ok((usb, Endpoints { ring, out, inn, shared }))
     }
 
     /// Hand USB back to what it offers at rest. Every endpoint closes

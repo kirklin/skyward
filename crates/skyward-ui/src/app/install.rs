@@ -21,6 +21,8 @@ pub enum Source {
     Asked { security: bool },
     /// The computer, with `adb rescue`.
     Rescue,
+    /// A computer on the WLAN, with `adb connect` and `adb sideload`.
+    Network,
 }
 
 /// What the system asked of the recovery before it started, as the pages
@@ -76,6 +78,11 @@ pub enum Install {
     /// lock.
     Locked(u32),
     Waiting,
+    /// The phone listens on the WLAN at `address`, an address and a port,
+    /// for at most `seconds` more from when it said so.
+    Listening { address: String, seconds: u64 },
+    /// A computer on the WLAN asks to be let in, with the key it offers.
+    Pairing { address: String, fingerprint: String, name: String },
     /// The package of `size` bytes is looked at; a zip's signature is
     /// checked, once the installer tells how far.
     Checking { size: u64, stage: Option<Stage> },
@@ -217,6 +224,58 @@ impl App {
         self.open(Screen::Installing);
     }
 
+    /// ADB sideload, asked for from the menu or by a program on the
+    /// recovery socket: the installing page opens, waiting for the
+    /// computer. While another install is under way the page says so, and
+    /// none starts.
+    pub fn sideload_asked(&mut self, now: u64) -> Option<Vec<Effect>> {
+        match self.may_sideload() {
+            true => {
+                self.begin_install(Install::Starting, Source::Computer, None);
+                if self.screen() == Screen::Installing {
+                    self.refresh();
+                } else {
+                    self.open(Screen::Installing);
+                }
+                Some(vec![Effect::Sideload])
+            }
+            false => {
+                self.say(self.state.lang.pick(INSTALL_UNFINISHED), now);
+                None
+            }
+        }
+    }
+
+    /// Sideload over the WLAN, asked for from the install page: the
+    /// installing page opens, listening at the phone's WLAN address. With
+    /// no WLAN joined, the WLAN page opens to join one.
+    pub fn sideload_network_asked(&mut self, now: u64) -> Option<Vec<Effect>> {
+        let Some(address) = self.state.wlan_address() else {
+            self.open(Screen::Wlan);
+            return Some(self.arrive_at(Screen::Wlan));
+        };
+        match self.may_sideload() {
+            true => {
+                self.begin_install(Install::Starting, Source::Network, None);
+                if self.screen() == Screen::Installing {
+                    self.refresh();
+                } else {
+                    self.open(Screen::Installing);
+                }
+                Some(vec![Effect::SideloadNetwork(address)])
+            }
+            false => {
+                self.say(self.state.lang.pick(INSTALL_UNFINISHED), now);
+                None
+            }
+        }
+    }
+
+    /// Whether sideload may start: no install is under way.
+    pub fn may_sideload(&self) -> bool {
+        matches!(self.state.install, Install::Idle | Install::Finished { .. })
+    }
+
     /// Start an install from `source` afresh, of the file named `name` when
     /// it is one on the phone: nothing the last install showed stays.
     pub(super) fn begin_install(&mut self, install: Install, source: Source, name: Option<String>) {
@@ -264,12 +323,20 @@ impl App {
         if matches!(ev, Event::Wipe | Event::Reboot(_)) {
             return;
         }
-        if matches!(ev, Event::Image { .. } | Event::Ready { .. } | Event::Script | Event::System { .. } | Event::Done(_) | Event::Finished(_)) {
+        if matches!(ev, Event::Image { .. } | Event::Ready { .. } | Event::Script | Event::System { .. } | Event::Pair { .. } | Event::Done(_) | Event::Finished(_)) {
             self.wake(now);
         }
         let install = &mut self.state.install;
         match ev {
             Event::Waiting => *install = Install::Waiting,
+            Event::Listening { address, seconds } => *install = Install::Listening { address, seconds },
+            Event::Pair { fingerprint, name } => {
+                let address = match &*install {
+                    Install::Listening { address, .. } | Install::Pairing { address, .. } => address.clone(),
+                    _ => String::new(),
+                };
+                *install = Install::Pairing { address, fingerprint, name };
+            }
             Event::Checking { size } => *install = Install::Checking { size, stage: None },
             Event::Ready { version, wipe } => *install = Install::Confirming { version, wipe },
             Event::Installing { version } => *install = Install::Updating { version, stage: None, overwriting: false },
@@ -360,6 +427,77 @@ mod tests {
     use super::*;
     use crate::app::testing::*;
     use skyward_install::Failure;
+
+    #[test]
+    fn a_kernel_update_to_take_back_shows_under_the_phone_and_installs_its_backup() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        assert!(!app.frame(&f, &i).hits.iter().any(|h| h.action == Action::RestoreKernel), "none without a kernel update");
+        let way = KernelWayBack { panicked: true, path: "/cache/kupdate/boot.bak".into(), size: 64 << 20 };
+        app.set_kernel_way_back(Some(way));
+        crate::canvas::watch_texts();
+        app.frame(&f, &i);
+        let drawn: Vec<String> = crate::canvas::take_watched().drawn.into_iter().map(|d| d.text).collect();
+        assert!(drawn.iter().any(|t| t == "新内核未能启动"), "{drawn:?}");
+        assert_eq!(tap(&mut app, &f, &i, Action::RestoreKernel), vec![Effect::InstallPath("/cache/kupdate/boot.bak".into())]);
+        assert_eq!(app.screen(), Screen::Installing, "the image install takes it from here: the partition, then a swipe");
+        app.set_kernel_way_back(None);
+        assert!(app.state.kernel_way_back.is_none());
+    }
+
+    #[test]
+    fn sideload_over_the_wlan_listens_at_the_phones_address_and_lets_a_computer_in_only_as_the_screen_says() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Install, W, H, PPD);
+        app.frame(&f, &i);
+        assert!(!app.frame(&f, &i).hits.iter().any(|h| h.action == Action::SideloadNetwork), "no way over a WLAN the phone has not");
+        app.state.wlan = Some(joined("Ev", Joining::Joining));
+        app.refresh();
+        tap_at(&mut app, &f, &i, Action::SideloadNetwork, 1000);
+        assert_eq!(app.screen(), Screen::Wlan, "with no address yet, the WLAN page opens to join one");
+        assert_eq!(app.state.install, Install::Idle);
+
+        let mut app = App::new(Screen::Install, W, H, PPD);
+        app.state.wlan = Some(connected("Ev"));
+        app.refresh();
+        let fx = tap_at(&mut app, &f, &i, Action::SideloadNetwork, 1000);
+        assert_eq!(fx, vec![Effect::SideloadNetwork(std::net::Ipv4Addr::new(192, 168, 1, 23))]);
+        assert_eq!((app.screen(), app.state.source), (Screen::Installing, Source::Network));
+        app.install(Event::Listening { address: "192.168.1.23:5555".into(), seconds: 600 }, 1000);
+        crate::canvas::watch_texts();
+        app.frame(&f, &i);
+        let drawn: Vec<String> = crate::canvas::take_watched().drawn.into_iter().map(|d| d.text).collect();
+        assert!(drawn.iter().any(|t| t == "adb connect 192.168.1.23:5555"), "{drawn:?}");
+
+        app.install(Event::Pair { fingerprint: "70:9C:1C:DF".into(), name: "someone@computer".into() }, 2000);
+        assert!(matches!(&app.state.install, Install::Pairing { address, .. } if address == "192.168.1.23:5555"));
+        crate::canvas::watch_texts();
+        app.frame(&f, &i);
+        let drawn: Vec<String> = crate::canvas::take_watched().drawn.into_iter().map(|d| d.text).collect();
+        assert!(drawn.iter().any(|t| t.contains("70:9C:1C:DF")), "the key is shown to be told apart: {drawn:?}");
+        assert_eq!(tap_at(&mut app, &f, &i, Action::Pair(true), 3000), vec![Effect::Pair(true)]);
+        assert!(matches!(app.state.install, Install::Listening { .. }), "waiting on, until the computer sends");
+
+        app.install(Event::Pair { fingerprint: "11:22".into(), name: String::new() }, 4000);
+        assert_eq!(tap_at(&mut app, &f, &i, Action::Pair(false), 5000), vec![Effect::Pair(false)]);
+        assert_eq!(app.back(6000), vec![Effect::Cancel], "going back stops listening");
+        assert_eq!(app.state.install, Install::Ending);
+    }
+
+    #[test]
+    fn a_program_asking_for_sideload_opens_it_from_any_page_and_not_over_an_install() {
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        assert!(app.may_sideload());
+        assert_eq!(app.sideload_asked(0), Some(vec![Effect::Sideload]));
+        assert!(!app.may_sideload());
+        assert_eq!(app.screen(), Screen::Installing);
+        assert_eq!(app.state.install, Install::Starting);
+        assert_eq!(app.state.source, Source::Computer);
+        assert_eq!(app.sideload_asked(0), None, "no second installer while the first runs");
+        assert_eq!(app.state.install, Install::Starting, "the one under way is left as it is");
+        app.install(Event::Finished(Outcome::Cancelled), 0);
+        assert_eq!(app.sideload_asked(0), Some(vec![Effect::Sideload]), "once it has ended, sideload may start again");
+    }
 
     #[test]
     fn leaving_while_waiting_cancels_and_the_end_clears_it() {

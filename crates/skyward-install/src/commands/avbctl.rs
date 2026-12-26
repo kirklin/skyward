@@ -168,6 +168,7 @@ fn is_on(phone: &Phone, check: Check) -> io::Result<bool> {
 /// rest of it as it was.
 fn set(phone: &Phone, check: Check, on: bool) -> io::Result<()> {
     let (path, at) = top_level(phone)?;
+    skyward_block::guard::check(&path).map_err(|e| io::Error::new(io::ErrorKind::PermissionDenied, format!("{e:#}")))?;
     let mut file = OpenOptions::new().read(true).write(true).open(&path).map_err(|e| about(&path, e))?;
     let mut header = header(&mut file, &path, at)?;
     let flags = match on {

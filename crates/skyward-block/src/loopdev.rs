@@ -15,9 +15,14 @@ mod android {
 
     const GET_FREE: u32 = 0x4C82;
     const CONFIGURE: u32 = 0x4C0A;
+    const CLEAR: u32 = 0x4C01;
 
     /// The device only ever reads. It stays pointed at the file until the
-    /// recovery ends, which is as long as anything mounted from it lasts.
+    /// recovery ends, which is as long as anything mounted from it lasts,
+    /// or until it is let go of with [`detach`]. It is not cleared by
+    /// itself as the last holder closes it: [`attach`] closes it before
+    /// whatever is mounted from it opens it, and a device so cleared reads
+    /// nothing (measured on the S20 FE: the mount ends in an I/O error).
     const READ_ONLY: u32 = 1;
 
     /// Every field is a plain number or a run of bytes, so the request is
@@ -72,6 +77,16 @@ mod android {
             return Err(std::io::Error::last_os_error()).with_context(|| format!("point {} at {}", path.display(), file.display()));
         }
         Ok(path)
+    }
+
+    /// Let the loop device at `device` go of its file, once nothing is
+    /// mounted from it, so that nothing holds the partition the file is on.
+    pub fn detach(device: &Path) -> Result<()> {
+        let opened = File::open(device).with_context(|| format!("open {}", device.display()))?;
+        if unsafe { libc::ioctl(opened.as_raw_fd(), CLEAR as libc::Ioctl, 0) } < 0 {
+            return Err(std::io::Error::last_os_error()).with_context(|| format!("let {} go of its file", device.display()));
+        }
+        Ok(())
     }
 
     /// Where the kernel put the loop device it just handed out: Android

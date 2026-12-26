@@ -80,6 +80,7 @@ impl App {
                     Switch::Signature => &mut self.state.check_signature,
                     Switch::KeepRecovery => &mut self.state.keep_recovery,
                     Switch::ShowPassword => &mut self.state.show_password,
+                    Switch::RememberWlan => &mut self.state.remember_wlan,
                     Switch::KeepBackups => &mut self.state.keep_backups,
                     Switch::KeepSystems => &mut self.state.keep_systems,
                     Switch::Wlan | Switch::SystemTimeZone => unreachable!("the switch is turned above"),
@@ -127,18 +128,25 @@ impl App {
             Action::Confirm(Confirm::FactoryReset) if self.reset_waits(now) => {}
             Action::Confirm(_) => self.say(l.pick(texts::toast::SLIDE_RIGHT), now),
             Action::Slider(_) | Action::Pattern => {}
-            Action::Sideload => match self.state.install {
-                Install::Idle | Install::Finished { .. } => {
-                    self.begin_install(Install::Starting, Source::Computer, None);
-                    if self.screen() == Screen::Installing {
-                        self.refresh();
-                    } else {
-                        self.open(Screen::Installing);
-                    }
-                    return vec![Effect::Sideload];
+            Action::Sideload => {
+                if let Some(effects) = self.sideload_asked(now) {
+                    return effects;
                 }
-                _ => self.say(l.pick(INSTALL_UNFINISHED), now),
-            },
+            }
+            Action::SideloadNetwork => {
+                if let Some(effects) = self.sideload_network_asked(now) {
+                    return effects;
+                }
+            }
+            Action::Pair(allow) => {
+                if let Install::Pairing { address, .. } = &self.state.install {
+                    // The installer says it listens again once it has the
+                    // answer; until then the page waits as it did.
+                    self.state.install = Install::Listening { address: address.clone(), seconds: 0 };
+                    self.refresh();
+                    return vec![Effect::Pair(allow)];
+                }
+            }
             Action::FlashPartition(k) => {
                 if let Install::Choosing(choice) = &mut self.state.install
                     && choice.partitions[k].fits
@@ -255,6 +263,11 @@ impl App {
                 self.open(Screen::Rename);
             }
             Action::EditEntry => return vec![Effect::OpenText(self.entry_path())],
+            Action::RestoreKernel => {
+                if let Some(way) = self.state.kernel_way_back.clone() {
+                    return self.install_opened(way.path, way.size, now);
+                }
+            }
             Action::InstallEntry => {
                 let size = self.state.file.as_ref().expect("the file page shows an entry").size;
                 return self.install_opened(self.entry_path(), size, now);
@@ -327,10 +340,13 @@ impl App {
                 self.state.follow_system_zone = false;
                 self.refresh();
             }
+            // The language page lists only the languages the typeface draws.
             Action::Language(l) => {
-                self.state.lang = l;
-                self.state.language_chosen = true;
-                self.refresh();
+                if self.state.languages.contains(&l) {
+                    self.state.lang = l;
+                    self.state.language_chosen = true;
+                    self.refresh();
+                }
             }
             Action::BackupPart(k) => {
                 self.state.backup[k].toggle();
@@ -550,6 +566,7 @@ impl App {
                 self.state.adding = Some(Adding { name: Line::default(), security: Security::Open, field: Field::Name, choosing: false });
                 self.state.password.clear();
                 self.state.show_password = false;
+                self.state.remember_wlan = false;
                 self.state.layer = Layer::Letters;
                 self.open(Screen::WlanAdd);
             }

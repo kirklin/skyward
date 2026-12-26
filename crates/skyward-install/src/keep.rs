@@ -62,6 +62,10 @@ impl Kept {
         // written, as the phone's own recovery leaves it; the write this
         // recovery has of itself is the one that has it written at all.
         const BLKROSET: u64 = 0x125d;
+        // A recovery partition held keeps its mark: nothing writes it.
+        for device in &devices {
+            skyward_block::guard::check(device)?;
+        }
         for device in &devices {
             use std::os::unix::fs::FileTypeExt;
             let file = File::open(device).with_context(|| format!("open {}", device.display()))?;

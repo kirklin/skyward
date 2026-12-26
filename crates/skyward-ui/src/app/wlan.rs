@@ -107,9 +107,18 @@ impl App {
     }
 
     /// A network was joined, as the runtime tells with what it was joined
-    /// with: it is kept, ahead of those joined before it.
+    /// with: it is kept ahead of those joined before it, where it takes no
+    /// password, was joined with what was kept for it, or its password was
+    /// typed with the switch to remember it on ([`Saved::to_keep`]). One
+    /// joined with a password not to be kept is forgotten, as what was kept
+    /// for it may no longer be its password.
     pub fn wlan_joined(&mut self, network: Saved) {
-        self.state.saved.remember(network);
+        let kept = self.state.asked_join.as_ref().is_some_and(|a| a.kept && a.ssid == network.ssid);
+        let ssid = network.ssid.clone();
+        match network.to_keep(kept, self.state.remember_wlan) {
+            Some(network) => self.state.saved.remember(network),
+            None => self.state.saved.forget(&ssid),
+        }
         self.saved_changed();
     }
 
@@ -163,6 +172,7 @@ impl App {
         self.state.joining = Some(network);
         self.state.password.clear();
         self.state.show_password = false;
+        self.state.remember_wlan = false;
         self.state.layer = Layer::Letters;
         self.open(Screen::WlanPassword);
     }
@@ -444,8 +454,9 @@ mod tests {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
         app.state.wlan = Some(Wlan::default());
-        app.wlan_joined(kept("Home", "home-password"));
-        app.wlan_joined(Saved { hidden: true, ..kept("Office", "office-password") });
+        // Joined before, and kept.
+        app.state.saved.remember(kept("Home", "home-password"));
+        app.state.saved.remember(Saved { hidden: true, ..kept("Office", "office-password") });
         assert!(app.set_wlan(on(&[]), 0).is_empty(), "nothing is found yet");
         let near = [network("Cafe", -30, Security::Open), network("Home", -40, Security::Psk)];
         assert_eq!(app.set_wlan(on(&near), 0), vec![join("Home", Security::Psk, "home-password", false)], "the office, joined last, is out of range");
@@ -523,17 +534,45 @@ mod tests {
         assert_eq!(app.screen(), Screen::Wlan);
         tap(&mut app, &f, &i, Action::OpenJoined);
         assert_eq!(app.screen(), Screen::WlanPassword);
+        assert!(!app.state.remember_wlan, "the switch that keeps it is off as the page opens");
+        tap(&mut app, &f, &i, Action::Toggle(Switch::RememberWlan));
         type_in(&mut app, &f, &i, "rightpassword");
         assert_eq!(tap(&mut app, &f, &i, Action::Type(Cap::Enter)), vec![join("Home", Security::Psk, "rightpassword", false)]);
         app.set_wlan(joining(&near, "Home", Joining::Joining), 0);
         assert_eq!(app.state.saved.all(), [kept("Home", "old-password")], "not before the network takes it");
-        // The runtime tells what the network was joined with.
+        // The runtime tells what the network was joined with, and what is
+        // kept is the key the password makes, not the password.
         app.wlan_joined(kept("Home", "rightpassword"));
         app.set_wlan(joining(&near, "Home", Joining::Addressing), 0);
-        assert_eq!(app.state.saved.all(), [kept("Home", "rightpassword")]);
+        let key: String = skyward_net::supplicant::psk(b"Home", "rightpassword").iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(app.state.saved.all(), [kept("Home", &key)]);
         tap(&mut app, &f, &i, Action::Toggle(Switch::Wlan));
         tap(&mut app, &f, &i, Action::Toggle(Switch::Wlan));
-        assert_eq!(app.set_wlan(on(&near), 0), vec![join("Home", Security::Psk, "rightpassword", false)], "and joined by itself with it");
+        assert_eq!(app.set_wlan(on(&near), 0), vec![join("Home", Security::Psk, &key, false)], "and joined by itself with it");
+    }
+
+    #[test]
+    fn a_password_typed_with_the_switch_off_joins_and_is_not_kept() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        let near = [network("Home", -40, Security::Psk), network("Cafe", -30, Security::Open)];
+        app.state.wlan = Some(on(&near));
+        app.state.saved.remember(kept("Home", "old-password"));
+        app.act(Action::Open(Screen::Wlan), 0);
+        assert_eq!(tap(&mut app, &f, &i, Action::JoinNetwork(0)), vec![join("Home", Security::Psk, "old-password", false)]);
+        app.set_wlan(joining(&near, "Home", Joining::Joining), 0);
+        app.set_wlan(joining(&near, "Home", Joining::WrongPassword), 0);
+        assert_eq!(app.screen(), Screen::WlanPassword, "the password kept is refused");
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().any(|h| h.action == Action::Toggle(Switch::RememberWlan)), "the page offers to keep it");
+        type_in(&mut app, &f, &i, "newpassword");
+        assert_eq!(tap(&mut app, &f, &i, Action::Type(Cap::Enter)), vec![join("Home", Security::Psk, "newpassword", false)]);
+        app.set_wlan(joining(&near, "Home", Joining::Joining), 0);
+        app.wlan_joined(kept("Home", "newpassword"));
+        assert!(app.state.saved.get(b"Home").is_none(), "neither the new password nor the old one is kept");
+        // One with no password keeps no secret, and is kept as before.
+        app.wlan_joined(Saved { ssid: b"Cafe".to_vec(), security: Security::Open, password: Secret::default(), hidden: false });
+        assert_eq!(app.state.saved.all().len(), 1);
     }
 
     #[test]
@@ -588,7 +627,7 @@ mod tests {
         app.key(Key::Back, 0);
         // One kept and in range is forgotten from the details its round
         // button opens.
-        app.wlan_joined(kept("Home", "home-password"));
+        app.state.saved.remember(kept("Home", "home-password"));
         tap(&mut app, &f, &i, Action::NetworkDetails(1));
         assert!(tap(&mut app, &f, &i, Action::ForgetNetwork).is_empty());
         assert!(app.state.saved.all().is_empty());

@@ -648,15 +648,21 @@ pub mod kms {
             req.add_property(conn.handle(), conn_props.handle("CRTC_ID")?, property::Value::CRTC(Some(crtc)));
             // The mode is DSC-compressed: select its DSC variant, as Android's
             // compositor does.
-            if layout.dsc {
-                let (id, _) = conn_props.get("dsc_mode")?;
+            // Display drivers older than that property, such as Samsung's on the
+            // Galaxy S20 FE, choose the DSC variant from the panel's topology
+            // themselves.
+            if layout.dsc
+                && let Ok((id, _)) = conn_props.get("dsc_mode")
+            {
                 req.add_property(conn.handle(), id, property::Value::UnsignedRange(enum_value(&card, id, "dsc_enabled")?));
             }
             // Frame starts are posted to the hardware: the driver's own
             // default on display hardware of this generation, and Android's
             // compositor sets the same.
-            if let Ok((id, _)) = conn_props.get("frame_trigger_mode") {
-                req.add_property(conn.handle(), id, property::Value::UnsignedRange(enum_value(&card, id, "posted_start")?));
+            if let Ok((id, _)) = conn_props.get("frame_trigger_mode")
+                && let Ok(posted) = enum_value(&card, id, "posted_start")
+            {
+                req.add_property(conn.handle(), id, property::Value::UnsignedRange(posted));
             }
             let (mode_id, active) = (crtc_props.handle("MODE_ID")?, crtc_props.handle("ACTIVE")?);
             req.add_property(crtc, mode_id, first);

@@ -126,6 +126,9 @@ impl App {
     /// length of is counted down, with nothing entered meanwhile. Any other
     /// failure is shown as it says itself.
     pub fn unlock_failed(&mut self, why: NotUnlocked, now: u64) {
+        if let Some(access) = &mut self.state.access {
+            access.checking = false;
+        }
         if let Data::Locked { checking, .. } = &mut self.state.data {
             *checking = false;
         }
@@ -152,7 +155,7 @@ impl App {
     /// [`App::tick`] stood still in. The page counts down from there; with
     /// none left, a wait it was counting is over.
     pub fn held_off(&mut self, left: u64, now: u64) {
-        if !matches!(self.state.data, Data::Locked { .. }) {
+        if self.state.access.is_none() && !matches!(self.state.data, Data::Locked { .. }) {
             return;
         }
         let refused = match (left, self.state.turned_down) {
@@ -170,7 +173,11 @@ impl App {
     /// a try is checked, nor while the secure hardware holds off further
     /// ones for a time the page counts down.
     pub(super) fn lock_takes(&self) -> bool {
-        matches!(self.state.data, Data::Locked { checking: false, .. }) && !matches!(self.state.turned_down, Some(TurnedDown::Wait { .. }))
+        let ready = match self.state.access {
+            Some(access) => !access.checking,
+            None => matches!(self.state.data, Data::Locked { checking: false, .. }),
+        };
+        ready && !matches!(self.state.turned_down, Some(TurnedDown::Wait { .. }))
     }
 
     /// The user starts to enter their screen lock again: what the page
@@ -243,6 +250,11 @@ impl App {
     /// while it is checked; a pattern drawn stays on the grid meanwhile.
     /// Nothing more is entered until it has been checked.
     pub(super) fn unlock(&mut self, code: String) -> Vec<Effect> {
+        if let Some(access) = &mut self.state.access {
+            access.checking = true;
+            self.clear_answer();
+            return vec![Effect::Answer(Answer(code.into()))];
+        }
         let Data::Locked { user, keys, .. } = self.state.data else { unreachable!("only a screen lock waiting takes what is entered") };
         self.state.data = Data::Locked { user, keys, checking: true };
         self.refresh();
@@ -373,6 +385,16 @@ mod tests {
             app.touch(Touch::Move(0, at[k].0, at[k].1 - scroll), f, now);
         }
         app.touch(Touch::Up(0), f, now)
+    }
+
+    #[test]
+    fn the_recovery_grid_joins_each_dot_once_without_opening_data() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::access(W, H, PPD, Prompt::Start, Keys::Pattern);
+        let effects = draw(&mut app, &f, &i, &[0, 2, 0, 8], 0);
+        assert!(matches!(&effects[..], [Effect::Answer(answer)] if answer.0.as_str() == "12369"));
+        assert!(app.state.pattern.is_empty());
+        assert_eq!(app.state.data, Data::Closed);
     }
 
     #[test]

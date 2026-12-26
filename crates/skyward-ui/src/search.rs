@@ -67,6 +67,7 @@ pub const ENTRIES: &[Entry] = &[
     entry(texts::settings::DARK_MODE, SETTINGS, Screen::Settings, keys::DARK_MODE),
     entry(texts::settings::SCREEN_BRIGHTNESS, SETTINGS, Screen::Settings, keys::BRIGHTNESS),
     entry(page::SCREEN_TIMEOUT, SETTINGS, Screen::ScreenOff, keys::SCREEN_TIMEOUT),
+    entry(texts::access::TITLE, SETTINGS, Screen::RecoveryLock, keys::ACCESS),
     entry(texts::settings::VIBRATION_INTENSITY, SETTINGS, Screen::Settings, keys::VIBRATION_INTENSITY),
     entry(texts::settings::TOUCH_VIBRATION, SETTINGS, Screen::Settings, keys::TOUCH_VIBRATION),
     entry(texts::settings::FILE_TRANSFER, SETTINGS, Screen::Settings, keys::FILE_TRANSFER),
@@ -152,6 +153,13 @@ mod tests {
         let found = titles("boot");
         assert_eq!(&found[..3], ["boot", "init_boot", "vendor_boot"]);
         assert!(found.contains(&"重启"), "{found:?}");
+    }
+
+    #[test]
+    fn the_recovery_lock_is_found_by_method_and_pinyin() {
+        for query in ["mima", "fwbh", "password", "pattern", "pin"] {
+            assert!(find(query, Lang::Hans).iter().any(|entry| entry.screen == Screen::RecoveryLock));
+        }
     }
 
     #[test]

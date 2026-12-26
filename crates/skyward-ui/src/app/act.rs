@@ -6,7 +6,13 @@ impl App {
     /// Carry out a tapped control.
     pub(super) fn act(&mut self, action: Action, now: u64) -> Vec<Effect> {
         let l = self.state.lang;
+        if self.state.access.is_some_and(|access| !access.allows(action)) {
+            return Vec::new();
+        }
         match action {
+            Action::ChangeAccess(AccessMethod::Off) if self.state.access_method == Some(AccessMethod::Off) => {}
+            Action::ChangeAccess(change) => return vec![Effect::ChangeAccess(change)],
+            Action::LeaveAccess => return vec![Effect::LeaveAccess],
             Action::Open(s) => {
                 if s == Screen::Search && self.screen() == Screen::Home && !self.split_active() {
                     // The bar moves up from where it stands unfolded: a
@@ -704,6 +710,7 @@ impl App {
     fn typed(&mut self, ch: Option<char>) {
         if self.screen() == Screen::Decrypt {
             match ch {
+                Some(_) if self.state.access.is_some_and(|access| self.state.code.len() >= access.capacity()) => {}
                 Some(ch) => self.state.code.push(ch),
                 None => {
                     self.state.code.pop();
@@ -846,6 +853,9 @@ impl App {
     /// What a swipe-to-confirm control slid to its end does.
     pub(super) fn confirmed(&mut self, which: Confirm, now: u64) -> Vec<Effect> {
         let (l, mut fx) = (self.state.lang, Vec::new());
+        if self.state.access.is_some() {
+            return fx;
+        }
         match which {
             // Each of the reboot page's two controls restarts only to what
             // the page showed with it: a knob slid while the choice moved

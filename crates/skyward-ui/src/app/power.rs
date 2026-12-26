@@ -95,6 +95,9 @@ impl App {
     /// now, then the panel goes off. A finger on the glass lets go of what
     /// it held, and the page stops where it is.
     pub(super) fn sleep(&mut self, now: u64) {
+        if self.state.access.is_some() {
+            self.clear_answer();
+        }
         self.darkening = self.panel(now);
         self.curtain.set(false, now);
         self.display_on = false;

@@ -809,6 +809,7 @@ mod tests {
             Screen::Choose(Place::Storage),
             Screen::Specs,
             Screen::ScreenOff,
+            Screen::RecoveryLock,
             Screen::Search,
             Screen::Backup,
             Screen::Restore,

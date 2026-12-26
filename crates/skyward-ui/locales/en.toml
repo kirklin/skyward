@@ -709,6 +709,7 @@ no_second_system = "No second system"
 vibration = "Vibration isn't available"
 brightness = "Brightness can't be changed"
 settings = "Settings weren't read"
+access_attempts = "Couldn't save lock attempts"
 details = "This phone's details weren't read"
 why = "The log says why"
 
@@ -800,6 +801,24 @@ voltage = "Voltage"
 internal_storage = "Internal storage"
 free_of = "{free} free of {total}"
 total_unmounted = "{total} in all · data partition not mounted"
+
+[access]
+reboot_blocked = "Cannot restart into the system yet. Unlock recovery first."
+title = "Recovery lock"
+none = "None"
+pin = "PIN"
+password = "Password"
+pattern = "Pattern"
+busy = "Storage is busy. Try again later."
+note = "Remember your separate recovery credential. It is required once per start and cannot be reset at the prompt. Verification is skipped if the record cannot be read."
+unlock = "Unlock to use recovery"
+current = "Enter your current recovery lock"
+new_pin = "Choose a PIN of 4–16 digits"
+new_password = "Use 6–32 characters with at least one letter and one digit."
+new_pattern = "Join at least 4 dots"
+repeat = "Enter it again to confirm"
+mismatch = "Entries did not match. Start again."
+failed = "Cannot read or save the recovery lock"
 
 [decrypt]
 data_partition = "Decrypt the data partition"
@@ -1095,6 +1114,7 @@ in_specs = "Settings > About phone > All specs"
 # them in Latin ones. The English words answer in every language, so the
 # names every language borrows, such as adb and ota, are given here alone.
 [search.keys]
+access = "pin password pattern lock"
 wlan = "wifi wlan"
 dual_boot = "dualboot multiboot linux"
 install = "install"

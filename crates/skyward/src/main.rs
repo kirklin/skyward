@@ -40,6 +40,10 @@ mod settings;
 #[cfg(target_os = "android")]
 mod systems;
 #[cfg(target_os = "android")]
+mod madrid_rear;
+#[cfg(target_os = "android")]
+mod madrid;
+#[cfg(target_os = "android")]
 mod ui;
 #[cfg(target_os = "android")]
 mod updates;
@@ -559,8 +563,10 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
         let at = skyward_block::fstab::mount(name)?;
         skyward_sys::kmsg(&format!("{name} is mounted on {}", at.display()))?;
     }
-    for path in load_modules(cfg, &cfg.modules.load)? {
-        skyward_sys::kmsg(&format!("loaded {}", path.display()))?;
+    if !madrid::local_touch(&cfg.device.codename, slot.suffix()) {
+        for path in load_modules(cfg, &cfg.modules.load)? {
+            skyward_sys::kmsg(&format!("loaded {}", path.display()))?;
+        }
     }
     if !cfg.owners.is_empty() {
         let handed = hand_over(&cfg.owners)?;
@@ -875,6 +881,35 @@ fn recovery() -> Result<()> {
     })
 }
 
+/// A virtual A/B phone can have no vendor_dlkm in the inactive slot.
+/// Bring input up independently of super and of the installed OS services.
+#[cfg(target_os = "android")]
+fn madrid_touch(cfg: &DeviceConfig) -> Result<()> {
+    let release = std::fs::read_to_string("/proc/sys/kernel/osrelease")?;
+    // SAFETY: sysconf reads a process constant and takes no pointers.
+    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    anyhow::ensure!(madrid::compatible_touch(page, &release), "no matching madrid touch drivers for {page}/{}", release.trim());
+    for path in skyward_modules::load(&[PathBuf::from("/skyward/modules")], &cfg.modules.load)? {
+        skyward_sys::kmsg(&format!("madrid touch: loaded {}", path.display()))?;
+    }
+    // Only the pinned madrid B profile reaches here. Run THP independently
+    // of the UI, the installed slot and any services on the phone.
+    let mut child = std::process::Command::new("/skyward/madrid-thp")
+        .env_clear()
+        .env("LD_LIBRARY_PATH", "/skyward/thp/lib64:/system/lib64")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()?;
+    let id = child.id();
+    std::thread::Builder::new().name("madrid-thp-wait".into()).spawn(move || {
+        let status = child.wait();
+        let _ = skyward_sys::kmsg(&format!("madrid touch: THP ended {status:?}"));
+    })?;
+    skyward_sys::kmsg(&format!("madrid touch: started THP {id}"))?;
+    Ok(())
+}
+
 /// Map and mount the slot's partitions from super, then bring up what runs
 /// from them, and give the programs the partitions name for the phone's
 /// keys, which the recovery keeps running from then on. Recovery has to
@@ -882,6 +917,11 @@ fn recovery() -> Result<()> {
 /// reason goes to the kernel log instead.
 #[cfg(target_os = "android")]
 fn prepare(cfg: &DeviceConfig, slot: skyward_vab::Slot) -> Result<Vec<skyward_config::Service>> {
+    if madrid::local_touch(&cfg.device.codename, slot.suffix())
+        && let Err(e) = madrid_touch(cfg)
+    {
+        skyward_sys::kmsg(&format!("madrid touch unavailable: {e:#}"))?;
+    }
     match skyward_vab::mount_partitions(slot) {
         Ok(mounts) => {
             for d in &mounts.damaged {

@@ -83,9 +83,11 @@ version = "OS4.0.4.0.XPBCNXM"
 package = "https://bkt-sgp-miui-ota-update-alisgp.oss-ap-southeast-1.aliyuncs.com/OS4.0.4.0.XPBCNXM/popsicle-ota_full-OS4.0.4.0.XPBCNXM-user-17.0-7d13a10bbc.zip"
 recovery = "e66b80e5f1c0f54383d5a7f4e0da2d52f69c927dab32ae88b69e6695767a4a70"
 
-# qcom-hv-haptics (qcom,hv-haptics in its dtbo), with the click made from
-# samples at the motor's resonant frequency as on the 17 Ultra. The
-# strengths are the 17 Ultra's, which were felt on that phone's motor.
+# The CS40L26 probes before ODM is mounted and can miss its firmware.
+# Retry it with the installed ODM's firmware, then use its periodic effect.
 [haptics]
-resonance = "/sys/class/qcom-haptics/lra_frequency_hz"
-strength = { lightest = 0.25, strongest = 0.75 }
+strength = { lightest = 0.10, strongest = 1.0 }
+
+[haptics.cirrus]
+firmware = "/odm/firmware"
+period_ms = 8

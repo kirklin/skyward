@@ -1895,16 +1895,21 @@ impl<'a> Pages<'a> {
 
     /// One click of the motor, as strong as the settings say.
     fn click(&mut self) -> Result<()> {
-        if let Some(h) = &mut self.haptics {
-            h.click(self.app.state.vibration)?;
-        }
-        Ok(())
+        let position = self.app.state.vibration;
+        self.motor_effect(|h| h.click(position))
     }
 
     /// The motor's ticks of the screen going off.
     fn ticks(&mut self) -> Result<()> {
-        if let Some(h) = &mut self.haptics {
-            h.ticks()?;
+        self.motor_effect(Haptics::ticks)
+    }
+
+    fn motor_effect(&mut self, play: impl FnOnce(&mut Haptics) -> Result<Duration>) -> Result<()> {
+        if let Some(h) = &mut self.haptics
+            && let Err(e) = play(h)
+        {
+            self.haptics = None;
+            skyward_sys::kmsg(&format!("the vibration motor stopped: {e:#}"))?;
         }
         Ok(())
     }

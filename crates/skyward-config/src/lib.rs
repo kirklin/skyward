@@ -34,6 +34,9 @@ pub mod ramdisk {
     pub const TASK_PROFILES: &str = "system/etc/task_profiles.json";
     /// The init rules that set up file transfer's USB function.
     pub const MTP_RC: &str = "system/etc/init/skyward-mtp.rc";
+    /// The folder the kernel's firmware loader reads first, which the
+    /// packer puts the firmware a device's drivers ask for into.
+    pub const FIRMWARE_FOLDER: &str = "system/etc/firmware";
 
     /// Whether the running root is Skyward's recovery ramdisk.
     pub fn in_recovery() -> bool {
@@ -221,6 +224,13 @@ fn from_the_top(path: &Path) -> bool {
     path.has_root()
 }
 
+/// Whether the text is one node's name in a folder of them, a connector's
+/// or a backlight's or an input device's, which is a single name and not a
+/// path.
+fn is_a_node_name(name: &str) -> bool {
+    !name.is_empty() && !name.contains('/') && name != "." && name != ".."
+}
+
 /// The vibration motor, played through the kernel's force-feedback events:
 /// its click, a waveform its driver keeps or one made from samples at the
 /// motor's resonant frequency, which the driver plays as they are given,
@@ -323,6 +333,23 @@ pub struct Display {
     /// sliding over another rounds its leading corners to it.
     #[serde(default)]
     pub corner_radius: u32,
+    /// The connector the pages are drawn on, as the display driver names it
+    /// in its own folder, such as `DSI-2`. A foldable answers connected on
+    /// both of its panels, and the driver lists them in an order of its own,
+    /// so its outer screen is named here; the panel whose mode is the size
+    /// above is taken where none is named.
+    #[serde(default)]
+    pub connector: Option<String>,
+    /// The light behind that panel, as `/sys/class/backlight` names it, such
+    /// as `panel1-backlight`. The folder of the panel's own place among the
+    /// connected panels is taken where none is named.
+    #[serde(default)]
+    pub backlight: Option<String>,
+    /// The brightest the panel goes, as the backlight counts it, for a panel
+    /// whose node in the device tree names no normal maximum: without it the
+    /// light is opened at the whole of its range.
+    #[serde(default)]
+    pub brightness_max: Option<u32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -352,6 +379,12 @@ pub struct Touch {
     /// step of starting the controller.
     #[serde(default)]
     pub writes: Vec<Write>,
+    /// The touchscreen's input device, as its driver names it, such as
+    /// `fts-sec`. A foldable has a controller behind each of its panels, and
+    /// the one the pages are drawn on is named here; the first panel that
+    /// reports touches is taken where none is named.
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 /// Partitions as the phone itself mounts them.
@@ -547,6 +580,15 @@ impl DeviceConfig {
         if let Some(firmware) = &cfg.firmware {
             let name = &firmware.partition;
             ensure!(!name.is_empty() && !name.contains('/'), "[firmware] partition: {name} is not a partition's name");
+        }
+        if let Some(name) = &cfg.display.connector {
+            ensure!(is_a_node_name(name), "[display] connector: {name} is not a connector's name");
+        }
+        if let Some(name) = &cfg.display.backlight {
+            ensure!(is_a_node_name(name), "[display] backlight: {name} is not a backlight's name");
+        }
+        if let Some(name) = &cfg.touch.name {
+            ensure!(is_a_node_name(name), "[touch] name: {name} is not an input device's name");
         }
         for name in &cfg.partitions.mounted {
             ensure!(!name.is_empty() && !name.contains('/'), "[partitions] mounted: {name} is not a partition's name");

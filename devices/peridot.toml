@@ -1,0 +1,186 @@
+[device]
+codename = "peridot"
+brand = "Redmi"
+model = "Redmi Turbo 3"
+ab = true
+soc = { hans = "第三代骁龙®8s移动平台", hant = "Snapdragon® 8s Gen 3 行動平台", en = "Snapdragon® 8s Gen 3 Mobile Platform" }
+os_version_prop = "ro.mi.os.version.incremental"
+
+[display]
+# The panel's own mode, from the touch layer's panel-max in the dtbo and
+# the panel node in the device tree: 1220 by 2712. The density is the
+# system's own, ro.sf.lcd_density in the product partition's build.prop:
+# 480. No persist.sys.miui_resolution or vendor.display.default_resolution
+# is set in this build's odm or vendor build.prop, so there is no lower
+# boot mode to scale from, as the other devices' comments do; the 480 is
+# the density the system itself runs at on this panel.
+width = 1220
+height = 2712
+density = 480
+
+[modules]
+sources = ["vendor_boot", "vendor_dlkm", "vendor", "system_dlkm"]
+# The touchscreen: two drivers the phone's own vendor_dlkm modules.load
+# lists, one after the other behind Xiaomi's touch layer (xiaomi_touch,
+# which modules.dep gives both as a dependency): FocalTech's
+# focaltech_touch and Goodix's goodix_core. The panel is a lottery over
+# the two touch controllers — the dtbo carries both goodix,* and
+# focaltech,* properties on the same xiaomi_touch@0 node — so the phone
+# loads both and so do these; the one whose controller is not fitted
+# simply finds nothing to drive. The secure element: ST's ST54, whose
+# stm_st54se_gpio makes the node the element's own service opens, and
+# whose stm_nfc_i2c brings the other half of that part up, as the phone's
+# own init loads both. The element is what the keys of a data partition
+# bound to the weaver come from, so these are loaded before the services
+# start: the element's service looks for its chip once.
+load = ["focaltech_touch", "goodix_core", "stm_st54se_gpio", "stm_nfc_i2c"]
+
+# No [[owners]] for the secure element's node: on the phone itself
+# (2026-12-26) stm_st54se_gpio loads but /dev/st54spi_gpio never appears,
+# so naming it here only made every start wait five seconds for a node
+# that does not come. The ueventd rule for the node (0660 system system)
+# is already in the ramdisk if a variant does make it, and data decrypted
+# without it.
+
+# As on the 17 Ultra, no init script of the phone's starts touch_report:
+# the touch feature service turns the controller's raw frames into
+# touches with /odm/lib64/libtouchreport.so, and a recovery runs none of
+# it. Told through Xiaomi's touch layer, the driver has the controller
+# report positions itself; that is known of the 17 Ultra's Synaptics
+# controller and not yet tried on this phone's FocalTech or Goodix one.
+[touch]
+writes = [{ path = "/sys/class/touch/touch_dev/enable_touch_raw", value = "0" }]
+
+# What the phone's own init runs once the system has finished starting, as
+# kernel-post-boot in /vendor/etc/init/hw/init.qti.kernel.rc. The kernel
+# starts the CPU clusters on the performance governor, which holds them at
+# their highest clock; the script hands them to WALT, lets idle CPUs power
+# down and sets how the memory bus scales. Without it the CPUs stay at
+# their highest clock and voltage even while idle, and the phone slowly
+# heats up.
+[[service]]
+path = "/vendor/bin/sh"
+args = ["/vendor/bin/init.kernel.post_boot.sh"]
+libraries = ["/system/lib64", "/vendor/lib64"]
+oneshot = true
+user = "root"
+groups = ["root", "system", "wakelock", "graphics"]
+
+# Boot control, which the slot pages ask for by its AIDL name. The phone's
+# own vendor partition carries only the plain service, no .recovery
+# variant: /vendor/etc/init/android.hardware.boot-service.qti.rc runs
+# vendor.boot-qti as root:root, and the vendor VINTF manifest names
+# android.hardware.boot.IBootControl/default. Left to discovery it never
+# came up on the phone (2026-12-26: "IBootControl/default is not
+# running"), so it is started here outright.
+[[service]]
+path = "/vendor/bin/hw/android.hardware.boot-service.qti"
+libraries = ["/system/lib64", "/vendor/lib64"]
+ready_service = "android.hardware.boot.IBootControl/default"
+user = "root"
+groups = ["root"]
+
+# WLAN: the WCN6750 (FastConnect 6900) in the device tree, driven by
+# qca_cld3_qca6750, the one WLAN driver the phone's own modules.load
+# lists, over the icnss2 platform driver — not cnss2, which the vendor
+# partition blocklists. Its cfg80211 asks for rfkill, one of the kernel's
+# own modules in system_dlkm, as the 17 Ultra's does. There is no
+# /sys/kernel/cnss/fs_ready on this phone (tried 2026-12-26: the write
+# failed and WLAN never came up); what the phone's own
+# /vendor/etc/init/init.vendor.wlan.rc does on early-boot is set the
+# enable delay and boot the WPSS through icnss, so those two writes are
+# made here once the modules are in. The driver then asks the firmware
+# loader for its settings under its own chip's name,
+# wlan/qca_cld/qca6750/WCNSS_qcom_cfg.ini — seen on the phone itself
+# (2026-12-26), where serving only the kiwi_v2 name the kernel command
+# line's firmware path mentions left the probe to fail and no wlan0 was
+# made. The vendor partition keeps both folders, each with its own
+# settings file (the qca6750 one the shorter), and a link for each name
+# beside the address in persist; both are served here, the chip's own
+# first, as the 15 Pro serves peach and peach_v2. wpa_supplicant runs on
+# the recovery's own libraries before the vendor partition's, as on the
+# 17 Ultra.
+[wlan]
+modules = ["rfkill", "qca_cld3_qca6750"]
+writes = [
+    { path = "/sys/kernel/icnss/wlan_en_delay", value = "1000" },
+    { path = "/sys/kernel/icnss/wpss_boot", value = "1" },
+]
+firmware = [
+    { name = "wlan/qca_cld/qca6750/WCNSS_qcom_cfg.ini", path = "/vendor/etc/wifi/qca6750/WCNSS_qcom_cfg.ini" },
+    { name = "wlan/qca_cld/qca6750/wlan_mac.bin", partition = "persist", path = "wlan/wlan_mac.bin" },
+    { name = "wlan/qca_cld/kiwi_v2/WCNSS_qcom_cfg.ini", path = "/vendor/etc/wifi/kiwi_v2/WCNSS_qcom_cfg.ini" },
+    { name = "wlan/qca_cld/kiwi_v2/wlan_mac.bin", partition = "persist", path = "wlan/wlan_mac.bin" },
+]
+interface = "wlan0"
+supplicant = "/vendor/bin/hw/wpa_supplicant"
+libraries = ["/system/lib64", "/vendor/lib64"]
+service = "android.hardware.wifi.supplicant.ISupplicant/default"
+probe = "http://connect.rom.miui.com/generate_204"
+
+# The update server the stock updater of the Chinese system asks.
+[update]
+server = "https://update.miui.com/updates/miotaV3.php"
+
+# The stock build the recovery is made on: the Chinese system's
+# OS4.0.3.0, whose full update package on the phone maker's own download
+# server holds the recovery partition the recovery is built on top of.
+[stock]
+version = "OS4.0.3.0.XNPCNXM"
+package = "https://bkt-sgp-miui-ota-update-alisgp.oss-ap-southeast-1.aliyuncs.com/OS4.0.3.0.XNPCNXM/peridot-ota_full-OS4.0.3.0.XNPCNXM-user-17.0-dd2f5f9e8d.zip"
+recovery = "e609ecaa7b240dd4a470fd83950b873283ef2b111f0464fc1573edc030db5fdf"
+
+# The motor is an AWINIC AW86927 at i2c 0x5A: on the phone itself
+# (2026-12-26) it probes, calibrates its f0 to 1726 (172.6 Hz), loads its
+# RAM waveforms and registers input6 as awinic_haptic. The SiH6887 at
+# 0x6B fails to probe (-16, its IRQ is already taken), and qcom-hv-haptics
+# loads with nothing to drive — there is no qcom,hv-haptics node anywhere
+# in the kernel or overlay tree, so /sys/class/qcom-haptics never appears
+# and no resonance file exists to name. The driver keeps waveforms
+# instead: the overlay gives it vib_effect_id_boundary 10 and
+# vib_effect_max 197, so numbers below 10 are the waveforms in its RAM
+# and the rest are streamed. The system's own vibratorfeature service
+# plays effect 0 for a click, 45 ms long, and effect 1 for a double
+# click, straight through the driver, where the streamed effects go
+# through its custom_wave file; the odm firmware names them the same,
+# 0_click and 1_doubelClick, with no data behind either. So the click is
+# waveform 0 and the ticks waveform 1, and no resonance is named. The
+# strength shares are the 13 Ultra's, whose click is kept too.
+[haptics]
+click = 0
+ticks = 1
+strength = { lightest = 0.5, strongest = 1.0 }
+
+# The partitions a backup of the baseband and EFS takes: the baseband's
+# settings, with the IMEI, and the sensors' calibration. And what of the
+# data partition a backup leaves out because the secure world keeps it in
+# step with itself: its own storage, its apps' data, that of Xiaomi's own
+# trusted environment, the secure element's state and the fingerprint
+# templates.
+[backup]
+efs = ["modemst1", "modemst2", "fsg", "fsc", "persist"]
+data_skipped = [
+    "vendor/tzstorage",
+    "vendor/qtee",
+    "vendor/mitee",
+    "vendor/goodix",
+    "vendor/fingerprint",
+    "vendor/fpdata",
+    "vendor/misc/mi_fp",
+]
+
+# Where the phone's own programs keep logs in the data partition: the
+# system's, the minidumps, what Xiaomi's log manager keeps of each part of
+# the phone, and what the modem, Wi-Fi and Bluetooth leave when they crash.
+[wipe]
+logs = [
+    "/data/miuilog",
+    "/data/vendor/diag",
+    "/data/vendor/bsplog",
+    "/data/vendor/log",
+    "/data/vendor/ramdump",
+    "/data/vendor/ramdump_ssr",
+    "/data/vendor/ssrdump",
+    "/data/vendor/tombstones",
+    "/data/vendor/wlan_logs",
+]

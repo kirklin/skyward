@@ -711,6 +711,13 @@ mod tests {
     }
 
     #[test]
+    fn peridot_clicks_and_ticks_with_waveforms_its_driver_keeps() {
+        let cfg = DeviceConfig::parse(include_str!("../../../devices/peridot.toml")).unwrap();
+        let haptics = cfg.haptics.expect("the Turbo 3 has a motor");
+        assert_eq!((haptics.click, haptics.ticks, haptics.resonance), (Some(0), Some(1), None), "its driver says its resonance nowhere");
+    }
+
+    #[test]
     fn a_click_is_kept_or_made_and_its_strengths_rise() {
         let with = |body: &str| DeviceConfig::parse(&format!("[device]\ncodename = \"x\"\n[haptics]\n{body}\n"));
         let (strength, resonance) = ("strength = { lightest = 0.25, strongest = 1.0 }", "resonance = \"/sys/class/qcom-haptics/lra_frequency_hz\"");

@@ -22,6 +22,13 @@ const TICKS_STRENGTH: f32 = 0.415;
 /// phone's own system leaves them: the motor comes to rest on its own
 /// before taking them away brakes it.
 const TICKS_REST: Duration = Duration::from_millis(40);
+/// How long a waveform the driver keeps stays loaded at the least. A
+/// driver may say it plays far shorter than it does -- the Turbo 3's
+/// AWINIC one says 5 ms for a click its own system plays for 45 ms --
+/// and taking it away early stops it where it stands, which is felt
+/// only where the motor happens to ring on. Leaving it loaded past its
+/// end costs nothing: the next play takes it away first.
+const KEPT_REST: Duration = Duration::from_millis(120);
 
 /// The vibration motor, played through the kernel's force-feedback
 /// events. The driver fills its queue with a made click's samples as the
@@ -58,18 +65,39 @@ impl Haptics {
     /// only as it is played.
     pub fn open(cfg: &skyward_config::Haptics) -> Result<Haptics> {
         let (path, dev) = motor()?;
-        let hz = resonance(&cfg.resonance)?;
-        let click = match cfg.click {
-            Some(id) => {
-                eprintln!("haptics {}: clicks with waveform {id}, ticks made for a motor swinging at {hz} Hz", path.display());
-                Click::Kept(id)
-            }
-            None => {
-                eprintln!("haptics {}: clicks and ticks made for a motor swinging at {hz} Hz", path.display());
-                Click::Samples { data: made(hz), rate: RATE }
-            }
+        // The resonance is read only where a click or the ticks are made
+        // from samples at it: a driver that keeps both may say it nowhere.
+        let hz = match (&cfg.resonance, cfg.click, cfg.ticks) {
+            (Some(file), _, _) => Some(resonance(file)?),
+            (None, Some(_), Some(_)) => None,
+            (None, _, _) => return Err(anyhow!("a click or ticks made from samples needs the motor's resonance, and none is configured")),
         };
-        let ticks = Click::Samples { data: ticks(hz), rate: TICKS_RATE };
+        let made_at = |what: &str| -> Result<f32> {
+            hz.ok_or_else(|| anyhow!("the {what} are made from samples, and the motor's resonance is not configured"))
+        };
+        let click = match cfg.click {
+            Some(id) => Click::Kept(id),
+            None => Click::Samples { data: made(made_at("click")?), rate: RATE },
+        };
+        let ticks = match cfg.ticks {
+            Some(id) => Click::Kept(id),
+            None => Click::Samples { data: ticks(made_at("ticks")?), rate: TICKS_RATE },
+        };
+        match (cfg.click, cfg.ticks, hz) {
+            (Some(click), Some(ticks), _) => {
+                eprintln!("haptics {}: clicks with waveform {click}, ticks with waveform {ticks}", path.display())
+            }
+            (Some(id), None, Some(hz)) => {
+                eprintln!("haptics {}: clicks with waveform {id}, ticks made for a motor swinging at {hz} Hz", path.display())
+            }
+            (None, Some(id), Some(hz)) => {
+                eprintln!("haptics {}: clicks made for a motor swinging at {hz} Hz, ticks with waveform {id}", path.display())
+            }
+            (None, None, Some(hz)) => {
+                eprintln!("haptics {}: clicks and ticks made for a motor swinging at {hz} Hz", path.display())
+            }
+            _ => unreachable!("made from samples without a resonance is refused above"),
+        }
         Ok(Haptics { dev, click, ticks, strength: cfg.strength, scale_samples: cfg.scale_samples, playing: Arc::new(Mutex::new(None)), clicks: 0 })
     }
 
@@ -100,7 +128,10 @@ impl Haptics {
         *playing = Some(this);
         drop(playing);
         let dev = self.dev.try_clone().context("share the motor")?;
-        let length = loaded.length + if ticks { TICKS_REST } else { Duration::ZERO };
+        let mut length = loaded.length + if ticks { TICKS_REST } else { Duration::ZERO };
+        if matches!(effect, Click::Kept(_)) {
+            length = length.max(KEPT_REST);
+        }
         // Timed from now: a thread may wait a while before it first runs.
         let until = Instant::now() + length;
         let playing = self.playing.clone();
@@ -195,6 +226,9 @@ fn upload(dev: &File, click: &Click, share: f32, scale_samples: bool) -> Result<
     // the upload still succeeds. For a waveform it keeps it reads the
     // waveform's number from the first of three values and writes how long
     // it plays into the other two, in whole seconds and then milliseconds.
+    // A driver that keeps waveforms alone, as the Turbo 3's AWINIC one
+    // does, reads those three values whatever the length says, so samples
+    // are never given to it: its click and ticks are both kept.
     let mut kept: [i16; 3] = [0; 3];
     let mut samples = Samples { index: 0, length: 0, rate: RATE, data: std::ptr::null() };
     let (len, data) = match click {

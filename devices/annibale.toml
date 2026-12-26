@@ -19,13 +19,11 @@ sources = ["vendor_boot", "vendor_dlkm", "vendor", "system_dlkm"]
 # touch driver the phone's own modules.load lists.
 load = ["goodix_core"]
 
-# As on the 17 Ultra, no init script of the phone's starts touch_report:
-# the touch feature service turns the controller's raw frames into
-# touches with /odm/lib64/libtouchreport.so, and a recovery runs none of
-# it. Told through Xiaomi's touch layer, the driver has the controller
-# report positions itself; that is known of the 17 Ultra's Synaptics
-# controller and not yet tried on this phone's Goodix one.
+# The Goodix controller resets on resume. The driver still reads back 0
+# but the controller only reports coordinates after receiving 0 again.
+# Resume took 120 ms on OS4.0.7.0. Allow time for the reset to finish.
 [touch]
+resume_delay_ms = 300
 writes = [{ path = "/sys/class/touch/touch_dev/enable_touch_raw", value = "0" }]
 
 # What the phone's own init runs once the system has finished starting, as
@@ -49,7 +47,8 @@ groups = ["root", "system", "wakelock", "graphics"]
 # does. Its recovery covers the vendor partition's firmware folder with the
 # modem's, as the 13 Ultra's does, so the settings and the MAC address are
 # given to the loader again: the settings from the vendor partition, the
-# address from where the vendor's link points in persist. wpa_supplicant
+# address from persist when present. On a K90 running OS4.0.7.0 the
+# wlan directory exists without wlan_mac.bin. wpa_supplicant
 # runs on the recovery's own libraries before the vendor partition's, as on
 # the 17 Ultra.
 [wlan]
@@ -57,7 +56,7 @@ modules = ["rfkill", "qca_cld3_kiwi_v2"]
 writes = [{ path = "/sys/kernel/cnss/fs_ready", value = "1" }]
 firmware = [
     { name = "wlan/qca_cld/kiwi_v2/WCNSS_qcom_cfg.ini", path = "/vendor/etc/wifi/kiwi_v2/WCNSS_qcom_cfg.ini" },
-    { name = "wlan/qca_cld/kiwi_v2/wlan_mac.bin", partition = "persist", path = "wlan/wlan_mac.bin" },
+    { name = "wlan/qca_cld/kiwi_v2/wlan_mac.bin", partition = "persist", path = "wlan/wlan_mac.bin", optional = true },
 ]
 interface = "wlan0"
 supplicant = "/vendor/bin/hw/wpa_supplicant"

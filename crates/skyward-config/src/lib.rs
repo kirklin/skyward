@@ -347,6 +347,9 @@ impl Default for Modules {
 /// something before a recovery can read touches from it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct Touch {
+    /// Repeat the writes this many milliseconds after waking a controller
+    /// that resets on resume. Other controllers only need them at probe.
+    pub resume_delay_ms: Option<u16>,
     /// What is written once the touchscreen's input device has appeared,
     /// each value to its file: the driver makes that device as the last
     /// step of starting the controller.
@@ -894,6 +897,15 @@ mod tests {
     }
 
     #[test]
+    fn only_a_panel_that_resets_needs_its_writes_repeated() {
+        let k90 = DeviceConfig::parse(include_str!("../../../devices/annibale.toml")).unwrap();
+        assert_eq!(k90.touch.resume_delay_ms, Some(300));
+        assert_eq!(k90.touch.writes.len(), 1);
+        let other = DeviceConfig::parse(include_str!("../../../devices/nezha.toml")).unwrap();
+        assert_eq!(other.touch.resume_delay_ms, None);
+    }
+
+    #[test]
     fn a_stock_build_is_a_full_package_over_https_and_a_sha_256() {
         let ok = "[device]\ncodename = \"x\"\n[stock]\nversion = \"OS1.0.1.0.XXXCNXM\"\npackage = \"https://d.example/OS1.0.1.0.XXXCNXM/x-ota_full-OS1.0.1.0.XXXCNXM-user-16.0-0123456789.zip\"\n";
         let hash = "faa425b10231a0cfe2d74ff34f344f032ee2d891ea5e9420bf4e67cd86d622a7";
@@ -1027,6 +1039,14 @@ mod tests {
         let file = |file: &str| with(file).unwrap().wlan.unwrap().firmware.remove(0);
         assert!(!file("{ name = \"wlan/a.ini\", path = \"/vendor/etc/a.ini\" }").optional, "a phone has each file unless it is said it may not");
         assert!(file("{ name = \"wlan/mac.bin\", partition = \"persist\", path = \"kiwi/mac.bin\", optional = true }").optional);
+    }
+
+    #[test]
+    fn annibale_requires_the_wlan_settings_but_not_the_mac_file() {
+        let wlan = DeviceConfig::parse(include_str!("../../../devices/annibale.toml")).unwrap().wlan.unwrap();
+        let [settings, address] = &wlan.firmware[..] else { panic!("expected settings and MAC address") };
+        assert!(!settings.optional);
+        assert_eq!((address.partition.as_deref(), address.path.as_str(), address.optional), (Some("persist"), "wlan/wlan_mac.bin", true));
     }
 
     #[test]

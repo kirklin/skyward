@@ -1,8 +1,66 @@
 //! Making a block device out of part of a file, which is how the bundles a
-//! phone keeps its shared libraries in are opened.
+//! phone keeps its shared libraries in are opened, and telling which files
+//! are open that way.
+
+use anyhow::{Context, Result};
+use std::ffi::OsString;
+use std::fs;
+use std::io::ErrorKind;
+use std::os::unix::ffi::OsStringExt;
+use std::path::{Path, PathBuf};
 
 #[cfg(target_os = "android")]
 pub use android::*;
+
+/// Where the kernel lists the block devices.
+const BLOCKS: &str = "/sys/block";
+
+/// A loop device that has a file, which it keeps open: the filesystem the
+/// file lies on does not unmount until the device lets go of it, whether or
+/// not anything is read through the device.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Opened {
+    /// The (major, minor) of the device.
+    pub device: (u32, u32),
+    /// The file, by the path it shows at now.
+    pub file: PathBuf,
+}
+
+/// Every loop device that has a file.
+pub fn opened() -> Result<Vec<Opened>> {
+    opened_in(Path::new(BLOCKS))
+}
+
+fn opened_in(blocks: &Path) -> Result<Vec<Opened>> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(blocks).with_context(|| format!("read {}", blocks.display()))? {
+        let entry = entry.with_context(|| format!("read {}", blocks.display()))?;
+        if !entry.file_name().to_string_lossy().starts_with("loop") {
+            continue;
+        }
+        // The kernel makes most of its loop devices ahead of any use, and
+        // tells of a file only while a device has one.
+        let told = entry.path().join("loop/backing_file");
+        let mut file = match fs::read(&told) {
+            Ok(file) => file,
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Err(e) => return Err(e).with_context(|| format!("read {}", told.display())),
+        };
+        if file.last() == Some(&b'\n') {
+            file.pop();
+        }
+        if file.is_empty() {
+            continue;
+        }
+        // The number is not the one in the device's name: room is left
+        // between two devices for the partitions on each.
+        let numbered = entry.path().join("dev");
+        let number = fs::read_to_string(&numbered).with_context(|| format!("read {}", numbered.display()))?;
+        let (major, minor) = number.trim().split_once(':').with_context(|| format!("device number {number:?}"))?;
+        found.push(Opened { device: (major.parse()?, minor.parse()?), file: PathBuf::from(OsString::from_vec(file)) });
+    }
+    Ok(found)
+}
 
 #[cfg(target_os = "android")]
 mod android {
@@ -84,5 +142,35 @@ mod android {
             }
         }
         anyhow::bail!("the kernel handed out loop device {number}, which is in neither /dev/block nor /dev")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A block device as the kernel lists it, and the file it says a loop
+    /// device has, where it has one.
+    fn device(blocks: &Path, name: &str, number: &str, file: Option<&str>) {
+        let at = blocks.join(name);
+        fs::create_dir_all(&at).unwrap();
+        fs::write(at.join("dev"), number).unwrap();
+        if let Some(file) = file {
+            fs::create_dir(at.join("loop")).unwrap();
+            fs::write(at.join("loop/backing_file"), file).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_loop_device_is_told_of_with_its_own_number_while_it_has_a_file() {
+        let blocks = std::env::temp_dir().join(format!("skyward-loops-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&blocks);
+        device(&blocks, "loop0", "7:0\n", None);
+        device(&blocks, "loop1", "7:8\n", Some(""));
+        device(&blocks, "loop4", "7:32\n", Some("/mnt/system_ext/apex/com.android.vndk.v34.apex\n"));
+        device(&blocks, "dm-3", "254:3\n", None);
+        let found = opened_in(&blocks).unwrap();
+        assert_eq!(found, [Opened { device: (7, 32), file: "/mnt/system_ext/apex/com.android.vndk.v34.apex".into() }]);
+        fs::remove_dir_all(&blocks).unwrap();
     }
 }

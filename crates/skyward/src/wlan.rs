@@ -769,7 +769,9 @@ fn bring_up(cfg: &Config, modules: &[PathBuf]) -> Result<()> {
     // start it is still handing the chip its firmware, and the open answers
     // busy until that ends, seconds after the interface appears. Waiting
     // for the interface alone left the first try to fail, and the screen to
-    // say so until the WLAN was asked for a second time.
+    // say so until the WLAN was asked for a second time. The kernel, too,
+    // shows an interface among its files a moment before it knows it by
+    // name, and answers until then that there is none.
     loop {
         match iface::set_up(&cfg.interface, true) {
             Ok(()) => return Ok(()),
@@ -779,10 +781,11 @@ fn bring_up(cfg: &Config, modules: &[PathBuf]) -> Result<()> {
     }
 }
 
-/// Whether what the driver answered says it has the interface but is not
-/// ready to have it taken up yet.
+/// Whether what was answered says the interface is there but not ready to
+/// be taken up yet: busy, from the driver, or no such device, from the
+/// kernel that is still putting it on its list.
 fn still_coming_up(e: &anyhow::Error) -> bool {
-    e.chain().filter_map(|c| c.downcast_ref::<std::io::Error>()).any(|io| io.raw_os_error() == Some(libc::EBUSY))
+    e.chain().filter_map(|c| c.downcast_ref::<std::io::Error>()).any(|io| matches!(io.raw_os_error(), Some(libc::EBUSY | libc::ENODEV)))
 }
 
 /// Put a file the driver asks for where the firmware loader looks. One the
@@ -873,4 +876,22 @@ fn end(child: &mut Child, control: Option<&Control>) {
     }
     let _ = child.kill();
     let _ = child.wait();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_interface_not_ready_yet_is_waited_for_and_any_other_failure_is_told() {
+        let answered = |code: i32| Err::<(), _>(std::io::Error::from_raw_os_error(code)).context("read how wlan0 stands").unwrap_err();
+        assert!(still_coming_up(&answered(libc::EBUSY)), "the driver is still handing the chip its firmware");
+        assert!(still_coming_up(&answered(libc::ENODEV)), "the kernel is still putting the interface on its list");
+        assert!(!still_coming_up(&answered(libc::EPERM)));
+    }
+
+    #[test]
+    fn an_interface_the_kernel_does_not_know_answers_as_one_to_wait_for() {
+        assert!(still_coming_up(&iface::set_up("nosuchif0", true).unwrap_err()));
+    }
 }

@@ -35,6 +35,7 @@ enum Message {
     /// way in the storage offered before.
     Offer(Option<Storage>, Sender<()>),
     Zone(TimeZone),
+    Model(String),
     Stop,
 }
 
@@ -128,6 +129,11 @@ impl Service {
         self.send(Message::Zone(zone))
     }
 
+    /// What the phone is called, where it started without its own name.
+    pub fn set_model(&self, model: String) -> Result<()> {
+        self.send(Message::Model(model))
+    }
+
     /// Stop serving. The function's descriptors go with the thread, so the
     /// port must offer the function no longer before.
     pub fn stop(mut self) -> Result<()> {
@@ -196,6 +202,11 @@ fn attend(port: &mut Port, r: &mut Responder, mail: &mut Mailbox, transaction: u
                 let _ = done.send(());
             }
             Message::Zone(zone) => r.set_zone(zone),
+            Message::Model(model) => {
+                if let Some(e) = r.set_model(model) {
+                    port.event(e.code, transaction, e.param)?;
+                }
+            }
             Message::Stop => return Ok(true),
         }
     }

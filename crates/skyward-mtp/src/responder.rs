@@ -299,6 +299,18 @@ impl Responder {
         self.zone = zone;
     }
 
+    /// The phone is called `model` from now on, by which the computer shows
+    /// it unless it gave the phone a name itself; an open session is told.
+    pub fn set_model(&mut self, model: String) -> Option<Event> {
+        let shown = self.name == self.device.name && self.name != model;
+        if shown {
+            self.name = model.clone();
+        }
+        self.device.name = model.clone();
+        self.device.model = model;
+        (shown && self.session.is_some()).then_some(Event { code: event::DEVICE_PROP_CHANGED, param: u32::from(device::DEVICE_FRIENDLY_NAME) })
+    }
+
     /// Offer `storage`, or none: whatever is under way in the storage
     /// offered so far ends, and an open session is told. The entries of a
     /// storage keep their handles while it is offered, from one session,

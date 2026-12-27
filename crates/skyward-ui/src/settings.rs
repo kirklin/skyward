@@ -263,6 +263,11 @@ impl Kept {
     pub fn adb(&self) -> bool {
         self.held().map_or_else(|| Settings::default().adb, |settings| settings.adb)
     }
+
+    /// Whether file transfer is on, told as [`Kept::adb`] tells of adb.
+    pub fn file_transfer(&self) -> bool {
+        self.held().map_or_else(|| Settings::default().file_transfer, |settings| settings.file_transfer)
+    }
 }
 
 /// Keeps a file in step with what the pages show, the settings or the
@@ -436,6 +441,16 @@ mod tests {
         let mut state = State::default();
         kept.held().unwrap().apply(&mut state);
         assert!(!state.adb && state.file_transfer, "and the switch shows it");
+    }
+
+    #[test]
+    fn whether_file_transfer_is_on_is_known_before_the_pages_are_up() {
+        assert_eq!(Kept::Nothing.file_transfer(), State::default().file_transfer, "with no settings kept, as the switch shows it");
+        assert_eq!(Kept::Unreadable.file_transfer(), State::default().file_transfer);
+        for on in [true, false] {
+            let settings = Settings::of(&State { file_transfer: on, ..State::default() });
+            assert_eq!(Kept::Held(Box::new(Settings::read(&settings.text()).unwrap())).file_transfer(), on);
+        }
     }
 
     #[test]

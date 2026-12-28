@@ -28,6 +28,10 @@ pub mod ramdisk {
     /// service binary beside it, which runs the command it is started as.
     pub const COMMANDS: [&str; 5] =
         ["system/bin/7za", "system/bin/avbctl", "system/bin/resetprop", "system/bin/unzip", "system/bin/zstd"];
+    /// The library the C library asks what a character is and how wide it
+    /// is, which a stock recovery does not carry: without it the terminal's
+    /// `ls` writes a Chinese name as its bytes in octal.
+    pub const ICU: &str = "system/lib64/libicu.so";
     /// The first property file init loads in recovery mode.
     pub const PROP_DEFAULT: &str = "prop.default";
     /// The scheduling profiles libprocessgroup reads.

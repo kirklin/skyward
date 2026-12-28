@@ -2578,6 +2578,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "skyward-icu"
+version = "0.6.1"
+dependencies = [
+ "unicode-width",
+]
+
+[[package]]
 name = "skyward-info"
 version = "0.6.1"
 dependencies = [

@@ -13,14 +13,15 @@ pub(super) fn is_key(action: Action) -> bool {
 }
 
 /// Whether a key held down types again and again: those that erase, those
-/// that move the cursor, and the editor's undo and redo.
+/// that move the cursor or the line it is on, and the editor's undo and
+/// redo.
 fn repeats(action: Action) -> bool {
-    use EditKey::{Delete, Down, Left, PageDown, PageUp, Redo, Right, Undo, Up};
+    use EditKey::{Delete, Down, Left, LowerLine, PageDown, PageUp, RaiseLine, Redo, Right, Undo, Up};
     matches!(
         action,
         Action::Type(Cap::Backspace)
             | Action::TermKey(TermKey::Left | TermKey::Up | TermKey::Down | TermKey::Right)
-            | Action::Edit(EditPart::Key(Left | Up | Down | Right | Delete | PageUp | PageDown | Undo | Redo))
+            | Action::Edit(EditPart::Key(Left | Up | Down | Right | Delete | PageUp | PageDown | RaiseLine | LowerLine | Undo | Redo))
     )
 }
 
@@ -91,7 +92,7 @@ impl App {
                     waiting.push(hold.action);
                 }
                 KeyStage::Repeating { .. } => hold.stage = KeyStage::Spent,
-                KeyStage::Modifier { .. } | KeyStage::Spent => {}
+                KeyStage::Modifier { .. } | KeyStage::Left | KeyStage::Spent => {}
             }
         }
         let mut fx = Vec::new();
@@ -125,7 +126,11 @@ impl App {
         hold.edge = None;
         match stage {
             KeyStage::Modifier { was, chorded } => self.set_modifier(action, was && !chorded, now),
-            KeyStage::Waiting { .. } | KeyStage::Repeating { .. } | KeyStage::Spent => Vec::new(),
+            KeyStage::Waiting { .. } | KeyStage::Left => {
+                hold.stage = KeyStage::Left;
+                Vec::new()
+            }
+            KeyStage::Repeating { .. } | KeyStage::Spent => Vec::new(),
         }
     }
 
@@ -137,7 +142,7 @@ impl App {
         match hold.stage {
             KeyStage::Waiting { .. } => self.strike(hold.action, now),
             KeyStage::Modifier { was, chorded } => self.set_modifier(hold.action, !was && !chorded, now),
-            KeyStage::Repeating { .. } | KeyStage::Spent => Vec::new(),
+            KeyStage::Repeating { .. } | KeyStage::Left | KeyStage::Spent => Vec::new(),
         }
     }
 
@@ -148,7 +153,7 @@ impl App {
             .filter_map(|hold| match hold.stage {
                 KeyStage::Waiting { repeat } => repeat,
                 KeyStage::Repeating { next } => Some(next),
-                KeyStage::Modifier { .. } | KeyStage::Spent => None,
+                KeyStage::Modifier { .. } | KeyStage::Left | KeyStage::Spent => None,
             })
             .min()
     }
@@ -160,7 +165,7 @@ impl App {
         let due = self.key_holds.iter().position(|hold| match hold.stage {
             KeyStage::Waiting { repeat } => repeat.is_some_and(|at| now >= at),
             KeyStage::Repeating { next } => now >= next,
-            KeyStage::Modifier { .. } | KeyStage::Spent => false,
+            KeyStage::Modifier { .. } | KeyStage::Left | KeyStage::Spent => false,
         });
         let Some(k) = due else { return Vec::new() };
         let hold = &mut self.key_holds[k];
@@ -239,11 +244,11 @@ impl App {
     pub(super) fn show_held(&mut self) {
         self.keep_keys_of_page();
         let shown = |action: Action| matches!(action, Action::Type(_) | Action::Edit(EditPart::Key(_)));
-        let typing = self.key_holds.iter().filter(|hold| hold.stage != KeyStage::Spent && shown(hold.action));
+        let typing = self.key_holds.iter().filter(|hold| !matches!(hold.stage, KeyStage::Left | KeyStage::Spent) && shown(hold.action));
         let mut held: Vec<Action> = typing.map(|hold| hold.action).collect();
         match self.drag {
             Drag::Press {
-                action: Some(choice @ (Action::PickSecurity(_) | Action::TickEntries | Action::NewFolder | Action::NewFile | Action::Edit(EditPart::Do(_)))),
+                action: Some(choice @ (Action::PickSecurity(_) | Action::TickEntries | Action::NewFolder | Action::NewFile | Action::PickText(_) | Action::Edit(EditPart::Do(_)))),
                 ..
             } => held.push(choice),
             Drag::Thumb { .. } => held.push(Action::Edit(EditPart::Thumb)),
@@ -253,16 +258,22 @@ impl App {
             return;
         }
         let was = std::mem::replace(&mut self.state.held, held);
-        // Only the rows of what is let go and what is held change. A list
+        self.dirty = true;
+        // Only the rows of what is let go and what is held change; a round
+        // button of the bar is laid over the page, which stays. A list
         // open from a round button stands on the glass, and is drawn again
         // with the rows of the page under its choice.
         let scroll = self.top().1;
         let held = &self.state.held;
         let changed = was.iter().filter(|a| !held.contains(a)).chain(held.iter().filter(|a| !was.contains(a)));
         let rects: Option<Vec<Rect>> = self.frame.as_ref().and_then(|fr| {
-            let of_page = |a: &Action| fr.hits.iter().find(|h| h.action == *a).map(|h| h.rect);
+            // Two keys of the digits type a comma, and two a full stop: each
+            // shows held with the other.
+            let of_page = |a: &Action| fr.hits.iter().filter(|h| h.action == *a).map(|h| h.rect).collect::<Vec<Rect>>();
             let of_list = |a: &Action| fr.menu.as_ref()?.hits.iter().find(|h| h.action == *a).map(|h| Rect { y: h.rect.y + scroll, ..h.rect });
-            changed.map(|a| of_list(a).or_else(|| of_page(a))).collect()
+            let in_bar = |a: &Action| fr.buttons.iter().any(|button| button.action == *a);
+            let all: Vec<Vec<Rect>> = changed.filter(|a| !in_bar(a)).map(|a| of_list(a).map_or_else(|| of_page(a), |rect| vec![rect])).collect();
+            (!all.iter().any(Vec::is_empty)).then(|| all.concat())
         });
         match rects {
             Some(rects) => rects.into_iter().for_each(|r| self.refresh_rows(r.y.floor() as u32, (r.y + r.h).ceil() as u32)),
@@ -318,6 +329,19 @@ mod tests {
 
     fn cursor(app: &App) -> (usize, usize) {
         app.state.editor.as_ref().expect("a file is open").cursor()
+    }
+
+    #[test]
+    fn both_keys_that_type_a_comma_are_drawn_as_one_is_held() {
+        let (f, i) = (fonts(), info());
+        let mut app = editing(&f, &i, b"a");
+        app.state.layer = Layer::Digits;
+        app.refresh();
+        check_drawn(&mut app, &f, &i, 1000);
+        down(&mut app, &f, &i, 0, key(','), 2000);
+        check_drawn(&mut app, &f, &i, 2010);
+        app.touch(Touch::Up(0), &f, 2050);
+        check_drawn(&mut app, &f, &i, 2060);
     }
 
     #[test]

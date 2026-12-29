@@ -6,6 +6,7 @@ use crate::geom::Rect;
 use crate::icons::{self, Icon};
 use crate::lang::Lang;
 use crate::line::{self, Line};
+use crate::select;
 use crate::sprite::Sprite;
 use crate::texts;
 use crate::theme::Theme;
@@ -1210,12 +1211,12 @@ pub fn back_held(c: &mut Canvas, t: &Theme) {
 pub enum Glyph {
     /// A prompt and a cursor: a terminal.
     Terminal,
-    /// A tick: keep what was done.
-    Done,
     /// Three dots, one under another: more that can be done here.
     More,
     /// Two ticks, one behind the other: tick every entry listed.
     TickAll,
+    /// A drawing, as a key over the keyboard shows one.
+    Drawn(select::Icon),
 }
 
 /// How far the round buttons at the right end of the bar stand apart, in
@@ -1257,6 +1258,9 @@ pub fn button_glyph(c: &mut Canvas, t: &Theme, place: usize, glyph: Glyph, color
 const MORE_DOT: f32 = 1.7;
 const MORE_PITCH: f32 = 6.5;
 
+/// How much larger than on a key over the keyboard a drawing is in the bar.
+const ICON_GROWN: f32 = 1.15;
+
 /// The glyph moved by (`dx`, `dy`), its ink spanning the same box about
 /// the disc's centre either way.
 fn glyph_at(c: &mut Canvas, t: &Theme, place: usize, glyph: Glyph, dx: f32, dy: f32, color: Rgba) {
@@ -1267,12 +1271,15 @@ fn glyph_at(c: &mut Canvas, t: &Theme, place: usize, glyph: Glyph, dx: f32, dy: 
     // the disc's centre.
     let strokes: &[[f32; 4]] = match glyph {
         Glyph::Terminal => &[[-8.0, -6.0, -2.0, 0.0], [-2.0, 0.0, -8.0, 6.0], [1.0, 6.0, 8.0, 6.0]],
-        Glyph::Done => &[[-8.0, 0.0, -2.5, 5.5], [-2.5, 5.5, 8.0, -5.5]],
         Glyph::TickAll => &[[-9.5, 0.25, -5.0, 4.75], [-5.0, 4.75, 3.5, -4.75], [0.5, 4.25, 1.0, 4.75], [1.0, 4.75, 9.5, -4.75]],
         Glyph::More => {
             for dy in [-MORE_PITCH, 0.0, MORE_PITCH] {
                 c.fill_circle(cx, cy + m.dp(dy), m.dp(MORE_DOT), color);
             }
+            &[]
+        }
+        Glyph::Drawn(icon) => {
+            select::draw_icon_at(c, t, icon, (cx, cy), ICON_GROWN, sw, color);
             &[]
         }
     };
@@ -1921,32 +1928,73 @@ const CHOICES_SHADOW: f32 = 10.7;
 pub fn choices(c: &mut Canvas, t: &Theme, f: &Fonts, row: Rect, names: &[&str], chosen: Option<usize>, held: Option<usize>) -> Vec<Rect> {
     let m = &t.m;
     let w = m.dp(CHOICES_W);
-    let (x, y) = (row.x + row.w - m.dp(CHOICES_RIGHT) - w, row.y + m.dp(CHOICES_DROP));
-    choice_card(c, t, f, Rect::new(x, y, w, choices_height(t, names.len())), names, chosen, held)
+    // A list too long to open there opens as much higher as it takes.
+    let lowest = m.h as f32 - m.margin - choices_height(t, names.len());
+    let (x, y) = (row.x + row.w - m.dp(CHOICES_RIGHT) - w, (row.y + m.dp(CHOICES_DROP)).min(lowest));
+    let choices: Vec<Choice> = names.iter().enumerate().map(|(i, name)| if chosen == Some(i) { Choice::new(name).mark(Mark::Tick) } else { Choice::new(name) }).collect();
+    choice_card(c, t, f, Rect::new(x, y, w, choices_height(t, names.len())), &choices, held)
 }
 
 // A list open under a round button of the bar, in dp: how far under the
 // button's disc it opens, and the narrowest it is.
 const MENU_DROP: f32 = 6.0;
 const MENU_MIN_W: f32 = 168.0;
+/// Room beside its words for a choice's mark.
+const MARK_ROOM: f32 = 32.0;
+
+/// A choice of a list open over a page.
+#[derive(Clone, Copy)]
+pub struct Choice<'a> {
+    name: &'a str,
+    mark: Option<Mark>,
+    /// A hairline parts it from the choices before it, which are of
+    /// another kind.
+    apart: bool,
+}
+
+/// What says that a choice is the one taken, at the end of its row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    Tick,
+    /// An arrow the way what it orders goes: up from the first, or down
+    /// from the last.
+    Up,
+    Down,
+}
+
+impl<'a> Choice<'a> {
+    pub fn new(name: &'a str) -> Choice<'a> {
+        Choice { name, mark: None, apart: false }
+    }
+    pub fn mark(mut self, mark: Mark) -> Self {
+        self.mark = Some(mark);
+        self
+    }
+    pub fn apart(mut self) -> Self {
+        self.apart = true;
+        self
+    }
+}
 
 /// A list of what can be done, open under the bar's round button at
 /// `place` as the stock one opens from a bar's button: a card as wide as
-/// its longest words take, its right edge at the page's margin, the choice
+/// its longest words take, and a mark beside them where one of its choices
+/// has one, its right edge at the page's margin, the choice
 /// `held` darkened while a finger holds it. Returns the card and its shadow
 /// on a canvas see-through round them, where that canvas's top-left corner
 /// goes on screen, and each choice's rect there.
-pub fn button_menu(t: &Theme, f: &Fonts, place: usize, names: &[&str], held: Option<usize>) -> (Canvas, (i32, i32), Vec<Rect>) {
+pub fn button_menu(t: &Theme, f: &Fonts, place: usize, choices: &[Choice], held: Option<usize>) -> (Canvas, (i32, i32), Vec<Rect>) {
     let m = &t.m;
     let (_, cy, r) = button_disc(t, place);
     let measure = Canvas::new(0, 0);
-    let widest = names.iter().map(|name| measure.text_width(&f.heading, name, m.dp(CHOICE_PX))).fold(0.0, f32::max);
-    let w = (widest + m.dp(CHOICE_TEXT_X) * 2.0).max(m.dp(MENU_MIN_W)).min(m.w as f32 - m.margin * 2.0).ceil();
-    let h = choices_height(t, names.len()).round();
+    let widest = choices.iter().map(|choice| measure.text_width(&f.heading, choice.name, m.dp(CHOICE_PX))).fold(0.0, f32::max);
+    let mark = if choices.iter().any(|choice| choice.mark.is_some()) { m.dp(MARK_ROOM) } else { 0.0 };
+    let w = (widest + mark + m.dp(CHOICE_TEXT_X) * 2.0).max(m.dp(MENU_MIN_W)).min(m.w as f32 - m.margin * 2.0).ceil();
+    let h = choices_height(t, choices.len()).round();
     let (x, y) = ((m.w as f32 - m.margin - w).round(), (cy + r + m.dp(MENU_DROP)).round());
     let reach = (m.dp(CHOICES_SHADOW) * crate::canvas::SHADOW_REACH).ceil();
     let mut c = Canvas::new((w + reach * 2.0) as u32, (h + reach * 2.0) as u32);
-    let rects = choice_card(&mut c, t, f, Rect::new(reach, reach, w, h), names, None, held);
+    let rects = choice_card(&mut c, t, f, Rect::new(reach, reach, w, h), choices, held);
     let (x0, y0) = (x - reach, y - reach);
     (c, (x0 as i32, y0 as i32), rects.into_iter().map(|at| Rect::new(at.x + x0, at.y + y0, at.w, at.h)).collect())
 }
@@ -1957,13 +2005,13 @@ fn choices_height(t: &Theme, n: usize) -> f32 {
 }
 
 /// The card of a list of choices in `at`, lifted off what is under it by
-/// its shadow: its choices one under another, the one `chosen` in the
-/// accent with a tick, the one `held` darkened, and words too long for the
-/// card cut short. Returns each choice's rect.
-fn choice_card(c: &mut Canvas, t: &Theme, f: &Fonts, at: Rect, names: &[&str], chosen: Option<usize>, held: Option<usize>) -> Vec<Rect> {
+/// its shadow: its choices one under another, one with a mark in the
+/// accent, the one `held` darkened, and words too long for the card cut
+/// short. Returns each choice's rect.
+fn choice_card(c: &mut Canvas, t: &Theme, f: &Fonts, at: Rect, choices: &[Choice], held: Option<usize>) -> Vec<Rect> {
     let m = &t.m;
     let (Rect { x, y, w, h }, item, pad, r) = (at, m.dp(CHOICE_H), m.dp(CHOICES_PAD), m.dp(CHOICES_RADIUS));
-    let rects: Vec<Rect> = (0..names.len()).map(|i| Rect::new(x, y + pad + item * i as f32, w, item)).collect();
+    let rects: Vec<Rect> = (0..choices.len()).map(|i| Rect::new(x, y + pad + item * i as f32, w, item)).collect();
     c.shadow_round_rect(x, y, w, h, r, m.dp(CHOICES_SHADOW), t.pal.shadow);
     let (popup, darker) = (t.pal.popup, over(t.pal.row_press, t.pal.popup));
     let held = held.map(|i| rects[i]);
@@ -1971,12 +2019,18 @@ fn choice_card(c: &mut Canvas, t: &Theme, f: &Fonts, at: Rect, names: &[&str], c
         Some(b) if fy >= b.y && fy < b.y + b.h => darker,
         _ => popup,
     });
-    for (i, (name, at)) in names.iter().zip(&rects).enumerate() {
+    for (choice, at) in choices.iter().zip(&rects) {
         let cy = at.y + at.h / 2.0;
-        let ink = if chosen == Some(i) { t.pal.accent } else { t.pal.text };
-        c.text_vc(&f.heading, name, x + m.dp(CHOICE_TEXT_X), cy, m.dp(CHOICE_PX), ink, Some(w - m.dp(CHOICE_TEXT_X) * 2.0));
-        if chosen == Some(i) {
-            tick(c, t, x + w - m.dp(TICK_RIGHT), cy, t.pal.accent);
+        let ink = if choice.mark.is_some() { t.pal.accent } else { t.pal.text };
+        if choice.apart {
+            c.fill_rect(x + m.dp(CHOICE_TEXT_X), at.y, w - m.dp(CHOICE_TEXT_X) * 2.0, m.dp(0.67).round().max(1.0), darker);
+        }
+        c.text_vc(&f.heading, choice.name, x + m.dp(CHOICE_TEXT_X), cy, m.dp(CHOICE_PX), ink, Some(w - m.dp(CHOICE_TEXT_X) * 2.0));
+        let mx = x + w - m.dp(TICK_RIGHT);
+        match choice.mark {
+            Some(Mark::Tick) => tick(c, t, mx, cy, t.pal.accent),
+            Some(way) => order_arrow(c, t, mx, cy, way == Mark::Up, t.pal.accent),
+            None => {}
         }
     }
     rects
@@ -1990,6 +2044,18 @@ fn tick(c: &mut Canvas, t: &Theme, cx: f32, cy: f32, color: Rgba) {
     let sw = m.dp(TICK_STROKE);
     c.line(a.0, a.1, b.0, b.1, sw, color);
     c.line(b.0, b.1, z.0, z.1, sw, color);
+}
+
+/// The arrow beside the order chosen, up or down, its ink centred on
+/// (`cx`, `cy`).
+fn order_arrow(c: &mut Canvas, t: &Theme, cx: f32, cy: f32, up: bool, color: Rgba) {
+    let m = &t.m;
+    let way = if up { -1.0 } else { 1.0 };
+    let (sw, tip, tail) = (m.dp(TICK_STROKE), cy + m.dp(5.6) * way, cy - m.dp(5.6) * way);
+    c.line(cx, tail, cx, tip, sw, color);
+    for side in [-1.0, 1.0] {
+        c.line(cx, tip, cx + m.dp(4.2) * side, tip - m.dp(4.4) * way, sw, color);
+    }
 }
 
 /// The round button at the end of a WLAN network's row `row`, which opens
@@ -3490,7 +3556,7 @@ mod tests {
         let t = Theme::light(1440, 3200, 3.5);
         let (back, button) = (back_rect(&t), button_rect(&t, 0));
         assert_eq!((button.x + button.w, button.y, button.w, button.h), (1440.0 - back.x, back.y, back.w, back.h));
-        for (place, glyph) in [(0, Glyph::Terminal), (0, Glyph::Done), (0, Glyph::TickAll), (1, Glyph::More)] {
+        for (place, glyph) in [(0, Glyph::Terminal), (0, Glyph::TickAll), (1, Glyph::More), (1, Glyph::Drawn(select::Icon::Save))] {
             let (cx, cy, r) = button_disc(&t, place);
             let disc = Rect::new(cx - r, cy - r, r * 2.0, r * 2.0);
             let mut c = Canvas::new(1440, 400);

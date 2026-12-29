@@ -1,24 +1,25 @@
 use crate::app::{
-    Action, BackupAt, BackupEnd, BackupField, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
+    Action, BarButton, BackupAt, BackupEnd, BackupField, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
     FileOp, FileTask, Fold, Folder, Frame, FsAction, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, Keep, Keys, LeftOut, LeftOutWhy, Log,
     Menu, Missing, Part, Pick, Place, Region, Rows,
-    Screen, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, Target, UsbDrive, UsbLink, Wipe,
+    Screen, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, Target, TextChoice, UsbDrive, UsbLink, Wipe,
     ADDABLE, BACKUP_PARTS, DATA_PART, DATA_PARTITION, DOWNLOADS, FASTBOOT_CHOICES, LOGS, MEDIA_PART, SCREEN_OFF, TARGETS, TIME_ZONES, UTC, WIPES, installs, listed, slider_place, starting,
 };
 use crate::canvas::Canvas;
 use crate::color::Rgba;
-use crate::editor::{self, EditAct, EditPart, Under};
+use crate::editor::{self, EditAct, EditKey, EditPart, Under};
 use crate::files;
 use crate::fmt::{self, Verb};
 use crate::font::Fonts;
 use crate::geom::Rect;
 use crate::lang::{same, Lang, Text};
 use crate::search;
+use crate::select;
 use crate::term::{self, Term};
 use crate::texts;
 use crate::theme::Theme;
 use crate::icons::{self, Icon};
-use crate::widgets::{self, Caption, Detail, DockButton, Fact, Outline, Row, Spec, SystemCard, SystemMark, Tone, Trail};
+use crate::widgets::{self, Caption, Choice, Detail, DockButton, Fact, Outline, Row, Spec, SystemCard, SystemMark, Tone, Trail};
 use skyward_info::{DeviceInfo, VERSION};
 use skyward_install::{Outcome, Place as FlashPlace, Reflash, Refusal, Stage};
 use skyward_net::download::Progress;
@@ -88,6 +89,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::FileInfo => file_info(cx),
         Screen::Permissions => permissions(cx),
         Screen::Editor => editor(cx),
+        Screen::TextDetails => text_details(cx),
         Screen::Unsaved => unsaved(cx),
         Screen::Terminal => terminal(cx),
         Screen::Relabel => relabel(cx),
@@ -3142,9 +3144,9 @@ pub fn files(cx: &Ctx) -> Frame {
             0 => l.pick(texts::files::TICK_ENTRIES).into(),
             n => texts::files::ticked(l, n as u64).into(),
         };
-        let all = Some((widgets::Glyph::TickAll, Action::TickAll));
+        let buttons = vec![BarButton::new(widgets::Glyph::TickAll, Action::TickAll)];
         let dock = Some(Dock { canvas, hits: hits(&rects, &acts) });
-        return Frame { dock, button: all, ..listing(cx, &s.files, root, None, none, Action::TickEntry, title) };
+        return Frame { dock, buttons, ..listing(cx, &s.files, root, None, none, Action::TickEntry, title) };
     }
     // Entries picked to copy or move go to the folder shown, from the bar
     // held at the bottom, which counts them when they are several.
@@ -3158,12 +3160,14 @@ pub fn files(cx: &Ctx) -> Frame {
         let (canvas, rects) = widgets::dock_bar(t, f, files::page(t), several.as_deref(), &buttons);
         Dock { canvas, hits: hits(&rects, &[Action::Unpick, Action::Paste]) }
     });
-    let button = Some((widgets::Glyph::Terminal, Action::TerminalHere));
+    let mut buttons = vec![BarButton::new(widgets::Glyph::Terminal, Action::TerminalHere)];
     // A folder that was read has more done in it from its second round
     // button, which opens a list under itself.
-    let second = s.files.entries.is_ok().then_some((widgets::Glyph::More, Action::OpenFolderMenu));
+    if s.files.entries.is_ok() {
+        buttons.push(BarButton::new(widgets::Glyph::More, Action::OpenFolderMenu));
+    }
     let menu = s.folder_menu.then(|| folder_menu(t, f, s));
-    Frame { dock, button, second, menu, ..listing(cx, &s.files, root, None, none, Action::OpenEntry, l.pick(texts::page::FILES).into()) }
+    Frame { dock, buttons, menu, ..listing(cx, &s.files, root, None, none, Action::OpenEntry, l.pick(texts::page::FILES).into()) }
 }
 
 /// A place's folders and the files in them that can be installed, to
@@ -3375,7 +3379,8 @@ pub fn folder_menu(t: &Theme, f: &Fonts, s: &State) -> Menu {
         })
         .collect();
     let held = items.iter().position(|item| s.held.contains(item));
-    let (canvas, at, rects) = widgets::button_menu(t, f, 1, &names, held);
+    let choices: Vec<Choice> = names.into_iter().map(Choice::new).collect();
+    let (canvas, at, rects) = widgets::button_menu(t, f, 1, &choices, held);
     Menu { canvas, at, hits: hits(&rects, &items) }
 }
 
@@ -3533,13 +3538,13 @@ pub fn terminal(cx: &Ctx) -> Frame {
     Frame { scrollback: Some((l.card, l.pitch)), ..Frame::new(t, c, out, s.lang.pick(texts::page::TERMINAL), top) }
 }
 
-/// A text file being read or edited: its name in the bar, where it is and
-/// where the cursor stands, and its lines wrapped on a card beside their
-/// numbers. A tap on the text brings up the keyboard under the editor's
-/// own keys; the bar that finds and replaces, or the one that goes to a
-/// line, takes those keys' place. The round button opens a list of what
-/// else can be done, and once the text is changed, the one beside it
-/// saves it.
+/// A text file being read or edited: what is done most in the bar, where
+/// the file is and where the cursor stands, and its lines wrapped on a card
+/// beside their numbers. A tap on the text brings up the keyboard under the
+/// editor's own keys; the bar that finds and replaces, or the one that goes
+/// to a line, takes those keys' place. The round buttons take changes back
+/// and make them again, find, save, and open a list of what else can be
+/// done; each keeps its place, faint while there is nothing for it to do.
 pub fn editor(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let ed = s.editor.as_ref().expect("the editor page shows a file");
@@ -3555,7 +3560,7 @@ pub fn editor(cx: &Ctx) -> Frame {
         };
         keyboard_hits(&mut c, t, f, s, l.pick(enter), &mut out);
     }
-    let lay = editor::layout(t, editor::cell(t, f), under);
+    let lay = editor::layout(t, editor::em(f), s.edit_text, under);
     let held: Vec<EditPart> = s.held.iter().filter_map(|action| if let Action::Edit(part) = action { Some(*part) } else { None }).collect();
     let look = editor::Look { lang: l, held: &held, clip: s.text_clip.is_some() };
     let drawn = editor::draw(&mut c, t, f, &lay, ed, &look);
@@ -3568,11 +3573,17 @@ pub fn editor(cx: &Ctx) -> Frame {
         .map(|(field, text)| (field.map_or(Action::Caret, |field| Action::Edit(EditPart::Do(EditAct::Into(field)))), text))
         .collect();
     out.extend(fields.iter().filter(|(action, _)| *action == Action::Caret).map(|(action, text)| Hit { rect: text.rect, action: *action }));
-    let button = Some((widgets::Glyph::More, Action::Edit(EditPart::Do(EditAct::Menu))));
-    let second = ed.changed().then_some((widgets::Glyph::Done, Action::SaveText));
+    let key = |icon, key| BarButton::new(widgets::Glyph::Drawn(icon), Action::Edit(EditPart::Key(key)));
+    let buttons = vec![
+        BarButton::new(widgets::Glyph::More, Action::Edit(EditPart::Do(EditAct::Menu))),
+        BarButton::new(widgets::Glyph::Drawn(select::Icon::Save), Action::SaveText).idle(!ed.changed()),
+        BarButton::new(widgets::Glyph::Drawn(select::Icon::Find), Action::Edit(EditPart::Do(EditAct::Find))),
+        key(select::Icon::Redo, EditKey::Redo).idle(!ed.can_redo()),
+        key(select::Icon::Undo, EditKey::Undo).idle(!ed.can_undo()),
+    ];
     let menu = ed.menu.then(|| editor_menu(t, f, s));
     let title = editor::name(&ed.path).to_string();
-    Frame { header: false, scrollback: Some((lay.card, lay.pitch)), caret: drawn.caret, fields, button, second, menu, ..Frame::new(t, c, out, title, 0.0) }
+    Frame { header: false, scrollback: Some((lay.card, lay.pitch)), caret: drawn.caret, fields, buttons, menu, ..Frame::new(t, c, out, title, 0.0) }
 }
 
 /// The list open under the editor's round button: what else can be done
@@ -3580,20 +3591,84 @@ pub fn editor(cx: &Ctx) -> Frame {
 pub fn editor_menu(t: &Theme, f: &Fonts, s: &State) -> Menu {
     let l = s.lang;
     let items: Vec<Action> = s.editor_menu_items().into_iter().map(|act| Action::Edit(EditPart::Do(act))).collect();
-    let names: Vec<&str> = s
+    let choices: Vec<Choice> = s
         .editor_menu_items()
         .into_iter()
         .map(|act| match act {
-            EditAct::Find => l.pick(texts::editor::FIND_AND_REPLACE),
-            EditAct::Goto => l.pick(texts::editor::GO_TO_LINE),
-            EditAct::SelectAll => l.pick(texts::editor::SELECT_ALL),
-            EditAct::Paste => l.pick(texts::editor::PASTE),
+            EditAct::Goto => Choice::new(l.pick(texts::editor::GO_TO_LINE)),
+            EditAct::SelectAll => Choice::new(l.pick(texts::editor::SELECT_ALL)),
+            EditAct::Paste => Choice::new(l.pick(texts::editor::PASTE)),
+            EditAct::Wrap => {
+                let wrap = Choice::new(l.pick(texts::editor::WRAP_LINES)).apart();
+                if s.edit_wrap { wrap.mark(widgets::Mark::Tick) } else { wrap }
+            }
+            EditAct::Larger => Choice::new(l.pick(texts::terminal::LARGER_TEXT)),
+            EditAct::Smaller => Choice::new(l.pick(texts::terminal::SMALLER_TEXT)),
+            EditAct::Details => Choice::new(l.pick(texts::editor::DETAILS)).apart(),
             other => unreachable!("{other:?} is not in the editor's list"),
         })
         .collect();
     let held = items.iter().position(|item| s.held.contains(item));
-    let (canvas, at, rects) = widgets::button_menu(t, f, 0, &names, held);
+    let (canvas, at, rects) = widgets::button_menu(t, f, 0, &choices, held);
     Menu { canvas, at, hits: hits(&rects, &items) }
+}
+
+/// What the text the editor shows is besides its words: the encoding it is
+/// read in and the one it is saved in, what its lines end with and are
+/// indented by, each opening the list of what else it can be, and how much
+/// text there is. A text changed since it was read is read anew only once
+/// it is saved.
+pub fn text_details(cx: &Ctx) -> Frame {
+    use texts::editor as said;
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let ed = s.editor.as_ref().expect("the page is of the file the editor shows");
+    let mut c = long_page(cx);
+    let top = t.m.content_top;
+    let format = ed.format();
+    let indent = |indent: editor::Indent| match indent {
+        editor::Indent::Tab => l.pick(said::TAB).to_string(),
+        editor::Indent::Spaces(n) => said::spaces(l, n as u64),
+    };
+    let endings = ["LF (Unix)", "CR LF (Windows)"];
+    let indented = indent(ed.indent());
+    let encoding = |title: Text| Row::new(l.pick(title)).trail(Trail::Choice(format.encoding.name()));
+    let read = match ed.changed() {
+        false => encoding(said::READ_AS),
+        true => Row::new(l.pick(said::READ_AS)).subtitle(l.pick(said::SAVE_FIRST)).tint(t.pal.subtitle).trail(Trail::Text(format.encoding.name())),
+    };
+    let y = widgets::section_first(&mut c, t, f, top, l.pick(said::ENCODING));
+    let encodings = widgets::list(&mut c, t, f, y, &[read, encoding(said::SAVE_AS)]);
+    let ways = [
+        Row::new(l.pick(said::LINE_ENDINGS)).trail(Trail::Choice(endings[usize::from(format.crlf)])),
+        Row::new(l.pick(said::INDENT_WITH)).trail(Trail::Choice(&indented)),
+    ];
+    let ways = widgets::list(&mut c, t, f, encodings.bottom + t.m.card_gap, &ways);
+    let (chars, words) = ed.count();
+    let counts = [(said::LINES, ed.line_count()), (said::WORDS, words), (said::CHARACTERS, chars)].map(|(title, n)| (l.pick(title), n.to_string()));
+    let bottom = widgets::info_card(&mut c, t, f, ways.bottom + t.m.card_gap, &counts);
+    let rows = [(TextChoice::ReadAs, encodings.rows[0]), (TextChoice::SaveAs, encodings.rows[1]), (TextChoice::Ending, ways.rows[0]), (TextChoice::Indent, ways.rows[1])];
+    let title = l.pick(said::DETAILS);
+    let Some(of) = s.text_choice else {
+        let out = rows.iter().filter(|(of, _)| *of != TextChoice::ReadAs || !ed.changed());
+        let out = out.map(|&(of, rect)| Hit { rect, action: Action::ChooseText(of) }).collect();
+        return Frame::new(t, fit(c, t, bottom), out, title, top);
+    };
+    let indents = TextChoice::INDENTS.map(indent);
+    let (names, chosen): (Vec<&str>, _) = match of {
+        TextChoice::ReadAs | TextChoice::SaveAs => {
+            (editor::Encoding::ALL.iter().map(|e| e.name()).collect(), editor::Encoding::ALL.iter().position(|&e| e == format.encoding))
+        }
+        TextChoice::Ending => (endings.to_vec(), Some(usize::from(format.crlf))),
+        TextChoice::Indent => (indents.iter().map(String::as_str).collect(), TextChoice::INDENTS.iter().position(|&i| i == ed.indent())),
+    };
+    let row = rows.iter().find(|(row, _)| *row == of).expect("every choice has its row").1;
+    let held = (0..names.len()).find(|&n| s.held.contains(&Action::PickText(n)));
+    let list = widgets::choices(&mut c, t, f, row, &names, chosen, held);
+    let c = fit(c, t, bottom);
+    // A touch anywhere off the list closes it.
+    let mut out = vec![Hit { rect: Rect::new(0.0, 0.0, c.w as f32, c.h as f32), action: Action::CloseChoices }];
+    out.extend(list.into_iter().enumerate().map(|(n, rect)| Hit { rect, action: Action::PickText(n) }));
+    Frame::new(t, c, out, title, top)
 }
 
 /// The file the editor shows has changes not saved and is about to be

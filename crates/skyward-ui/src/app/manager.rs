@@ -806,8 +806,8 @@ mod tests {
         let (f, i) = (fonts(), info());
         let mut app = in_sdcard(&f, &i);
         let fr = app.frame(&f, &i);
-        assert_eq!(fr.second, Some((Glyph::More, Action::OpenFolderMenu)), "beside the terminal's button");
-        assert_eq!(fr.button.map(|b| b.1), Some(Action::TerminalHere));
+        assert_eq!(fr.buttons.get(1), Some(&BarButton::new(Glyph::More, Action::OpenFolderMenu)), "beside the terminal's button");
+        assert_eq!(fr.buttons[0].action, Action::TerminalHere);
         assert!(fr.dock.is_none() && fr.menu.is_none());
         assert!(tap(&mut app, &f, &i, Action::OpenFolderMenu).is_empty());
         assert_eq!(offered(&mut app, &f, &i), [Action::TickEntries, Action::NewFolder, Action::NewFile]);
@@ -816,7 +816,7 @@ mod tests {
         assert_eq!(ticked(&app), [""; 0], "none is ticked to begin with");
         let fr = app.frame(&f, &i);
         assert_eq!(&*fr.title, "请选择项目");
-        assert_eq!((fr.button, fr.second), (Some((Glyph::TickAll, Action::TickAll)), None), "one button, which ticks them all");
+        assert_eq!(fr.buttons, [BarButton::new(Glyph::TickAll, Action::TickAll)], "one button, which ticks them all");
         let bar: Vec<Action> = fr.dock.as_ref().expect("the bar is held at the bottom").hits.iter().map(|h| h.action).collect();
         assert_eq!(bar, [Action::PickTicked(FileOp::Copy), Action::PickTicked(FileOp::Move), Action::DeleteTicked]);
         assert!(tap(&mut app, &f, &i, Action::TickEntry(1)).is_empty(), "a row ticks its entry and opens nothing");
@@ -832,7 +832,7 @@ mod tests {
         tap(&mut app, &f, &i, Action::TickEntry(0));
         assert!(app.key(Key::Back, 0).is_empty(), "back ends the ticking and climbs nowhere");
         assert_eq!((app.screen(), &app.state.ticked, app.state.files.path.as_str()), (Screen::Files, &None, "/sdcard"));
-        assert_eq!(app.frame(&f, &i).second, Some((Glyph::More, Action::OpenFolderMenu)));
+        assert!(answers(&mut app, &f, &i, Action::OpenFolderMenu));
         assert_eq!(app.key(Key::Back, 0), vec![Effect::ReadDir("/".into())], "and back again climbs as before");
     }
 
@@ -863,7 +863,7 @@ mod tests {
         assert_eq!(offered(&mut app, &f, &i), [Action::NewFolder, Action::NewFile], "nothing to tick");
         app.key(Key::Back, 0);
         app.set_files("/sdcard/DCIM".into(), Err("Permission denied (os error 13)".into()), LISTED);
-        assert_eq!(app.frame(&f, &i).second, None, "and nothing is done in a folder that could not be read");
+        assert!(!answers(&mut app, &f, &i, Action::OpenFolderMenu), "and nothing is done in a folder that could not be read");
     }
 
     #[test]
@@ -1153,7 +1153,7 @@ mod tests {
         assert_eq!(app.state.job.as_ref().map(|job| (job.task.paths().len(), job.finished)), Some((2, 1)), "one deleted, one left");
         app.key(Key::Back, 3000);
         assert_eq!(app.screen(), Screen::Files, "back past the page that asked");
-        assert_eq!(app.frame(&f, &i).second, Some((Glyph::More, Action::OpenFolderMenu)), "with nothing being ticked");
+        assert!(answers(&mut app, &f, &i, Action::OpenFolderMenu), "with nothing being ticked");
     }
 
     #[test]

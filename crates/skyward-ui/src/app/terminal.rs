@@ -133,7 +133,7 @@ mod tests {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Files, W, H, PPD);
         app.set_files("/sdcard/Download".into(), Ok(vec![entry("a.txt", FileKind::File)]), 0);
-        assert_eq!(app.frame(&f, &i).button, Some((widgets::Glyph::Terminal, Action::TerminalHere)));
+        assert_eq!(app.frame(&f, &i).buttons[0], BarButton::new(widgets::Glyph::Terminal, Action::TerminalHere));
         assert_eq!(tap_button(&mut app, &f, &i, 0), vec![Effect::StartShell("/sdcard/Download".into())], "a shell starts there");
         assert_eq!(app.screen(), Screen::Terminal);
         let (rows, cols) = app.term_size(&f);

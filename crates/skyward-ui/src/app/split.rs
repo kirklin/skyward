@@ -23,6 +23,7 @@ pub(super) fn sidebar_section(screen: Screen, of_restore: bool) -> Option<Screen
         | Screen::FileInfo
         | Screen::Permissions
         | Screen::Editor
+        | Screen::TextDetails
         | Screen::Unsaved
         | Screen::Rename
         | Screen::NewFolder

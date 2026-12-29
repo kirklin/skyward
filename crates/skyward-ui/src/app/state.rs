@@ -197,6 +197,12 @@ pub struct State {
     pub new_name: Line,
     /// The text file the editor page shows, as typed so far.
     pub editor: Option<Editor>,
+    /// The list of choices open on the page of its details.
+    pub text_choice: Option<TextChoice>,
+    /// The editor's type size, in dp, and whether its lines wrap at the
+    /// card's width.
+    pub edit_text: u8,
+    pub edit_wrap: bool,
     /// The text last cut or copied in the editor, kept to put in again
     /// there or in another file.
     pub text_clip: Option<String>,
@@ -345,6 +351,9 @@ impl Default for State {
             clip: None,
             new_name: Line::default(),
             editor: None,
+            text_choice: None,
+            edit_text: editor::TEXT_START_DP,
+            edit_wrap: true,
             text_clip: None,
             asking_delete: false,
             clash: None,
@@ -531,11 +540,13 @@ impl State {
     }
 
     /// What the list open under the editor's round button offers, from
-    /// the top: finding and replacing, going to a line, selecting all the
-    /// text, and putting in what was cut or copied, once something was.
+    /// the top: going to a line, selecting all the text, and putting in what
+    /// was cut or copied, once something was; then wrapping its lines, its
+    /// type larger and smaller, and the page of its details.
     pub fn editor_menu_items(&self) -> Vec<EditAct> {
         let paste = self.text_clip.is_some().then_some(EditAct::Paste);
-        [EditAct::Find, EditAct::Goto, EditAct::SelectAll].into_iter().chain(paste).collect()
+        let look = [EditAct::Wrap, EditAct::Larger, EditAct::Smaller, EditAct::Details];
+        [EditAct::Goto, EditAct::SelectAll].into_iter().chain(paste).chain(look).collect()
     }
 
     /// Whether the phone has the page `screen`: the WLAN page where the

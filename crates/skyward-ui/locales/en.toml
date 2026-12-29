@@ -559,6 +559,9 @@ ended = "The shell ended: {status}"
 busy = "The terminal is running a command. End it, then try again"
 # On the terminal once its shell has ended; `how` is how it ended.
 restart = "{how}. Press Enter to start it again"
+# In the editor's list: set the type a size larger, or smaller.
+larger_text = "Larger text"
+smaller_text = "Smaller text"
 
 # File transfer to a computer.
 [transfer]
@@ -1330,7 +1333,6 @@ copy = "Copy"
 paste = "Paste"
 select_all = "Select all"
 # In the list the editor's round button opens.
-find_and_replace = "Find and replace"
 go_to_line = "Go to line"
 # In the two fields of the bar that finds and replaces while they are
 # empty: what to look for, and what to put in its place.
@@ -1346,9 +1348,6 @@ next = "Next"
 # The button that goes to the line whose number was typed, and the
 # keyboard's Enter key then.
 go = "Go"
-# Over the text, at the right: the line the cursor is on and how far along
-# it the cursor is, both counted from one. Kept short.
-position = "Ln {line}, Col {col}"
 # The page that asks before a file with changes not saved is left: its
 # title, what it says, and its two choices with what each does under it.
 unsaved_title = "Unsaved changes"
@@ -1357,11 +1356,81 @@ save = "Save"
 save_note = "Writes the changes to the file, then leaves it"
 discard = "Don't save"
 discard_note = "Leaves the file as it was last saved"
+# In the same list: whether a line longer than the page goes on under itself.
+wrap_lines = "Wrap lines"
+# In the same list, and the title of the page it opens: the file's encoding,
+# its line endings, and how much text it holds.
+details = "Text details"
+# On the keys over the keyboard, each a quarter of the screen wide, so all of
+# these are short: take away the line the cursor is on, or those selected.
+delete_line = "Delete line"
+# Put a copy of the line under it.
+duplicate = "Duplicate"
+# Move the line past the one over it, and past the one under it.
+move_up = "Move up"
+move_down = "Move down"
+# Make the line a comment, or code again.
+comment = "Comment"
+# Move the line out by a stop, and in.
+outdent = "Outdent"
+indent = "Indent"
+# Select the line whole.
+select_line = "Select line"
+# The key that asks for the number of a line to go to.
+to_line = "To line"
+# Go to the bracket that goes with the one at the cursor.
+to_bracket = "To bracket"
+# Select what is between the brackets around the cursor.
+in_brackets = "In brackets"
+# Under the fields of the bar that finds, each a quarter of the screen wide, so
+# short: tell capitals from small letters, find only whole words, take what is
+# looked for as a regular expression, and look only through what is selected.
+match_case = "Match case"
+whole_word = "Whole word"
+regex = "Regex"
+in_selection = "In selection"
+# At the end of the field that finds, in place of how many matches there are:
+# what was typed is no regular expression. One short word.
+bad_pattern = "Invalid"
+# Neither bracket key found one.
+no_bracket = "No matching bracket"
+# The file could not be saved: its encoding has no such character.
+not_in_encoding = "{encoding} has no “{ch}”. Pick another encoding to save in."
+# The file makes no text in the encoding chosen to read it as.
+not_read_as = "This file isn't text in {encoding}"
+# On that page, over its rows: the encoding the file is read in and the one it is
+# saved in.
+encoding = "Encoding"
+read_as = "Read as"
+save_as = "Save as"
+# Under the first of those rows while the file has changes not saved: it can be
+# read anew only once there are none.
+save_first = "Save or undo your changes first"
+# What each line ends with, and what a line is indented by.
+line_endings = "Line endings"
+indent_with = "Indent with"
+# A line is indented by a tab character.
+tab = "Tab"
+# How much text there is: its lines, its words, and its characters.
+lines = "Lines"
+words = "Words"
+characters = "Characters"
 
 # Every match was replaced at once: how many there were.
 [editor.replaced]
 one = "{n} match replaced"
 other = "{n} matches replaced"
+
+# Over the text, at the right, in place of where the cursor is: how many
+# characters are selected. Kept short.
+[editor.selected]
+one = "{n} character selected"
+other = "{n} characters selected"
+
+# A line is indented by this many spaces.
+[editor.spaces]
+one = "{n} space"
+other = "{n} spaces"
 
 # The file manager's title while its entries are ticked: how many are.
 [files.ticked]
@@ -1665,7 +1734,7 @@ too_big_to_edit = "Files over 16 MB can't be edited"
 not_text = "This file isn't text and can't be edited"
 # A text file opened that holds bytes outside UTF-8: each shows as its two
 # hex digits between angle brackets, and is written back as it was.
-stray_bytes = "Bytes that aren't UTF-8 show as <xx> and are saved unchanged"
+stray_bytes = "Bytes that aren't {encoding} show as <xx> and are saved unchanged"
 permissions_failed = "Couldn't change the permissions: {why}"
 permissions_unsupported = "Permissions can't be changed here"
 wep_unsupported = "WEP networks aren't supported"

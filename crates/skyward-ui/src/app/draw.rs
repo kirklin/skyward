@@ -37,6 +37,10 @@ impl App {
     fn render(&mut self, f: &Fonts, info: &DeviceInfo, wide: u32) -> &Frame {
         let w = self.pane_w();
         let hide_root_back = self.split_active() && self.stack.len() <= 2;
+        // What the lines in view say goes by what is before them.
+        if let Some(ed) = self.state.editor.as_mut().filter(|_| self.frame.is_none() || !self.stale.is_empty()) {
+            ed.read_on();
+        }
         if self.frame.is_some() && !self.stale.is_empty() {
             let t = self.theme();
             let screen = self.screen();
@@ -344,7 +348,9 @@ impl App {
             self.paint_knob(&t, f, which, track);
         }
         let shown = self.frame.as_ref().expect("rendered above");
-        let key = (shown.title.clone(), self.state.dark, shown.buttons().count());
+        // A page that draws its own bar has no title laid over it.
+        let titled = shown.header || shown.hero.is_some();
+        let key = if titled { (shown.title.clone(), self.state.dark, shown.buttons.len()) } else { ("".into(), self.state.dark, 0) };
         if self.titles.as_ref().is_none_or(|(k, _, _)| *k != key) {
             let (big, small) = (widgets::big_title(&t, f, &key.0), widgets::small_title(&t, f, &key.0, key.2));
             self.titles = Some((key, Blurs::new(big), Blurs::new(small)));
@@ -359,7 +365,7 @@ impl App {
             let (art, x, y) = widgets::back_chip(&t);
             self.chip = Some((t.dark, art, x, y));
         }
-        let button = self.frame.as_ref().is_some_and(|fr| fr.button.is_some());
+        let button = self.frame.as_ref().is_some_and(|fr| !fr.buttons.is_empty());
         if button && self.button_chip.as_ref().is_none_or(|c| c.0 != t.dark) {
             let (art, x, y) = widgets::button_chip(&t);
             self.button_chip = Some((t.dark, art, x, y));
@@ -606,16 +612,18 @@ impl App {
                 widgets::back_arrow(out, t, t.pal.text);
             }
         }
-        for (place, glyph, action) in frame.buttons() {
+        for (place, &BarButton { glyph, action, idle }) in frame.buttons.iter().enumerate() {
             let (_, chip, x, y) = self.button_chip.as_ref().expect("a page's round buttons are drawn with their chip");
             out.lay(chip, *x - widgets::button_pitch(t) as i32 * place as i32, *y, bar);
-            if pressing == Some(action) {
+            if idle {
+                widgets::button_glyph(out, t, place, glyph, mix(t.pal.text, frame.bg, select::IDLE_FAINT));
+            } else if pressing == Some(action) || self.state.held.contains(&action) {
                 widgets::button_held(out, t, place, glyph);
             } else {
                 widgets::button_glyph(out, t, place, glyph, t.pal.text);
             }
         }
-        if frame.back || frame.button.is_some() {
+        if frame.back || !frame.buttons.is_empty() {
             shine(out, Group::Fixed);
         }
         let level = view.title;

@@ -59,7 +59,8 @@ impl App {
     /// more than [`editor::MAX_BYTES`]; or why it could not be read. Text
     /// opens on the editor page, wrapped to its card and with the keyboard
     /// away, to be read; a file that holds what no text does is turned
-    /// down, saying why. Bytes outside UTF-8 in a text are told of.
+    /// down, saying why. A file edited before opens where it was left, and
+    /// bytes its encoding makes nothing of are told of.
     pub fn text_opened(&mut self, f: &Fonts, path: String, read: Result<Option<Vec<u8>>, String>, now: u64) {
         let l = self.state.lang;
         let bytes = match read {
@@ -68,19 +69,23 @@ impl App {
             Err(why) => return self.report(&texts::toast::read_failed(l, why), now),
         };
         let t = self.theme();
-        self.text_cell = editor::cell(&t, f);
-        let lay = editor::layout(&t, self.text_cell, Under::Nothing);
-        let Some(ed) = Editor::open(path, &bytes, lay.cols, lay.rows) else {
+        self.text_em = editor::em(f);
+        let lay = editor::layout(&t, self.text_em, self.state.edit_text, Under::Nothing);
+        let Some(mut ed) = Editor::open(path, &bytes, lay.cols, lay.rows) else {
             return self.say(l.pick(texts::toast::NOT_TEXT), now);
         };
-        let strays = ed.strays();
+        ed.set_wrap(self.state.edit_wrap);
+        if let Some((_, stood)) = self.stood.iter().find(|(path, _)| *path == ed.path) {
+            ed.come_back(*stood);
+        }
+        let strays = ed.strays().then(|| texts::toast::stray_bytes(l, ed.format().encoding.name()));
         self.state.editor = Some(ed);
         self.state.layer = Layer::Letters;
         self.last_tap = None;
         self.leaving_saved = false;
         self.open(Screen::Editor);
-        if strays {
-            self.say(l.pick(texts::toast::STRAY_BYTES), now);
+        if let Some(strays) = strays {
+            self.say(&strays, now);
         }
     }
 
@@ -109,7 +114,7 @@ impl App {
         while matches!(self.screen(), Screen::Unsaved | Screen::Editor) {
             self.stack.pop();
         }
-        self.state.editor = None;
+        self.put_text_away();
         self.settle_page();
         self.refresh();
     }
@@ -224,10 +229,12 @@ mod tests {
         assert_eq!(tap(&mut app, &f, &i, Action::OpenEntry(0)), vec![Effect::OpenText("/data/adb/run.sh".into())]);
         app.text_opened(&f, "/data/adb/run.sh".into(), Ok(Some(b"echo hi\n".to_vec())), 0);
         assert_eq!(app.screen(), Screen::Editor);
-        let more = (widgets::Glyph::More, Action::Edit(EditPart::Do(EditAct::Menu)));
-        let save = (widgets::Glyph::Done, Action::SaveText);
+        let [more, find] = [EditAct::Menu, EditAct::Find].map(|does| Action::Edit(EditPart::Do(does)));
+        let [undo, redo] = [EditKey::Undo, EditKey::Redo].map(|key| Action::Edit(EditPart::Key(key)));
+        let answering = |app: &mut App| app.frame(&f, &i).answering().collect::<Vec<_>>();
+        assert_eq!(answering(&mut app), [(0, more), (2, find)], "nothing waits to be saved, or to be undone");
         let frame = app.frame(&f, &i);
-        assert_eq!((&*frame.title, frame.button, frame.second), ("run.sh", Some(more), None), "nothing waits to be saved");
+        assert_eq!(frame.buttons.iter().map(|button| button.action).collect::<Vec<_>>(), [more, Action::SaveText, find, redo, undo], "each keeps its place");
         let typing = |h: &Hit| matches!(h.action, Action::Type(_) | Action::Edit(EditPart::Key(_)));
         assert!(!frame.hits.iter().any(typing), "it opens to be read, the keyboard away");
         let reading = app.editor_layout().rows;
@@ -235,7 +242,7 @@ mod tests {
         let frame = app.frame(&f, &i);
         assert!(frame.caret.is_some());
         let keys: Vec<Action> = frame.hits.iter().map(|h| h.action).filter(|a| matches!(a, Action::Edit(EditPart::Key(_)))).collect();
-        let rows: Vec<Action> = editor::KEYS.concat().into_iter().map(|key| Action::Edit(EditPart::Key(key))).collect();
+        let rows: Vec<Action> = editor::PAGES[0].concat().into_iter().map(|key| Action::Edit(EditPart::Key(key))).collect();
         assert_eq!(keys, rows, "a tap on the text brings the keyboard up under the editor's keys");
         assert!(app.editor_layout().rows < reading, "and the text ends over them");
         tap(&mut app, &f, &i, Action::Type(Cap::Shift));
@@ -244,17 +251,17 @@ mod tests {
         tap(&mut app, &f, &i, Action::Type(Cap::Space));
         tap(&mut app, &f, &i, Action::Edit(EditPart::Key(EditKey::Tab)));
         tap(&mut app, &f, &i, Action::Type(Cap::Enter));
-        let frame = app.frame(&f, &i);
-        assert_eq!((frame.button, frame.second), (Some(more), Some(save)), "the button that saves comes up beside the list's");
+        assert_eq!(answering(&mut app), [(0, more), (1, Action::SaveText), (2, find), (4, undo)], "what was typed can be saved, and undone");
         let saving = vec![Effect::SaveText { path: "/data/adb/run.sh".into(), bytes: b"X \t\necho hi\n".to_vec() }];
         assert_eq!(tap(&mut app, &f, &i, Action::SaveText), saving);
         app.text_saved(Err("rename /data/adb/.run.sh.0.saving to /data/adb/run.sh: Read-only file system (os error 30)".into()), 0);
         assert!(toast(&app).is_some_and(|t| t.starts_with("保存失败：rename")), "{:?}", app.toast);
-        assert_eq!(app.frame(&f, &i).second, Some(save), "still to save");
+        assert!(answers(&mut app, &f, &i, Action::SaveText), "still to save");
         assert_eq!(tap(&mut app, &f, &i, Action::SaveText), saving);
         app.text_saved(Ok(()), 0);
         assert_eq!(toast(&app), Some("已保存"));
-        assert_eq!((app.screen(), app.frame(&f, &i).second), (Screen::Editor, None), "saved, the file stays open");
+        assert_eq!(app.screen(), Screen::Editor, "saved, the file stays open");
+        assert!(!answers(&mut app, &f, &i, Action::SaveText), "with nothing more to save");
         tap_back(&mut app, &f, &i, 0);
         assert_eq!((app.screen(), ed(&app).keys), (Screen::Editor, false), "back first puts the keyboard away");
         assert!(!app.frame(&f, &i).hits.iter().any(typing));
@@ -332,7 +339,6 @@ mod tests {
         let refused = [
             (Ok(None), "暂不支持编辑超过 16 MB 的文件"),
             (Ok(Some(b"\x7fELF\x02\x01\x01\0".to_vec())), "该文件不是文本文件，无法编辑"),
-            (Ok(Some(b"\xff\xfea\0b\0".to_vec())), "该文件不是文本文件，无法编辑"),
         ];
         for (read, said) in refused {
             app.toast = None;

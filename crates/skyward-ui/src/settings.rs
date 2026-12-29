@@ -6,6 +6,7 @@
 //! name, so a later version that lists them otherwise reads them the same.
 
 use crate::app::{Place, State, SystemZone, SCREEN_OFF, TIME_ZONES};
+use crate::editor;
 use crate::Lang;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -54,6 +55,7 @@ pub struct Settings {
     pub vibrate: bool,
     /// The vibration slider's place, from 0 at its left end to 1.
     pub vibration: f32,
+    pub editor: Editor,
     /// A computer connected over USB is offered internal storage.
     pub file_transfer: bool,
     /// A computer connected over USB gets a root shell over adb.
@@ -76,6 +78,16 @@ pub struct Install {
     /// Skyward goes back into the recovery partitions an install writes
     /// over.
     pub keep_recovery: bool,
+}
+
+/// How the editor shows a text.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Editor {
+    /// Its type size, in dp.
+    pub text: u8,
+    /// Lines longer than the page go on under themselves.
+    pub wrap: bool,
 }
 
 /// What a backup takes and where it goes.
@@ -115,6 +127,12 @@ impl Default for Install {
     }
 }
 
+impl Default for Editor {
+    fn default() -> Self {
+        Settings::default().editor
+    }
+}
+
 impl Default for Backup {
     fn default() -> Self {
         Settings::default().backup
@@ -141,6 +159,7 @@ impl Settings {
             system_time_zone: state.system_zone.as_ref().map(|zone| zone.name.clone()),
             vibrate: state.vibrate,
             vibration: state.vibration,
+            editor: Editor { text: state.edit_text, wrap: state.edit_wrap },
             file_transfer: state.file_transfer,
             adb: state.adb,
             wlan: state.wlan_on,
@@ -205,6 +224,10 @@ impl Settings {
         if (0.0..=1.0).contains(&self.vibration) {
             state.vibration = self.vibration;
         }
+        if editor::TEXT_DP.contains(&self.editor.text) {
+            state.edit_text = self.editor.text;
+        }
+        state.edit_wrap = self.editor.wrap;
         state.file_transfer = self.file_transfer;
         state.adb = self.adb;
         state.wlan_on = self.wlan;
@@ -356,6 +379,8 @@ mod tests {
             system_zone: Some(SystemZone::named("Asia/Kabul").unwrap()),
             vibrate: false,
             vibration: 0.4,
+            edit_text: 11,
+            edit_wrap: false,
             file_transfer: false,
             adb: false,
             wlan_on: true,

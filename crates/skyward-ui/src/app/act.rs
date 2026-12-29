@@ -260,11 +260,22 @@ impl App {
                 return self.install_opened(self.entry_path(), size, now);
             }
             Action::SaveText | Action::LeaveEditor { save: true } => {
-                self.leaving_saved = action != Action::SaveText;
                 let ed = self.state.editor.as_ref().expect("the editor page shows a file");
-                return vec![Effect::SaveText { path: ed.path.clone(), bytes: ed.bytes() }];
+                match ed.bytes() {
+                    Ok(bytes) => {
+                        let path = ed.path.clone();
+                        self.leaving_saved = action != Action::SaveText;
+                        return vec![Effect::SaveText { path, bytes }];
+                    }
+                    Err((_, ch)) => {
+                        let said = texts::editor::not_in_encoding(self.state.lang, ed.format().encoding.name(), ch);
+                        self.say(&said, now);
+                    }
+                }
             }
             Action::LeaveEditor { save: false } => self.leave_editor(),
+            Action::ChooseText(of) => self.choose_text(of),
+            Action::PickText(n) => self.pick_text(n, now),
             Action::OpenPermissions => self.open(Screen::Permissions),
             Action::ModeBit(bit) => {
                 let mode = self.state.file.as_ref().expect("the permissions page shows an entry").mode;
@@ -581,7 +592,10 @@ impl App {
             // on it the finger is puts its cursor, as the touch is read.
             Action::Caret => {}
             Action::CloseChoices => {
-                self.state.adding.as_mut().expect("the protections open on the page that adds a network").choosing = false;
+                self.state.text_choice = None;
+                if let Some(adding) = &mut self.state.adding {
+                    adding.choosing = false;
+                }
                 self.refresh();
             }
             // Asking takes a network, which the WLAN page joins.

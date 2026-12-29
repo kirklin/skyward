@@ -46,7 +46,7 @@ pub(super) fn spot(app: &mut App, f: &Fonts, i: &DeviceInfo, action: Action) -> 
     if let Some(h) = fr.menu.as_ref().and_then(|menu| menu.hits.iter().find(|h| h.action == action)) {
         return h.rect.centre();
     }
-    if let Some((place, _, _)) = fr.buttons().find(|(_, _, a)| *a == action) {
+    if let Some((place, _)) = fr.answering().find(|(_, a)| *a == action) {
         return widgets::button_rect(&t, place).centre();
     }
     if let Some(h) = fr.hits.iter().find(|h| h.action == action) {
@@ -88,7 +88,7 @@ pub(super) fn tap_at(app: &mut App, f: &Fonts, i: &DeviceInfo, action: Action, n
 pub(super) fn text_spot(app: &App, row: usize, col: f32) -> (f32, f32) {
     let l = app.editor_layout();
     let ed = app.state.editor.as_ref().expect("the editor page shows a file");
-    (l.text_x(ed) + col * l.cell, l.y0 + (row as f32 + 0.5) * l.pitch)
+    (l.text_x(ed) + col * l.cell, l.row_y(ed, row as isize) + l.pitch / 2.0)
 }
 
 /// Tap the editor's text at column `col` of the row `row` of its view.
@@ -97,6 +97,11 @@ pub(super) fn tap_text(app: &mut App, f: &Fonts, i: &DeviceInfo, row: usize, col
     let (x, y) = text_spot(app, row, col);
     app.touch(Touch::Down(0, x, y), f, now);
     app.touch(Touch::Up(0), f, now);
+}
+
+/// Whether a round button of the bar that does `action` shows, and answers.
+pub(super) fn answers(app: &mut App, f: &Fonts, i: &DeviceInfo, action: Action) -> bool {
+    app.frame(f, i).answering().any(|(_, of)| of == action)
 }
 
 /// The file the editor shows, as it stands.

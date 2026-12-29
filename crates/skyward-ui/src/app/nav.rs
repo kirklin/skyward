@@ -216,7 +216,14 @@ impl App {
                     }
                     return false;
                 }
-                self.state.editor = None;
+                self.put_text_away();
+            }
+            // A list open over the page closes first.
+            Screen::TextDetails => {
+                if self.state.text_choice.take().is_some() && climb {
+                    self.refresh();
+                    return false;
+                }
             }
             // Turning the choice down leaves the entry picked, for another
             // folder.

@@ -89,6 +89,9 @@ pub struct Canvas {
     bottom: u32,
     left: u32,
     span: u32,
+    /// The columns and rows drawing is kept to, from the first two of these
+    /// to the last two, while it is kept to a part of the canvas.
+    clip: Option<[i32; 4]>,
 }
 
 /// How a layer covers a stretch of pixels.
@@ -161,7 +164,7 @@ impl Canvas {
                 data.extend_from_within(..data.len().min(n - data.len()));
             }
         }
-        Self { w, h, data, top, bottom, left, span }
+        Self { w, h, data, top, bottom, left, span, clip: None }
     }
 
     /// A canvas `w` × `h` that holds rows `rows` of it whole, as whatever
@@ -176,7 +179,7 @@ impl Canvas {
         } else {
             data.resize(n, 0);
         }
-        Self { w, h, data, top, bottom, left: 0, span: w }
+        Self { w, h, data, top, bottom, left: 0, span: w, clip: None }
     }
 
     /// Keep memory for `n` canvases `w` × `h`, written to once, for the
@@ -264,17 +267,31 @@ impl Canvas {
         }
     }
 
-    /// The rows of `y0..y1` this canvas holds.
+    /// Have `draw` draw on the canvas with nothing of it showing outside
+    /// `to`.
+    pub fn clipped(&mut self, to: crate::geom::Rect, draw: impl FnOnce(&mut Canvas)) {
+        let was = self.clip;
+        let (x0, y0) = (to.x.round() as i32, to.y.round() as i32);
+        let (x1, y1) = ((to.x + to.w).round() as i32, (to.y + to.h).round() as i32);
+        let [a, b, c, d] = was.unwrap_or([i32::MIN, i32::MIN, i32::MAX, i32::MAX]);
+        self.clip = Some([x0.max(a), y0.max(b), x1.min(c), y1.min(d)]);
+        draw(self);
+        self.clip = was;
+    }
+
+    /// The rows of `y0..y1` this canvas holds and drawing is kept to.
     #[inline]
     fn rows(&self, y0: i32, y1: i32) -> (i32, i32) {
         let held = self.held();
-        (y0.max(held.start as i32), y1.min(held.end as i32))
+        let (y0, y1) = (y0.max(held.start as i32), y1.min(held.end as i32));
+        self.clip.map_or((y0, y1), |[_, top, _, bottom]| (y0.max(top), y1.min(bottom)))
     }
 
-    /// The columns of `x0..x1` this canvas holds.
+    /// The columns of `x0..x1` this canvas holds and drawing is kept to.
     #[inline]
     fn columns(&self, x0: i32, x1: i32) -> (i32, i32) {
-        (x0.max(self.left as i32), x1.min((self.left + self.span) as i32))
+        let (x0, x1) = (x0.max(self.left as i32), x1.min((self.left + self.span) as i32));
+        self.clip.map_or((x0, x1), |[left, _, right, _]| (x0.max(left), x1.min(right)))
     }
 
     /// Where the pixel (`x`, `y`) of a row and column held starts in `data`.
@@ -286,6 +303,9 @@ impl Canvas {
     #[inline]
     fn px(&mut self, x: i32, y: i32) -> Option<&mut [u8]> {
         if x < self.left as i32 || x >= (self.left + self.span) as i32 || y < self.top as i32 || y >= self.bottom as i32 {
+            return None;
+        }
+        if self.clip.is_some_and(|[left, top, right, bottom]| x < left || x >= right || y < top || y >= bottom) {
             return None;
         }
         let i = self.at(x, y);
@@ -1096,9 +1116,17 @@ impl Canvas {
             pen += aw;
             prev = Some(id);
         }
+        let clip = self.clip;
         watched(|w| {
             let (text, canvas) = (text.to_string(), (self.w, self.h));
-            w.drawn.push(Drawn { text, canvas, left: x, right: pen, top: baseline - face.cap(px), bottom: baseline });
+            let (mut left, mut right, mut top, mut bottom) = (x, pen, baseline - face.cap(px), baseline);
+            // What a clip leaves of it.
+            if let Some([x0, y0, x1, y1]) = clip {
+                (left, right, top, bottom) = (left.max(x0 as f32), right.min(x1 as f32), top.max(y0 as f32), bottom.min(y1 as f32));
+            }
+            if left < right && top < bottom {
+                w.drawn.push(Drawn { text, canvas, left, right, top, bottom });
+            }
         });
         pen - x
     }

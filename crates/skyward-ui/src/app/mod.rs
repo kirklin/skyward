@@ -4,7 +4,7 @@
 
 use crate::canvas::{Canvas, Run};
 use crate::charge;
-use crate::color::Rgba;
+use crate::color::{mix, Rgba};
 use crate::editor::{self, EditAct, EditKey, EditPart, Editor, Under};
 use crate::files::{self, FileType};
 use crate::fling::{Fling, Tracker};
@@ -19,6 +19,7 @@ use crate::motion::{self, Spring};
 use crate::pages::{self, Band, Ctx};
 use crate::sprite::{Blurs, Sprite};
 use crate::search;
+use crate::select;
 use crate::settings::Settings;
 use crate::term::{self, Term, TermKey};
 use crate::texts;
@@ -72,6 +73,8 @@ mod wlan;
 pub use backup::*;
 pub use brightness::*;
 pub use decrypt::*;
+pub use editing::TextChoice;
+use editing::Grasp;
 pub use entry::*;
 pub use filesystem::*;
 pub use frame::*;
@@ -136,6 +139,9 @@ pub enum Screen {
     Permissions,
     /// A text file, read, changed on the screen's keyboard and saved.
     Editor,
+    /// The encoding of the file the editor shows, its line endings, and how
+    /// much text it holds.
+    TextDetails,
     /// The file the editor shows has changes not saved, and is about to
     /// be left: whether to save them first is the user's to choose.
     Unsaved,
@@ -397,6 +403,10 @@ pub enum Action {
     /// Leave the file the editor shows with its changes not saved: after
     /// saving them, or without them.
     LeaveEditor { save: bool },
+    /// Open the list of what this of the text can be, on the page of its
+    /// details, and take the choice at this place of the list open there.
+    ChooseText(TextChoice),
+    PickText(usize),
     /// Open the page of the permissions of the entry the file page shows.
     OpenPermissions,
     /// Turn this permission bit of the entry the file page shows on or off.
@@ -741,16 +751,21 @@ enum Drag {
     Edge { start: f32, from_left: bool, armed: bool, x: f32, cy: f32 },
     Slider(Slider, Rect),
     Confirm { which: Confirm, track: Rect, grab: f32 },
-    /// Scrolling a terminal's screen back through what the shell wrote, or
-    /// the editor's text, `carry` being the part of a row not yet scrolled.
+    /// Scrolling a terminal's screen back through what the shell wrote,
+    /// `carry` being the part of a row not yet scrolled.
     History { last: f32, carry: f32, pitch: f32 },
-    /// Moving an end of the editor's selection by its handle: how far the
-    /// finger is from the middle of the row's end it holds, where the
-    /// finger is on the page, and when the text next scrolls under a
-    /// finger held past the card's first or last row.
-    Handle { off: (f32, f32), at: (f32, f32), next: u64 },
-    /// Dragging the mark that shows how far down its text the editor's
-    /// view stands, held `grab` below the mark's top.
+    /// Scrolling the editor's text, the finger last at `last`: down and up,
+    /// or across where `across` says so; neither yet, until the finger has
+    /// gone far enough to tell.
+    Pan { last: (f32, f32), across: Option<bool> },
+    /// Moving `what` of the editor's text, as an end of
+    /// the selection by its handle: how far the finger is from the middle
+    /// of the row's end it holds, where it came down, where it is on the
+    /// page, whether it has gone anywhere yet, and when the text next
+    /// scrolls under a finger held past the edge of the card.
+    Handle { what: Grasp, off: (f32, f32), from: (f32, f32), at: (f32, f32), moved: bool, next: u64 },
+    /// Dragging the mark that shows how far through its text the
+    /// editor's view stands, held `grab` below the mark's top.
     Thumb { grab: f32 },
     /// Moving a field's cursor along its text: the field as the page
     /// showed it when the finger came down, where the finger is across
@@ -762,6 +777,25 @@ enum Drag {
     /// A finger that landed just after the panel lit; nothing it does
     /// counts until it lifts.
     Waking,
+}
+
+/// What glides on after a flick, and how far it has got.
+#[derive(Clone, Copy)]
+enum Glide {
+    /// The terminal's screen: its rows' height, and how many rows it has
+    /// scrolled so far.
+    Rows { fling: Fling, pitch: f32, rows: isize },
+    /// The editor's text, down and up or across, and how many pixels it has
+    /// gone so far.
+    Text { fling: Fling, across: bool, gone: f32 },
+}
+
+impl Glide {
+    fn fling(&self) -> &Fling {
+        match self {
+            Glide::Rows { fling, .. } | Glide::Text { fling, .. } => fling,
+        }
+    }
 }
 
 /// A finger on a key of the on-screen keyboard or of the row above it.
@@ -794,7 +828,11 @@ enum KeyStage {
     /// was on as the finger came down, and whether a key has been typed
     /// with it.
     Modifier { was: bool, chorded: bool },
-    /// Nothing more comes of it: it has typed, or the finger slid off it.
+    /// The finger slid off it before it typed, and it types nothing. One
+    /// going on along the editor's keys still turns their page.
+    Left,
+    /// Nothing more comes of it: it has typed, or its finger went on to do
+    /// something else.
     Spent,
 }
 
@@ -885,9 +923,20 @@ const LONG_PRESS_MS: u64 = 400;
 /// near it, selects the word there.
 const DOUBLE_TAP_MS: u64 = 300;
 const DOUBLE_TAP_DP: f32 = 16.0;
-/// How often the editor's text scrolls a row under a handle of the
-/// selection held past the card's first or last row.
-const HANDLE_SCROLL_MS: u64 = 60;
+/// How often the editor's text scrolls under what a finger holds past the
+/// edge of the card.
+const TEXT_SCROLL_MS: u64 = 16;
+
+/// How many files the editor keeps the place in of.
+const STOOD: usize = 50;
+
+/// How much larger or smaller a choice of the list sets the editor's type, in dp.
+const TEXT_STEP_DP: u8 = 2;
+
+/// How far along the editor's keys a finger on one goes to turn their page.
+const KEY_SWIPE_DP: f32 = 24.0;
+
+
 /// How often a field's cursor moves on a character under a finger held
 /// past the end of the field, where the field has text out of sight.
 const CARET_CREEP_MS: u64 = 60;
@@ -1319,8 +1368,15 @@ pub struct App {
     /// The folder the terminal page's shell last started in, where Enter
     /// starts it again once it has ended.
     shell_folder: String,
-    /// How wide a cell of the editor's text is, measured as a file opens.
-    text_cell: f32,
+    /// How wide a cell of the editor's text is for each unit of its type's
+    /// size, measured as a file opens.
+    text_em: f32,
+    /// Where the cursor and the view were in the files last edited, the
+    /// latest last, to come back to them.
+    stood: Vec<(String, (editor::Pos, usize))>,
+    /// What can be done with the editor's selection is away while its text
+    /// scrolls, and comes back once it rests.
+    unbubbled: bool,
     /// When and where on the page the editor's text was last tapped, and
     /// the row and column of the text there: a second tap there soon
     /// after selects the word.
@@ -1348,9 +1404,8 @@ pub struct App {
     tracker: Tracker,
     /// The page gliding on after a flick.
     fling: Option<Fling>,
-    /// A terminal's screen or the editor's text gliding on after a flick:
-    /// the glide, a row's height, and how many rows it has scrolled so far.
-    glide: Option<(Fling, f32, isize)>,
+    /// A terminal's screen or the editor's text gliding on after a flick.
+    glide: Option<Glide>,
     /// How far a dragging finger has pulled the page past an end:
     /// negative past the top, positive past the bottom.
     pull: f32,
@@ -1475,7 +1530,9 @@ impl App {
             chip: None,
             button_chip: None,
             shell_folder: "/".into(),
-            text_cell: 0.0,
+            text_em: 0.0,
+            stood: Vec::new(),
+            unbubbled: false,
             last_tap: None,
             leaving_saved: false,
             dither: None,
@@ -1658,7 +1715,7 @@ impl App {
         let held = match self.drag {
             Drag::Press { action: Some(Action::OpenEntry(_)), at, .. } => Some(at + LONG_PRESS_MS),
             Drag::Press { action: None, at, .. } if self.screen() == Screen::Editor => Some(at + LONG_PRESS_MS),
-            Drag::Handle { at, off, next } if self.handle_past(off, at).is_some() => Some(next),
+            Drag::Handle { at, off, next, moved: true, .. } if self.handle_past(off, at).is_some() => Some(next),
             Drag::Caret { past: Some(_), next, .. } => Some(next),
             _ => None,
         };
@@ -1733,16 +1790,16 @@ impl App {
             && now >= at + LONG_PRESS_MS
         {
             self.drag = Drag::Held;
-            fx.extend(self.held_text(x, y));
+            fx.extend(self.held_text(x, y, now));
         }
-        // A handle of the selection held past the card's first or last row
-        // scrolls the text under it, a row at a time.
-        if let Drag::Handle { off, at, next } = self.drag
+        // What a finger holds of a text past the edge of the card scrolls
+        // the text under it.
+        if let Drag::Handle { what, off, from, at, moved: true, next } = self.drag
             && now >= next
-            && let Some(rows) = self.handle_past(off, at)
+            && let Some(pull) = self.handle_past(off, at)
         {
-            self.drag = Drag::Handle { off, at, next: now + HANDLE_SCROLL_MS };
-            self.pull_handle(rows, off, at);
+            self.drag = Drag::Handle { what, off, from, at, moved: true, next: now + pull.every };
+            self.pull_handle(pull, what, off, at);
         }
         // A field's cursor held past the end of the field moves on through
         // the text out of sight there, a character at a time.
@@ -1812,13 +1869,25 @@ impl App {
             self.top_mut().1 = s;
             self.dirty = true;
         }
-        if let Some((glide, pitch, scrolled)) = self.glide {
-            let (y, done) = glide.at(now);
-            let rows = (y / pitch).trunc() as isize;
-            if rows != scrolled {
-                self.scroll_rows(rows - scrolled);
+        match self.glide {
+            Some(Glide::Rows { fling, pitch, rows: scrolled }) => {
+                let (y, done) = fling.at(now);
+                let rows = (y / pitch).trunc() as isize;
+                if rows != scrolled {
+                    self.scroll_rows(rows - scrolled);
+                }
+                self.glide = (!done).then_some(Glide::Rows { fling, pitch, rows });
             }
-            self.glide = if done { None } else { Some((glide, pitch, rows)) };
+            // At the end of the text there is nothing left to glide through.
+            Some(Glide::Text { fling, across, gone }) => {
+                let (at, done) = fling.at(now);
+                let moved = at == gone || self.pan_text(at - gone, across);
+                self.glide = (moved && !done).then_some(Glide::Text { fling, across, gone: at });
+                if self.glide.is_none() {
+                    self.text_rests();
+                }
+            }
+            None => {}
         }
         // The power key held on a swipe-to-confirm control slides its knob.
         if let Some((_, Press::Slide { which, track, at })) = self.button {

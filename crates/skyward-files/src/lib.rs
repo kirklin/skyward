@@ -5,6 +5,8 @@
 //! come told as it goes.
 
 use anyhow::{bail, ensure, Context, Result};
+use md5::{Digest, Md5};
+use sha2::Sha256;
 use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
@@ -211,6 +213,39 @@ pub fn size(paths: &[PathBuf], cancel: &AtomicBool) -> Result<u64> {
     Ok(sum)
 }
 
+/// The checksums a file is told by where it is published.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sums {
+    pub md5: String,
+    pub sha256: String,
+}
+
+/// Work out the checksums of the file at `path`, a link's of the file it
+/// leads to, with how many of its bytes are read told as they are, and out
+/// of how many. Stopped once `cancel` is set, it ends as [`Cancelled`].
+pub fn sums(path: &Path, cancel: &AtomicBool, progress: &mut dyn FnMut(u64, u64)) -> Result<Sums> {
+    let mut file = File::open(path).with_context(|| format!("open {}", path.display()))?;
+    let total = file.metadata().with_context(|| format!("look at {}", path.display()))?.len();
+    let (mut md5, mut sha256) = (Md5::new(), Sha256::new());
+    let (mut chunk, mut done) = (vec![0; CHUNK], 0);
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Cancelled.into());
+        }
+        let n = match file.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e).with_context(|| format!("read {}", path.display())),
+        };
+        md5.update(&chunk[..n]);
+        sha256.update(&chunk[..n]);
+        done += n as u64;
+        progress(done, total);
+    }
+    Ok(Sums { md5: format!("{:x}", md5.finalize()), sha256: format!("{:x}", sha256.finalize()) })
+}
+
 /// The names that are taken: where entries of `sources` would go in the
 /// folder `into` and an entry of that name is already there.
 pub fn clashes(sources: &[PathBuf], into: &Path) -> Result<Vec<PathBuf>> {
@@ -324,6 +359,25 @@ fn label(into: &Path) -> Result<Option<Vec<u8>>> {
     }
     value.truncate(len as usize);
     Ok(Some(value))
+}
+
+/// The SELinux label of the entry at `path` itself, a link's its own, as
+/// it is written; none where its filesystem keeps none.
+#[cfg(target_os = "android")]
+pub fn own_label(path: &Path) -> Result<Option<String>> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).with_context(|| format!("{} holds a NUL", path.display()))?;
+    let mut value = vec![0u8; 256];
+    let len = unsafe { libc::lgetxattr(c.as_ptr(), c"security.selinux".as_ptr(), value.as_mut_ptr().cast(), value.len()) };
+    if len < 0 {
+        let e = std::io::Error::last_os_error();
+        return match e.raw_os_error() {
+            Some(libc::ENODATA | libc::EOPNOTSUPP) => Ok(None),
+            _ => Err(e).with_context(|| format!("read the label of {}", path.display())),
+        };
+    }
+    value.truncate(len as usize);
+    Ok(Some(String::from_utf8_lossy(&value).trim_end_matches('\0').to_string()))
 }
 
 /// A computer the tests run on labels nothing.
@@ -528,7 +582,9 @@ pub fn make_folders(path: &Path, ownership: Ownership) -> Result<()> {
 /// says as a copy into `into` would be, and say where it is. A name that
 /// is another entry's there already is [`Taken`], as the folder compares
 /// names: one that takes names in any case counts one that differs only
-/// in case.
+/// in case. Where `ownership` gives it no permissions, every user can look
+/// into it, as into one made in the system, whatever the recovery's umask
+/// keeps from others.
 pub fn make_folder(into: &Path, name: &str, ownership: Ownership) -> Result<PathBuf> {
     nameable(name)?;
     let path = into.join(name);
@@ -539,13 +595,15 @@ pub fn make_folder(into: &Path, name: &str, ownership: Ownership) -> Result<Path
         Err(e) => return Err(e).with_context(|| format!("make {}", path.display())),
     }
     given(&path, &give, true)?;
+    opened(&path, &give, 0o755)?;
     Ok(path)
 }
 
 /// Make an empty file named `name` in the folder `into`, given what
 /// `ownership` says as a copy into `into` would be, and say where it is. A
 /// name that is another entry's there already is [`Taken`], as the folder
-/// compares names.
+/// compares names. Where `ownership` gives it no permissions, every user can
+/// read it, as with [`make_folder`].
 pub fn new_file(into: &Path, name: &str, ownership: Ownership) -> Result<PathBuf> {
     nameable(name)?;
     let path = into.join(name);
@@ -556,6 +614,7 @@ pub fn new_file(into: &Path, name: &str, ownership: Ownership) -> Result<PathBuf
         Err(e) => return Err(e).with_context(|| format!("make {}", path.display())),
     }
     given(&path, &give, false)?;
+    opened(&path, &give, 0o644)?;
     Ok(path)
 }
 
@@ -588,6 +647,21 @@ fn given(path: &Path, give: &Give, folder: bool) -> Result<()> {
     if let Some(mode) = like.mode {
         let mode = if folder { mode } else { mode & 0o666 };
         fs::set_permissions(path, fs::Permissions::from_mode(mode)).with_context(|| format!("give {} its permissions", path.display()))?;
+    }
+    Ok(())
+}
+
+/// Give the entry just made at `path` the permissions `mode`, where `give`
+/// says none and its filesystem keeps them. A folder keeps the group
+/// inheritance its own folder handed it.
+fn opened(path: &Path, give: &Give, mode: u32) -> Result<()> {
+    let says_none = match give {
+        Give::Original(keeps) => keeps.mode,
+        Give::Folder(like) => like.mode.is_none(),
+    };
+    if says_none {
+        let handed = fs::metadata(path).with_context(|| format!("look at {}", path.display()))?.mode() & 0o7000;
+        fs::set_permissions(path, fs::Permissions::from_mode(handed | mode)).with_context(|| format!("give {} its permissions", path.display()))?;
     }
     Ok(())
 }
@@ -659,8 +733,10 @@ pub fn read_up_to(path: &Path, most: u64) -> Result<Option<Vec<u8>>> {
 /// them, as far as its filesystem keeps them. The new contents are written
 /// whole beside the file and then take its place at once, so that a write
 /// cut short leaves it as it was; a file with other names sharing its
-/// contents, or one mounted over, is written where it is.
+/// contents, or one mounted over, is written where it is. Through a link,
+/// the file it leads to is written, and the link stays.
 pub fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
+    let path = &fs::canonicalize(path).with_context(|| format!("look at {}", path.display()))?;
     let meta = fs::symlink_metadata(path).with_context(|| format!("look at {}", path.display()))?;
     ensure!(meta.is_file(), "{} is not a file", path.display());
     if meta.nlink() > 1 || mounted_at(path, &meta)? {
@@ -1369,6 +1445,37 @@ mod tests {
         fs::remove_dir_all(&at).unwrap();
     }
 
+    #[test]
+    fn what_is_made_new_is_open_to_all_whatever_the_umask() {
+        let at = scratch("new-open");
+        // As tight as the umask init starts the recovery with leaves them;
+        // the umask is the whole process's, so other tests' too.
+        let tight = |path: &Path, mode: u32| fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+        for ownership in [Ownership::Folder, Ownership::Kept] {
+            let give = give(&at, ownership).unwrap();
+            let (folder, file) = (at.join("folder"), at.join("file"));
+            fs::create_dir(&folder).unwrap();
+            fs::write(&file, "").unwrap();
+            tight(&folder, 0o700);
+            tight(&file, 0o600);
+            opened(&folder, &give, 0o755).unwrap();
+            opened(&file, &give, 0o644).unwrap();
+            let mode = |path: &Path| fs::metadata(path).unwrap().mode() & 0o777;
+            assert_eq!((mode(&folder), mode(&file)), (0o755, 0o644));
+            fs::remove_dir(&folder).unwrap();
+            fs::remove_file(&file).unwrap();
+            assert_eq!(mode(&make_folder(&at, "folder", ownership).unwrap()), 0o755);
+            assert_eq!(mode(&new_file(&at, "file", ownership).unwrap()), 0o644);
+            fs::remove_dir(&folder).unwrap();
+            fs::remove_file(&file).unwrap();
+        }
+        // Shared storage says what its own are given.
+        tight(&at, 0o770);
+        let made = make_folder(&at, "shared", Ownership::Shared).unwrap();
+        assert_eq!(fs::metadata(&made).unwrap().mode() & 0o777, 0o770);
+        fs::remove_dir_all(&at).unwrap();
+    }
+
     /// On the phone, as root: a folder made where folders give their own
     /// takes the owner, group and label of the folder it is made in.
     #[cfg(target_os = "android")]
@@ -1630,6 +1737,41 @@ mod tests {
         assert!(!root.exists() && !at.join("loose.txt").exists());
         let told = [(0, 0), (1, 0), (2, 0), (3, 0), (4, 0), (5, 0), (5, 1), (6, 1), (6, 2)];
         assert_eq!(seen, told, "every entry is told as it goes, and each of the two given once it is gone whole");
+        fs::remove_dir_all(&at).unwrap();
+    }
+
+    #[test]
+    fn a_file_saved_through_a_link_is_written_where_it_is_and_the_link_stays() {
+        let at = scratch("through");
+        let (real, link) = (at.join("real.conf"), at.join("link.conf"));
+        fs::write(&real, b"old").unwrap();
+        symlink("real.conf", &link).unwrap();
+        replace(&link, b"new").unwrap();
+        assert_eq!(fs::read(&real).unwrap(), b"new");
+        assert_eq!(fs::read_link(&link).unwrap(), Path::new("real.conf"));
+        symlink("gone", at.join("dangling")).unwrap();
+        assert!(replace(&at.join("dangling"), b"x").is_err(), "a link to nothing leads to no file");
+        fs::remove_dir_all(&at).unwrap();
+    }
+
+    #[test]
+    fn a_files_checksums_are_those_other_programs_work_out() {
+        let at = scratch("sums");
+        let path = at.join("rom.zip");
+        fs::write(&path, b"abc").unwrap();
+        let go = AtomicBool::new(false);
+        let known = Sums {
+            md5: "900150983cd24fb0d6963f7d28e17f72".into(),
+            sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".into(),
+        };
+        assert_eq!(sums(&path, &go, &mut |_, _| {}).unwrap(), known);
+        fs::write(&path, vec![7u8; CHUNK + 5]).unwrap();
+        let mut told = Vec::new();
+        sums(&path, &go, &mut |done, total| told.push((done, total))).unwrap();
+        assert_eq!(told.last(), Some(&(CHUNK as u64 + 5, CHUNK as u64 + 5)));
+        let stopped = sums(&path, &AtomicBool::new(true), &mut |_, _| {}).unwrap_err();
+        assert!(stopped.is::<Cancelled>());
+        assert!(sums(&at, &go, &mut |_, _| {}).is_err(), "a folder has none");
         fs::remove_dir_all(&at).unwrap();
     }
 

@@ -155,6 +155,43 @@ pub enum FileKind {
     Link { target: String, folder: bool },
     /// A device, socket or pipe.
     Special,
+    /// An entry nothing more can be told of than its name.
+    Unreadable,
+}
+
+/// What the file page tells of its entry beside what its folder lists.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FileMore {
+    /// The names of the entry's owner and group; none for a number the
+    /// phone has no name for.
+    pub owner: Option<String>,
+    pub group: Option<String>,
+    /// Its SELinux label, where its filesystem keeps one.
+    pub label: Option<String>,
+    /// What a folder holds, in bytes.
+    pub size: FolderSize,
+    /// A file's checksums.
+    pub sums: FileSums,
+}
+
+/// How many bytes a folder holds, with every folder in it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FolderSize {
+    #[default]
+    Measuring,
+    Known(u64),
+    /// Something in it could not be read.
+    Unreadable,
+}
+
+/// The checksums of a file, worked out once asked for.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum FileSums {
+    #[default]
+    Unasked,
+    /// Being worked out: what share of the file is read.
+    Working(f32),
+    Known { md5: String, sha256: String },
 }
 
 /// A folder as a list of its entries shows it: where it is, what is in it
@@ -230,7 +267,7 @@ fn installable(e: &FileRow) -> bool {
     match e.kind {
         FileKind::Folder { .. } | FileKind::Link { folder: true, .. } => true,
         FileKind::File | FileKind::Link { folder: false, .. } => installs(e),
-        FileKind::Special => false,
+        FileKind::Special | FileKind::Unreadable => false,
     }
 }
 
@@ -251,10 +288,62 @@ impl App {
     /// enough to, with a tap of the motor.
     pub(super) fn held_entry(&mut self, i: usize) -> Vec<Effect> {
         let entry = self.state.files.entry(i).clone();
+        let tap = self.touch_feedback(HapticScene::LongPress, true);
+        self.show_entry(entry).into_iter().chain(tap).collect()
+    }
+
+    /// Open what can be done with `entry` of the folder shown, with what is
+    /// to be looked up of it.
+    pub(super) fn show_entry(&mut self, entry: FileRow) -> Vec<Effect> {
+        let inspect = Effect::Inspect { path: self.state.files.inside(&entry.name), folder: matches!(entry.kind, FileKind::Folder { .. }) };
         self.state.file = Some(entry);
+        self.state.file_more = FileMore::default();
         self.state.asking_delete = false;
         self.open(Screen::FileInfo);
-        self.touch_feedback(HapticScene::LongPress, true).into_iter().collect()
+        vec![inspect]
+    }
+
+    /// What the phone tells of the entry at `path`, the one the file page
+    /// describes: the names of its owner and group, and its label.
+    pub fn file_inspected(&mut self, path: &str, owner: Option<String>, group: Option<String>, label: Option<String>) {
+        if self.describes(path) {
+            let more = &mut self.state.file_more;
+            (more.owner, more.group, more.label) = (owner, group, label);
+            self.refresh();
+        }
+    }
+
+    /// How many bytes the folder at `path` holds; none where something in
+    /// it could not be read.
+    pub fn folder_measured(&mut self, path: &str, size: Option<u64>) {
+        if self.describes(path) {
+            self.state.file_more.size = size.map_or(FolderSize::Unreadable, FolderSize::Known);
+            self.refresh();
+        }
+    }
+
+    /// How far the checksums of the file at `path` have come, or what they
+    /// are, or why they could not be worked out.
+    pub fn file_summed(&mut self, path: &str, sums: Result<FileSums, String>, now: u64) {
+        if !self.describes(path) {
+            return;
+        }
+        self.state.file_more.sums = match sums {
+            Ok(sums) => sums,
+            Err(why) => {
+                self.report(&texts::toast::read_failed(self.state.lang, why), now);
+                FileSums::Unasked
+            }
+        };
+        if self.screen() == Screen::FileInfo {
+            self.refresh();
+        }
+    }
+
+    /// Whether the file page describes the entry at `path`, itself or under
+    /// a page opened from it.
+    fn describes(&self, path: &str) -> bool {
+        self.state.file.as_ref().is_some_and(|e| self.state.files.inside(&e.name) == path)
     }
 
     /// Have the entries of the folder shown ticked, none of them yet, or
@@ -285,7 +374,9 @@ impl App {
     /// list to the button.
     pub(super) fn close_menu(&mut self) {
         let (of, button) = if std::mem::take(&mut self.state.folder_menu) {
-            (Screen::Files, Action::OpenFolderMenu)
+            // Where a file to install is chosen, the button is that page's.
+            let page = self.screen();
+            (if matches!(page, Screen::Choose(_)) { page } else { Screen::Files }, Action::OpenFolderMenu)
         } else if let Some(ed) = self.state.editor.as_mut().filter(|ed| ed.menu) {
             ed.menu = false;
             (Screen::Editor, Action::Edit(EditPart::Do(EditAct::Menu)))
@@ -413,6 +504,8 @@ impl App {
     /// The runtime listed a folder for the file manager at `listed`, in Unix
     /// seconds, or could not: it becomes the folder shown.
     pub fn set_files(&mut self, folder: String, files: Result<Vec<FileRow>, String>, listed: i64) {
+        let shown = |e: &FileRow| self.state.show_hidden || !e.name.starts_with('.');
+        let files = files.map(|entries| entries.into_iter().filter(shown).collect());
         self.show_folder(Screen::Files, folder, files, listed);
     }
 
@@ -436,6 +529,12 @@ impl App {
         self.state.usb_drive = drive;
         self.state.drive = Folder::new("");
         self.refresh();
+        // The file manager looks again at a folder the drive shows in.
+        let mount = std::path::Path::new(USB_DRIVE);
+        let files = std::path::Path::new(&self.state.files.path);
+        if self.screen() == Screen::Files && (files.starts_with(mount) || mount.parent() == Some(files)) {
+            return vec![Effect::ReadDir(self.state.files.path.clone())];
+        }
         let gone = !self.state.place_open(Place::UsbDrive) && self.state.restore.as_ref().is_some_and(|(e, _)| e.place == Place::UsbDrive);
         match self.screen() {
             Screen::RestoreBackup | Screen::BackupName if gone => {
@@ -469,7 +568,10 @@ impl App {
     /// `folder` becomes the one the list on page `screen` shows. A folder
     /// gone back up to shows where it was left, as the stock file manager
     /// does; any other starts from its top.
-    fn show_folder(&mut self, screen: Screen, folder: String, files: Result<Vec<FileRow>, String>, listed: i64) {
+    fn show_folder(&mut self, screen: Screen, folder: String, mut files: Result<Vec<FileRow>, String>, listed: i64) {
+        if let Ok(entries) = &mut files {
+            self.state.order.sort(entries);
+        }
         let left = &self.state.folder(screen).path;
         if folder != *left && self.screen() == screen {
             // Climbing out of a folder, the keys come back to it; any other
@@ -496,6 +598,10 @@ impl App {
             && let (Some(file), Ok(entries)) = (self.state.file.as_mut(), &files)
             && let Some(listed) = entries.iter().find(|e| e.name == file.name)
         {
+            // Another content has other checksums.
+            if (file.size, file.modified) != (listed.size, listed.modified) {
+                self.state.file_more.sums = FileSums::Unasked;
+            }
             *file = listed.clone();
         }
         // Ticks stand for entries of the folder they were made in, as far
@@ -538,9 +644,10 @@ mod tests {
         assert_eq!(app.key(Key::Back, 0), vec![Effect::ReadDir("/".into())], "back climbs a folder");
         assert_eq!(app.screen(), Screen::Files);
         app.set_files("/".into(), Ok(vec![entry("vmlinux", FileKind::File), entry("init.rc", FileKind::File)]), LISTED);
-        assert_eq!(tap(&mut app, &f, &i, Action::OpenEntry(1)), vec![Effect::OpenText("/init.rc".into())], "a text file opens to edit");
+        assert_eq!(tap(&mut app, &f, &i, Action::OpenEntry(0)), vec![Effect::OpenText("/init.rc".into())], "a text file opens to edit");
         assert_eq!(app.screen(), Screen::Files);
-        tap(&mut app, &f, &i, Action::OpenEntry(0));
+        let inspect = Effect::Inspect { path: "/vmlinux".into(), folder: false };
+        assert_eq!(tap(&mut app, &f, &i, Action::OpenEntry(1)), vec![inspect]);
         assert_eq!(app.screen(), Screen::FileInfo);
         assert_eq!(app.state.file.as_ref().map(|e| e.name.as_str()), Some("vmlinux"));
         app.key(Key::Back, 0);
@@ -571,7 +678,7 @@ mod tests {
         ];
         app.set_place(Place::Storage, String::new(), Ok(listed), LISTED);
         let shown: Vec<&str> = app.state.storage.entries.as_ref().expect("listed").iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(shown, ["Download", "OTA.ZIP", "boot.img"], "folders and what can be installed, hidden ones left out");
+        assert_eq!(shown, ["Download", "boot.img", "OTA.ZIP"], "folders and what can be installed, hidden ones left out");
         assert_eq!(tap(&mut app, &f, &i, Action::ChooseEntry(0)), vec![Effect::ReadPlace(Place::Storage, "Download".into())]);
         app.set_place(Place::Storage, "Download".into(), Ok(vec![entry("ota.zip", FileKind::File)]), LISTED);
         assert_eq!(tap(&mut app, &f, &i, Action::ChooseEntry(0)), vec![Effect::InstallFile(Place::Storage, "Download/ota.zip".into())]);
@@ -636,7 +743,7 @@ mod tests {
         app.touch(Touch::Down(0, x, y), &f, 1000);
         assert_eq!(app.deadline(1000), Some(1000 + LONG_PRESS_MS), "the press is timed");
         assert!(app.tick(1000 + LONG_PRESS_MS - 1).is_empty());
-        assert_eq!(app.tick(1000 + LONG_PRESS_MS), vec![Effect::Haptic], "held long enough, it opens with a tap of the motor");
+        assert_eq!(app.tick(1000 + LONG_PRESS_MS), vec![Effect::Inspect { path: "/sdcard/DCIM".into(), folder: true }, Effect::Haptic], "held long enough, it opens with a tap of the motor");
         assert_eq!(app.screen(), Screen::FileInfo);
         assert_eq!(app.state.file.as_ref().map(|e| e.name.as_str()), Some("DCIM"));
         assert!(app.touch(Touch::Up(0), &f, 1500).is_empty(), "lifting does not open the folder as well");
@@ -731,12 +838,42 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_come_back_to_from_the_terminal_is_read_again_where_it_was() {
+        let (f, i) = (fonts(), info());
+        let mut app = in_sdcard(&f, &i);
+        let listed: Vec<FileRow> = (0..60).map(|k| entry(&format!("file-{k:02}"), FileKind::File)).collect();
+        app.set_files("/sdcard".into(), Ok(listed.clone()), LISTED);
+        app.frame(&f, &i);
+        app.top_mut().1 = 900.0;
+        tap(&mut app, &f, &i, Action::TerminalHere);
+        app.term_started(20, 40);
+        assert_eq!(app.key(Key::Back, 1000), vec![Effect::ReadDir("/sdcard".into())]);
+        app.set_files("/sdcard".into(), Ok(listed[1..].to_vec()), LISTED);
+        app.frame(&f, &i);
+        assert_eq!(app.top().1, 900.0);
+        app.set_files("/sdcard".into(), Ok(listed[..2].to_vec()), LISTED);
+        app.frame(&f, &i);
+        assert_eq!(app.top().1, 0.0, "a folder that no longer fills the page stands at its top");
+    }
+
+    #[test]
+    fn a_drive_pulled_out_has_its_folder_read_again() {
+        let (f, i) = (fonts(), info());
+        let mut app = in_sdcard(&f, &i);
+        assert!(app.set_usb_drive(Some(UsbDrive::Shown)).is_empty(), "another folder stands as it is");
+        let on_drive = format!("{USB_DRIVE}/ROMs");
+        app.set_files(on_drive.clone(), Ok(vec![entry("ota.zip", FileKind::File)]), LISTED);
+        assert_eq!(app.set_usb_drive(None), vec![Effect::ReadDir(on_drive)]);
+    }
+
+    #[test]
     fn a_file_opened_as_an_install_ends_waits_for_it() {
         let (f, i) = (fonts(), info());
         let mut app = in_sdcard(&f, &i);
         tap(&mut app, &f, &i, Action::OpenEntry(1));
         app.install(Event::Image { kind: ImageKind::Dtbo, size: 1 << 20, partitions: slotted(&["dtbo"]) }, 0);
-        assert_eq!(app.key(Key::Back, 1000), vec![Effect::Cancel]);
+        let again = Effect::ReadDir("/sdcard".into());
+        assert_eq!(app.key(Key::Back, 1000), vec![Effect::Cancel, again], "a script may have changed the folder");
         assert_eq!(app.screen(), Screen::Files);
         assert!(tap_at(&mut app, &f, &i, Action::OpenEntry(1), 2000).is_empty());
         assert_eq!(toast(&app), Some("上一次安装尚未结束，请稍后再试"));
@@ -810,7 +947,7 @@ mod tests {
         assert_eq!(fr.buttons[0].action, Action::TerminalHere);
         assert!(fr.dock.is_none() && fr.menu.is_none());
         assert!(tap(&mut app, &f, &i, Action::OpenFolderMenu).is_empty());
-        assert_eq!(offered(&mut app, &f, &i), [Action::TickEntries, Action::NewFolder, Action::NewFile]);
+        assert_eq!(offered(&mut app, &f, &i), folder_choices(&[Action::TickEntries, Action::NewFolder, Action::NewFile]));
         assert!(tap(&mut app, &f, &i, Action::TickEntries).is_empty());
         assert!(!app.state.folder_menu, "the list closes as its choice is taken");
         assert_eq!(ticked(&app), [""; 0], "none is ticked to begin with");
@@ -855,12 +992,13 @@ mod tests {
         app.state.clip = Some(Clip { op: FileOp::Copy, paths: vec!["/tmp/a".into()] });
         app.refresh();
         tap(&mut app, &f, &i, Action::OpenFolderMenu);
-        assert_eq!(offered(&mut app, &f, &i), [Action::NewFolder, Action::NewFile], "the bar at the bottom is the paste bar's");
+        let make = [Action::NewFolder, Action::NewFile];
+        assert_eq!(offered(&mut app, &f, &i), folder_choices(&make), "the bar at the bottom is the paste bar's");
         app.key(Key::Back, 0);
         app.state.clip = None;
         app.set_files("/sdcard/DCIM".into(), Ok(Vec::new()), LISTED);
         tap(&mut app, &f, &i, Action::OpenFolderMenu);
-        assert_eq!(offered(&mut app, &f, &i), [Action::NewFolder, Action::NewFile], "nothing to tick");
+        assert_eq!(offered(&mut app, &f, &i), [Action::NewFolder, Action::NewFile, Action::ToggleHidden], "nothing to tick or put in order");
         app.key(Key::Back, 0);
         app.set_files("/sdcard/DCIM".into(), Err("Permission denied (os error 13)".into()), LISTED);
         assert!(!answers(&mut app, &f, &i, Action::OpenFolderMenu), "and nothing is done in a folder that could not be read");
@@ -944,7 +1082,7 @@ mod tests {
     fn a_folder_is_named_made_and_brought_into_view() {
         let (f, i) = (fonts(), info());
         let mut app = in_sdcard(&f, &i);
-        let mut listed: Vec<FileRow> = (0..40).map(|k| entry(&format!("file-{k:02}"), FileKind::File)).collect();
+        let mut listed: Vec<FileRow> = (0..40).map(|k| entry(&format!("folder-{k:02}"), folder(1))).collect();
         app.set_files("/sdcard".into(), Ok(listed.clone()), LISTED);
         tap(&mut app, &f, &i, Action::OpenFolderMenu);
         assert!(tap(&mut app, &f, &i, Action::NewFolder).is_empty());

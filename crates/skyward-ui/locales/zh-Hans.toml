@@ -1134,6 +1134,10 @@ new_folder = "新建文件夹"
 new_folder_note = "名称不能包含\"/\"。点击「完成」新建文件夹。"
 new_file = "新建文件"
 new_file_note = "名称不能包含\"/\"。点击「完成」新建并打开文件。"
+measuring = "正在计算…"
+label = "SELinux 标签"
+checksums = "计算校验值"
+show_hidden = "显示隐藏文件"
 
 [editor]
 cut = "剪切"
@@ -1210,6 +1214,12 @@ write = "写入"
 execute = "执行"
 special = "特殊权限"
 sticky = "粘滞位"
+
+[files.sort]
+name = "按名称排序"
+modified = "按修改时间排序"
+size = "按大小排序"
+kind = "按类型排序"
 
 [files.clash]
 title = "名称已存在"

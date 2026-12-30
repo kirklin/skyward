@@ -1145,6 +1145,10 @@ new_folder = "Yeni klasör"
 new_folder_note = "Ad “/” içeremez. Klasörü oluşturmak için Bitti'ye dokunun."
 new_file = "Yeni dosya"
 new_file_note = "Ad “/” içeremez. Dosyayı oluşturup açmak için Bitti'ye dokunun."
+measuring = "Hesaplanıyor…"
+label = "SELinux etiketi"
+checksums = "Sağlama toplamlarını hesapla"
+show_hidden = "Gizli dosyalar"
 
 [editor]
 cut = "Kes"
@@ -1226,6 +1230,12 @@ write = "Yazma"
 execute = "Çalıştırma"
 special = "Özel"
 sticky = "Yapışkan"
+
+[files.sort]
+name = "Ada göre sırala"
+modified = "Tarihe göre sırala"
+size = "Boyuta göre sırala"
+kind = "Türe göre sırala"
 
 [files.clash]
 title = "Ad kullanımda"

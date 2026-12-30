@@ -15,12 +15,12 @@ use skyward_net::wlan::{Bands, Joined, Link, Network, Power, Stage as Joining, T
 use skyward_systems::{Named, Other, Overview, Who};
 use skyward_ui::app::{
     Action, Adding, App, Asked, BackupAt, BackupEnd, BackupEntry, BackupField, BackupJob, BackupRefusal, Choice, Clip, Damage, Data, DownloadEnd,
-    DownloadJob, EraseStop, Field, FileKind, FileOp, FileRow, FileTask, FolderRefused, FsAction, FsRow, Have, Held, Install, ItemEnd, JobEnd,
+    DownloadJob, EraseStop, Field, FileKind, FileOp, FileRow, FileSums, FileTask, FolderRefused, FsAction, FsRow, Have, Held, Install, ItemEnd, JobEnd,
     Keep, Key, Keys, LeftOut, LeftOutWhy, LogSources, Missing, MountFailure, MountRow, Naming, Part, PartKind, PartStop, Pick, Place, Region, Screen,
     SkywardEnd, SkywardJob, SkywardStage, Source, State,
     SystemChoice, SystemsWork, Target, TermEnd, TextChoice, Touch, UsbDrive, UsbLink, SCREEN_OFF, TARGETS, listed,
 };
-use skyward_ui::app::NotUnlocked;
+use skyward_ui::app::{NotUnlocked, Order, SortBy};
 use skyward_ui::canvas::Drawn;
 use skyward_ui::editor::{EditAct, EditKey, EditPart};
 use skyward_ui::widgets::{self, Bar, Bolt, Cap, Layer};
@@ -612,6 +612,9 @@ fn main() -> Result<()> {
     let in_download = |app: &mut App, name: &str| {
         app.set_files("/sdcard/Download".into(), Ok(sample_download()), LISTED);
         app.state.file = sample_download().into_iter().find(|e| e.name == name);
+        let path = format!("/sdcard/Download/{name}");
+        app.file_inspected(&path, Some("root".into()), Some("media_rw".into()), Some("u:object_r:media_rw_data_file:s0".into()));
+        app.folder_measured(&path, Some(1_288_490_188));
     };
     let ota = "/sdcard/Download/OTA_ishtar_OS3.0.305.0.WMACNXM_20260412_full_package_signed_for_recovery_install.zip";
     let copying = || FileTask::Copy { paths: vec![ota.into()], into: "/sdcard/Skyward".into() };
@@ -650,7 +653,7 @@ fn main() -> Result<()> {
     let adding = |app: &mut App, name: &str, security: Security, field: Field, choosing: bool| {
         app.state.adding = Some(Adding { name: name.into(), security, field, choosing });
     };
-    let pages: [PageShot; 236] = [
+    let pages: [PageShot; 238] = [
         ("11-install-light-locked", Screen::Install, false, &|app| {
             app.state.data = Data::Locked { user: 0, keys: Keys::Digits, checking: false };
         }),
@@ -1059,6 +1062,19 @@ fn main() -> Result<()> {
             in_download(app, "OTA_ishtar_OS3.0.305.0.WMACNXM_20260412_full_package_signed_for_recovery_install.zip")
         }),
         ("179-file-info-dark-image", Screen::FileInfo, true, &|app| in_download(app, "skyward-recovery-ishtar.img")),
+        // A file's checksums being worked out, and as they stand once they
+        // are.
+        ("297-file-info-dark-summing", Screen::FileInfo, true, &|app| {
+            in_download(app, "OTA_ishtar_OS3.0.305.0.WMACNXM_20260412_full_package_signed_for_recovery_install.zip");
+            app.state.file_more.sums = FileSums::Working(0.42);
+        }),
+        ("298-file-info-light-sums", Screen::FileInfo, false, &|app| {
+            in_download(app, "skyward-recovery-ishtar.img");
+            app.state.file_more.sums = FileSums::Known {
+                md5: "9e107d9d372bb6826bd81d3542a419d6".into(),
+                sha256: "d7a8fbb307d7809469ca9abcb0082e4f8d5651e46d3cdb762d02d0bf37c9e592".into(),
+            };
+        }),
         ("180-install-opened-light-checking", Screen::Installing, false, &|app| {
             app.state.source = Source::Opened { drive: false };
             app.state.install = Install::Checking { size: 7_014_220_000, stage: None };
@@ -1581,7 +1597,7 @@ fn main() -> Result<()> {
     }
 
     // The panel mid-gesture, to set beside recordings of the same moves.
-    let moments: [Moment; 71] = [
+    let moments: [Moment; 74] = [
         ("08-about-light", Screen::About, false, &|_, _| 2000),
         ("08-about-dark", Screen::About, true, &|_, _| 2000),
         ("08-about-light-later", Screen::About, false, &|_, _| 9000),
@@ -1619,9 +1635,9 @@ fn main() -> Result<()> {
             ticking(app, &[]);
             1000
         }),
-        // The list the bar's second button opens: its two choices, the
-        // second under a finger, the first lit by the keys, and the one
-        // left while entries are picked.
+        // The list the bar's second button opens: its choices, the second
+        // under a finger, the first lit by the keys, and those left while
+        // entries are picked.
         ("225-files-menu-light", Screen::Files, false, &|app, _| {
             app.state.folder_menu = true;
             app.set_files("/sdcard/Download".into(), Ok(sample_download()), LISTED);
@@ -1643,6 +1659,29 @@ fn main() -> Result<()> {
             app.state.folder_menu = true;
             app.state.clip = Some(Clip { op: FileOp::Move, paths: several_picked() });
             app.set_files("/sdcard/Download".into(), Ok(sample_download()), LISTED);
+            1000
+        }),
+        // The largest first, and hidden entries left out.
+        ("294-files-menu-light-largest", Screen::Files, false, &|app, _| {
+            app.state.order = Order { by: SortBy::Size, down: true };
+            app.state.show_hidden = false;
+            app.set_files("/sdcard/Download".into(), Ok(sample_download()), LISTED);
+            app.state.folder_menu = true;
+            1000
+        }),
+        // A file to install chosen among the newest, the order's own list
+        // open.
+        ("295-choose-dark-menu", Screen::Choose(Place::Storage), true, &|app, _| {
+            app.state.order = Order { by: SortBy::Modified, down: true };
+            app.set_place(Place::Storage, "Download".into(), Ok(sample_download()), LISTED);
+            app.state.folder_menu = true;
+            1000
+        }),
+        // An entry of a folder that cannot be looked at, listed among the
+        // others.
+        ("296-files-dark-unreadable", Screen::Files, true, &|app, _| {
+            let lost = FileRow { name: "lost.bin".into(), kind: FileKind::Unreadable, size: 0, modified: 0, mode: 0, uid: 0, gid: 0 };
+            app.set_files("/sdcard/Download".into(), Ok(sample_download().into_iter().chain([lost]).collect()), LISTED);
             1000
         }),
         // Picked entries turned down in a folder that is one of them, the

@@ -53,6 +53,7 @@ mod keys;
 mod manager;
 mod mount;
 mod nav;
+mod order;
 mod power;
 mod prefs;
 mod reboot;
@@ -81,6 +82,7 @@ pub use frame::*;
 pub use install::*;
 pub use manager::*;
 pub use mount::*;
+pub use order::*;
 pub use prefs::*;
 pub use reboot::*;
 pub use relabel::*;
@@ -375,6 +377,13 @@ pub enum Action {
     /// Have the file manager's entries ticked, to copy, move or delete
     /// several at once.
     TickEntries,
+    /// Work out the checksums of the file the file page shows.
+    SumEntry,
+    /// List the entries of folders by this, or the other way round where
+    /// they are already.
+    Sort(SortBy),
+    /// List hidden entries in the file manager, or leave them out.
+    ToggleHidden,
     /// Open the page a folder to make in the folder shown is named on.
     NewFolder,
     /// Open the page a file to make in the folder shown is named on.
@@ -587,6 +596,13 @@ pub enum Effect {
     Unmount(String),
     /// List the folder at this path for the file manager.
     ReadDir(String),
+    /// Look up what the file page tells of the entry at this path beside
+    /// what its folder lists, telling it with [`App::file_inspected`], and
+    /// measure a folder, telling that with [`App::folder_measured`].
+    Inspect { path: String, folder: bool },
+    /// Work out the checksums of the file at this path, telling them with
+    /// [`App::file_summed`].
+    SumFile(String),
     /// List the folder at this path from the top of a place, to choose a
     /// file to install in, telling what it holds with [`App::set_place`].
     ReadPlace(Place, String),

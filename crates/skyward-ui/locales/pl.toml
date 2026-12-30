@@ -1167,6 +1167,10 @@ new_folder = "Nowy folder"
 new_folder_note = "Nazwa nie może zawierać „/”. Kliknij „Gotowe”, aby utworzyć folder."
 new_file = "Nowy plik"
 new_file_note = "Nazwa nie może zawierać „/”. Kliknij „Gotowe”, aby utworzyć i otworzyć plik."
+measuring = "Obliczanie…"
+label = "Etykieta SELinux"
+checksums = "Oblicz sumy kontrolne"
+show_hidden = "Ukryte pliki"
 
 [editor]
 cut = "Wytnij"
@@ -1258,6 +1262,12 @@ write = "Zapis"
 execute = "Wykonywanie"
 special = "Specjalne"
 sticky = "Bit lepkości"
+
+[files.sort]
+name = "Sortuj według nazwy"
+modified = "Sortuj według daty"
+size = "Sortuj według rozmiaru"
+kind = "Sortuj według typu"
 
 [files.clash]
 title = "Nazwa zajęta"

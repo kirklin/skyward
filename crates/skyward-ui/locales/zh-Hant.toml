@@ -1134,6 +1134,10 @@ new_folder = "新增資料夾"
 new_folder_note = "名稱不能包含「/」。點選「完成」新增資料夾。"
 new_file = "新增檔案"
 new_file_note = "名稱不能包含「/」。點選「完成」新增並開啟檔案。"
+measuring = "正在計算…"
+label = "SELinux 標籤"
+checksums = "計算校驗值"
+show_hidden = "顯示隱藏檔案"
 
 [editor]
 cut = "剪下"
@@ -1210,6 +1214,12 @@ write = "寫入"
 execute = "執行"
 special = "特殊權限"
 sticky = "黏滯位"
+
+[files.sort]
+name = "依名稱排序"
+modified = "依修改時間排序"
+size = "依大小排序"
+kind = "依類型排序"
 
 [files.clash]
 title = "名稱已存在"

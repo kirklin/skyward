@@ -186,6 +186,15 @@ impl App {
                 self.close_menu();
                 self.set_ticking(true);
             }
+            Action::Sort(by) => self.sort_by(by),
+            Action::ToggleHidden => return self.toggle_hidden(),
+            Action::SumEntry => {
+                if self.state.file_more.sums == FileSums::Unasked {
+                    self.state.file_more.sums = FileSums::Working(0.0);
+                    self.refresh();
+                    return vec![Effect::SumFile(self.entry_path())];
+                }
+            }
             Action::NewFolder | Action::NewFile => {
                 self.close_menu();
                 self.state.new_name.clear();
@@ -430,17 +439,14 @@ impl App {
                         self.state.files.leave(scroll);
                         return vec![Effect::ReadDir(self.state.files.inside(&entry.name))];
                     }
-                    FileKind::File if matches!(files::file_type(&entry.name), FileType::Text | FileType::Code) => {
+                    FileKind::File | FileKind::Link { .. } if matches!(files::file_type(&entry.name), FileType::Text | FileType::Code) => {
                         return vec![Effect::OpenText(self.state.files.inside(&entry.name))];
                     }
                     _ if installs(&entry) => {
                         let path = self.state.files.inside(&entry.name);
                         return self.install_opened(path, entry.size, now);
                     }
-                    FileKind::File | FileKind::Link { folder: false, .. } | FileKind::Special => {
-                        self.state.file = Some(entry);
-                        self.open(Screen::FileInfo);
-                    }
+                    FileKind::File | FileKind::Link { folder: false, .. } | FileKind::Special | FileKind::Unreadable => return self.show_entry(entry),
                 }
             }
             // A shell already running goes to the folder; otherwise one starts
@@ -469,7 +475,7 @@ impl App {
                         return vec![Effect::ReadPlace(place, path)];
                     }
                     FileKind::File | FileKind::Link { folder: false, .. } => return self.install_file(place, path, entry.size, now),
-                    FileKind::Special => unreachable!("a place lists no special files"),
+                    FileKind::Special | FileKind::Unreadable => unreachable!("a place lists no special files"),
                 }
             }
             Action::OpenAncestor(depth) => {

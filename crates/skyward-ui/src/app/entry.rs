@@ -368,16 +368,88 @@ mod tests {
     }
 
     #[test]
-    fn the_file_page_edits_a_file_and_nothing_else() {
+    fn the_file_page_edits_a_file_or_the_one_a_link_leads_to_and_nothing_else() {
+        let (f, i) = (fonts(), info());
+        let mut app = in_sdcard(&f, &i);
+        app.set_files("/sdcard".into(), Ok(vec![entry("DCIM", folder(2)), entry("fstab.qcom", FileKind::File)]), LISTED);
+        hold_entry(&mut app, &f, &i, 1);
+        assert_eq!(tap(&mut app, &f, &i, Action::EditEntry), vec![Effect::OpenText("/sdcard/fstab.qcom".into())], "a name that says nothing may be a text's");
+        // Neither a table nor a drawing is named as text is, and both are.
+        for (name, edited) in [("run.sh", true), ("list.CSV", true), ("icon.svg", true), ("a.zip", false), ("boot.img", false), ("IMG_1.jpg", false), ("app.apk", false)] {
+            app.state.file = Some(entry(name, FileKind::File));
+            app.refresh();
+            assert_eq!(app.frame(&f, &i).hits.iter().any(|h| h.action == Action::EditEntry), edited, "{:?}", app.state.file);
+        }
+        let link = |folder: bool| FileKind::Link { target: "a.zip".into(), folder };
+        for (kind, edited) in [(link(false), true), (link(true), false), (folder(2), false), (FileKind::Special, false), (FileKind::Unreadable, false)] {
+            app.state.file = Some(entry("other", kind));
+            app.refresh();
+            assert_eq!(app.frame(&f, &i).hits.iter().any(|h| h.action == Action::EditEntry), edited, "{:?}", app.state.file);
+        }
+    }
+
+    /// Whether the page shown draws the text `said`, on a line or over
+    /// some.
+    fn says(app: &mut App, f: &Fonts, i: &DeviceInfo, said: &str) -> bool {
+        crate::canvas::watch_texts();
+        app.refresh();
+        app.frame(f, i);
+        crate::canvas::take_watched().drawn.into_iter().map(|drawn| drawn.text).collect::<String>().contains(said)
+    }
+
+    #[test]
+    fn the_file_page_names_the_owner_and_measures_a_folder() {
+        let (f, i) = (fonts(), info());
+        let mut app = in_sdcard(&f, &i);
+        hold_entry(&mut app, &f, &i, 0);
+        assert_eq!(app.state.file_more, FileMore::default());
+        assert!(says(&mut app, &f, &i, "正在计算…") && says(&mut app, &f, &i, "所有者 0"));
+        app.file_inspected("/sdcard/a.zip", Some("nobody".into()), None, None);
+        assert_eq!(app.state.file_more, FileMore::default(), "what is found of another entry is not this one's");
+        app.file_inspected("/sdcard/DCIM", Some("root".into()), None, Some("u:object_r:media_rw_data_file:s0".into()));
+        app.folder_measured("/sdcard/DCIM", Some(3 << 20));
+        for said in ["所有者 root", "用户组 0", "u:object_r:media_rw_data_file:s0", "3145728 字节"] {
+            assert!(says(&mut app, &f, &i, said), "{said}");
+        }
+        app.folder_measured("/sdcard/DCIM", None);
+        assert!(!says(&mut app, &f, &i, "3145728 字节"));
+        assert!(!app.frame(&f, &i).hits.iter().any(|h| h.action == Action::SumEntry), "a folder has no checksums");
+        app.key(Key::Back, 0);
+        app.folder_measured("/sdcard/DCIM", Some(1));
+        assert_eq!(app.screen(), Screen::Files, "told once the page is gone, nothing comes of it");
+    }
+
+    #[test]
+    fn a_files_checksums_are_worked_out_once_asked_for() {
         let (f, i) = (fonts(), info());
         let mut app = in_sdcard(&f, &i);
         hold_entry(&mut app, &f, &i, 1);
-        assert_eq!(tap(&mut app, &f, &i, Action::EditEntry), vec![Effect::OpenText("/sdcard/a.zip".into())]);
-        for kind in [folder(2), FileKind::Link { target: "a.zip".into(), folder: false }, FileKind::Special] {
-            app.state.file = Some(entry("other", kind));
-            app.refresh();
-            assert!(!app.frame(&f, &i).hits.iter().any(|h| h.action == Action::EditEntry), "{:?}", app.state.file);
-        }
+        assert_eq!(tap(&mut app, &f, &i, Action::SumEntry), vec![Effect::SumFile("/sdcard/a.zip".into())]);
+        assert!(tap(&mut app, &f, &i, Action::SumEntry).is_empty(), "once is enough");
+        app.file_summed("/sdcard/a.zip", Ok(FileSums::Working(0.42)), 0);
+        assert!(says(&mut app, &f, &i, "已完成 42%"));
+        let known = FileSums::Known { md5: "900150983cd24fb0d6963f7d28e17f72".into(), sha256: "ba7816bf8f01cfea".into() };
+        app.file_summed("/sdcard/a.zip", Ok(known.clone()), 0);
+        assert!(says(&mut app, &f, &i, "900150983cd24fb0d6963f7d28e17f72") && says(&mut app, &f, &i, "ba7816bf8f01cfea"));
+        assert!(!app.frame(&f, &i).hits.iter().any(|h| h.action == Action::SumEntry), "known, they need no working out");
+        // Listed the same again they stand; changed, they are another's.
+        app.set_files("/sdcard".into(), Ok(vec![entry("a.zip", FileKind::File)]), LISTED);
+        assert_eq!(app.state.file_more.sums, known);
+        app.set_files("/sdcard".into(), Ok(vec![FileRow { size: 9, ..entry("a.zip", FileKind::File) }]), LISTED);
+        assert_eq!(app.state.file_more.sums, FileSums::Unasked);
+        tap(&mut app, &f, &i, Action::SumEntry);
+        app.file_summed("/sdcard/a.zip", Err("Input/output error".into()), 0);
+        assert_eq!(app.state.file_more.sums, FileSums::Unasked, "to be asked for again");
+        assert!(toast(&app).is_some_and(|said| said.contains("Input/output error")));
+    }
+
+    #[test]
+    fn a_link_to_a_text_file_opens_to_edit() {
+        let (f, i) = (fonts(), info());
+        let mut app = in_sdcard(&f, &i);
+        let link = FileKind::Link { target: "/system/etc/hosts.txt".into(), folder: false };
+        app.set_files("/sdcard".into(), Ok(vec![entry("hosts.txt", link)]), LISTED);
+        assert_eq!(tap(&mut app, &f, &i, Action::OpenEntry(0)), vec![Effect::OpenText("/sdcard/hosts.txt".into())]);
     }
 
     #[test]

@@ -5,7 +5,7 @@
 //! a time zone by its name in the tz database, a part or a place by its
 //! name, so a later version that lists them otherwise reads them the same.
 
-use crate::app::{Place, State, SystemZone, SCREEN_OFF, TIME_ZONES};
+use crate::app::{Order, Place, SortBy, State, SystemZone, SCREEN_OFF, TIME_ZONES};
 use crate::editor;
 use crate::Lang;
 use anyhow::{Context, Result};
@@ -24,6 +24,9 @@ const USB_DRIVE: &str = "usb_drive";
 /// in the order of the page.
 const LOGS: [&str; 4] = ["recovery", "kernel", "system", "last_start"];
 const LOG_PLACES: [&str; 2] = ["temporary", "storage"];
+
+/// What folders list their entries by, by name.
+const ORDERS: [(&str, SortBy); 4] = [("name", SortBy::Name), ("modified", SortBy::Modified), ("size", SortBy::Size), ("type", SortBy::Kind)];
 
 /// The settings as they are kept. A value missing is the one a recovery
 /// starts with, and one this version does not know is left out.
@@ -56,6 +59,7 @@ pub struct Settings {
     /// The vibration slider's place, from 0 at its left end to 1.
     pub vibration: f32,
     pub editor: Editor,
+    pub files: Files,
     /// A computer connected over USB is offered internal storage.
     pub file_transfer: bool,
     /// A computer connected over USB gets a root shell over adb.
@@ -88,6 +92,18 @@ pub struct Editor {
     pub text: u8,
     /// Lines longer than the page go on under themselves.
     pub wrap: bool,
+}
+
+/// How folders list their entries.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Files {
+    /// What they are listed by: name, modified, size, or type.
+    pub sort: String,
+    /// The last of them first.
+    pub descending: bool,
+    /// The file manager lists hidden entries.
+    pub hidden: bool,
 }
 
 /// What a backup takes and where it goes.
@@ -133,6 +149,12 @@ impl Default for Editor {
     }
 }
 
+impl Default for Files {
+    fn default() -> Self {
+        Settings::default().files
+    }
+}
+
 impl Default for Backup {
     fn default() -> Self {
         Settings::default().backup
@@ -160,6 +182,11 @@ impl Settings {
             vibrate: state.vibrate,
             vibration: state.vibration,
             editor: Editor { text: state.edit_text, wrap: state.edit_wrap },
+            files: Files {
+                sort: ORDERS.iter().find(|(_, by)| *by == state.order.by).expect("every order has a name").0.to_string(),
+                descending: state.order.down,
+                hidden: state.show_hidden,
+            },
             file_transfer: state.file_transfer,
             adb: state.adb,
             wlan: state.wlan_on,
@@ -228,6 +255,10 @@ impl Settings {
             state.edit_text = self.editor.text;
         }
         state.edit_wrap = self.editor.wrap;
+        if let Some((_, by)) = ORDERS.iter().find(|(name, _)| *name == self.files.sort) {
+            state.order = Order { by: *by, down: self.files.descending };
+        }
+        state.show_hidden = self.files.hidden;
         state.file_transfer = self.file_transfer;
         state.adb = self.adb;
         state.wlan_on = self.wlan;
@@ -381,6 +412,8 @@ mod tests {
             vibration: 0.4,
             edit_text: 11,
             edit_wrap: false,
+            order: Order { by: SortBy::Kind, down: true },
+            show_hidden: false,
             file_transfer: false,
             adb: false,
             wlan_on: true,
@@ -484,6 +517,7 @@ mod tests {
             language: Some("not a locale".into()),
             brightness: 17.5,
             vibration: f32::NAN,
+            files: Files { sort: "colour".into(), ..Files::default() },
             screen_off: 7,
             time_zone: "Mars/Olympus".into(),
             system_time_zone: Some("Mars/Olympus".into()),
@@ -497,6 +531,7 @@ mod tests {
         assert_eq!((state.brightness, state.vibration), (start.brightness, start.vibration));
         assert_eq!((state.screen_off, state.time_zone, state.backup_to, state.logs_to), (start.screen_off, start.time_zone, start.backup_to, start.logs_to));
         assert!(!state.language_chosen);
+        assert_eq!(state.order, start.order);
         assert_eq!(state.system_zone, None, "a zone the recovery carries no rules for");
         assert_eq!(state.backup, [true, false, false, false, false], "a part this version has not is left out");
         assert_eq!(state.logs, [false, true, true, true], "a log this version has not is not one to leave out");

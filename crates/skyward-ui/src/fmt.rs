@@ -760,7 +760,7 @@ pub fn file_line(l: Lang, f: &FileRow, now: i64, zone: &TimeZone) -> String {
         FileKind::Folder { items: Some(n) } => {
             format!("{}{DIVIDER}{}", file_time(f.modified, true, now, zone), texts::files::line::items(l, *n as u64))
         }
-        FileKind::Folder { items: None } => l.pick(texts::common::UNREADABLE).to_string(),
+        FileKind::Folder { items: None } | FileKind::Unreadable => l.pick(texts::common::UNREADABLE).to_string(),
         FileKind::File => format!("{}{DIVIDER}{}", file_time(f.modified, false, now, zone), file_size(f.size)),
         FileKind::Link { target, .. } => texts::files::line::link_to(l, target),
         FileKind::Special => {

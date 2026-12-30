@@ -1134,6 +1134,10 @@ new_folder = "新しいフォルダ"
 new_folder_note = "名前に「/」は使えません。「完了」をタップして作成します。"
 new_file = "新しいファイル"
 new_file_note = "名前に「/」は使えません。「完了」をタップして作成し、開きます。"
+measuring = "計算中…"
+label = "SELinux ラベル"
+checksums = "チェックサムを計算"
+show_hidden = "隠しファイル"
 
 [editor]
 cut = "切り取り"
@@ -1210,6 +1214,12 @@ write = "書き込み"
 execute = "実行"
 special = "特殊"
 sticky = "スティッキー"
+
+[files.sort]
+name = "名前順"
+modified = "更新日時順"
+size = "サイズ順"
+kind = "種類順"
 
 [files.clash]
 title = "名前の重複"

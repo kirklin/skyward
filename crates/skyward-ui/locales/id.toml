@@ -1134,6 +1134,10 @@ new_folder = "Folder baru"
 new_folder_note = "Nama tidak boleh berisi “/”. Ketuk Selesai untuk membuat folder."
 new_file = "File baru"
 new_file_note = "Nama tidak boleh berisi “/”. Ketuk Selesai untuk membuat file dan membukanya."
+measuring = "Menghitung…"
+label = "Label SELinux"
+checksums = "Hitung checksum"
+show_hidden = "File tersembunyi"
 
 [editor]
 cut = "Potong"
@@ -1210,6 +1214,12 @@ write = "Tulis"
 execute = "Eksekusi"
 special = "Khusus"
 sticky = "Sticky"
+
+[files.sort]
+name = "Urutkan menurut nama"
+modified = "Urutkan menurut tanggal"
+size = "Urutkan menurut ukuran"
+kind = "Urutkan menurut jenis"
 
 [files.clash]
 title = "Nama sudah ada"

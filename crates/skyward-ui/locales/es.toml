@@ -1156,6 +1156,10 @@ new_folder = "Nueva carpeta"
 new_folder_note = "Un nombre no puede contener “/”. Toca Listo para crear la carpeta."
 new_file = "Nuevo archivo"
 new_file_note = "Un nombre no puede contener “/”. Toca Listo para crear el archivo y abrirlo."
+measuring = "Calculando…"
+label = "Etiqueta SELinux"
+checksums = "Calcular sumas de verificación"
+show_hidden = "Archivos ocultos"
 
 [editor]
 cut = "Cortar"
@@ -1242,6 +1246,12 @@ write = "Escritura"
 execute = "Ejecución"
 special = "Especiales"
 sticky = "Bit pegajoso"
+
+[files.sort]
+name = "Ordenar por nombre"
+modified = "Ordenar por fecha"
+size = "Ordenar por tamaño"
+kind = "Ordenar por tipo"
 
 [files.clash]
 title = "Nombre en uso"

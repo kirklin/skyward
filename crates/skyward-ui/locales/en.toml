@@ -1324,6 +1324,15 @@ new_file = "New file"
 # Under the field the new file's name is typed in. Made, the file opens
 # in the text editor.
 new_file_note = "A name can't hold “/”. Tap Done to make the file and open it."
+# What a folder holds, on its page, while that is still added up.
+measuring = "Working it out…"
+# The label SELinux knows an entry by.
+label = "SELinux label"
+# Works out a file's MD5 and SHA-256.
+checksums = "Get checksums"
+# In the list a folder's round button opens, ticked while files whose names
+# start with a dot are listed.
+show_hidden = "Hidden files"
 
 # The text editor. What can be done with the text selected, or at the
 # cursor, offered beside it.
@@ -1453,6 +1462,13 @@ write = "Write"
 execute = "Execute"
 special = "Special"
 sticky = "Sticky"
+
+# The orders a folder is listed in, in the list its round button opens.
+[files.sort]
+name = "Sort by name"
+modified = "Sort by date"
+size = "Sort by size"
+kind = "Sort by type"
 
 # The folder an entry goes to already holds its name.
 [files.clash]

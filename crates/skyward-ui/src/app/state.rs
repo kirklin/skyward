@@ -177,8 +177,14 @@ pub struct State {
     /// of the drive.
     pub usb_drive: Option<UsbDrive>,
     pub drive: Folder,
-    /// The entry the file page describes.
+    /// The order folders list their entries in.
+    pub order: Order,
+    /// The file manager lists hidden entries, whose names start with a
+    /// dot, among the others.
+    pub show_hidden: bool,
+    /// The entry the file page describes, and what was looked up of it.
     pub file: Option<FileRow>,
+    pub file_more: FileMore,
     pub fastboot: Fastboot,
     pub erase: Erase,
     pub asked: Asked,
@@ -342,7 +348,10 @@ impl Default for State {
             storage: Folder::new(""),
             usb_drive: None,
             drive: Folder::new(""),
+            order: Order::default(),
+            show_hidden: true,
             file: None,
+            file_more: FileMore::default(),
             fastboot: Fastboot { running: false, link: UsbLink::Unplugged },
             erase: Erase::default(),
             asked: Asked::default(),
@@ -531,13 +540,19 @@ impl State {
 
     /// What the list open under the file manager's round button offers in
     /// the folder shown, from the top: having its entries ticked, where it
-    /// lists any and none is picked already, and making a folder or a file
-    /// in it.
+    /// lists any and none is picked already, making a folder or a file in
+    /// it, the orders its entries can go in, and whether hidden ones show.
     pub fn folder_menu_items(&self) -> Vec<Action> {
         let listed = self.files.entries.as_ref().is_ok_and(|entries| !entries.is_empty());
         let tick = (listed && self.clip.is_none()).then_some(Action::TickEntries);
-        tick.into_iter().chain([Action::NewFolder, Action::NewFile]).collect()
+        let orders = if listed { &Self::ORDERS[..] } else { &[] };
+        tick.into_iter().chain([Action::NewFolder, Action::NewFile]).chain(orders.iter().copied()).chain([Action::ToggleHidden]).collect()
     }
+
+    /// The orders the list open under a folder's round button offers, the
+    /// only choices it has where a file to install is chosen.
+    pub const ORDERS: [Action; 4] =
+        [Action::Sort(SortBy::Name), Action::Sort(SortBy::Modified), Action::Sort(SortBy::Size), Action::Sort(SortBy::Kind)];
 
     /// What the list open under the editor's round button offers, from
     /// the top: going to a line, selecting all the text, and putting in what

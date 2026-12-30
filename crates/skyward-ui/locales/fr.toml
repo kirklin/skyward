@@ -1156,6 +1156,10 @@ new_folder = "Nouveau dossier"
 new_folder_note = "Un nom ne peut pas contenir «\u00A0/\u00A0». Appuyez sur «\u00A0Terminé\u00A0» pour créer le dossier."
 new_file = "Nouveau fichier"
 new_file_note = "Un nom ne peut pas contenir « / ». Appuyez sur « Terminé » pour créer le fichier et l’ouvrir."
+measuring = "Calcul en cours…"
+label = "Étiquette SELinux"
+checksums = "Calculer les sommes de contrôle"
+show_hidden = "Fichiers masqués"
 
 [editor]
 cut = "Couper"
@@ -1242,6 +1246,12 @@ write = "Écriture"
 execute = "Exécution"
 special = "Spécial"
 sticky = "Bit collant"
+
+[files.sort]
+name = "Trier par nom"
+modified = "Trier par date"
+size = "Trier par taille"
+kind = "Trier par type"
 
 [files.clash]
 title = "Nom déjà pris"

@@ -313,6 +313,12 @@ pub(super) fn folder(items: usize) -> FileKind {
     FileKind::Folder { items: Some(items) }
 }
 
+/// What the list under a folder's round button offers after `first`: the
+/// orders, and whether hidden entries show.
+pub(super) fn folder_choices(first: &[Action]) -> Vec<Action> {
+    first.iter().copied().chain(State::ORDERS).chain([Action::ToggleHidden]).collect()
+}
+
 /// The file manager in /sdcard, listing a folder and a file.
 pub(super) fn in_sdcard(f: &Fonts, i: &DeviceInfo) -> App {
     let mut app = App::new(Screen::Advanced, W, H, PPD);

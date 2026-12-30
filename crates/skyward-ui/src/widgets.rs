@@ -1698,15 +1698,25 @@ fn title_pitch(t: &Theme) -> f32 {
     t.m.row_title_px * t.m.sub_pitch / t.m.sub_px
 }
 
-/// A title, caption or value on the lines it takes in `max_w`. One with a
-/// word wider than that, as a file's name is, stays on one line, which
-/// ends where its room does.
+/// A caption or value on the lines it takes in `max_w`. One with a word
+/// wider than that stays on one line, which ends where its room does.
 fn fitted(c: &Canvas, face: &Face, text: &str, px: f32, max_w: f32) -> Vec<String> {
     let fits = |text: &str| c.text_width(face, text, px) <= max_w;
     if fits(text) || !text.split(|ch: char| !in_word(ch)).all(fits) {
         return vec![text.to_string()];
     }
     wrap(c, face, text, px, max_w)
+}
+
+/// A row's title on the lines it takes in `max_w`. One with a word wider
+/// than that is a name, and set as the file manager sets a file's, so that
+/// two that start alike are told apart by how they end.
+fn titled(c: &Canvas, face: &Face, text: &str, px: f32, max_w: f32) -> Vec<String> {
+    if text.split(|ch: char| !in_word(ch)).all(|word| c.text_width(face, word, px) <= max_w) {
+        fitted(c, face, text, px, max_w)
+    } else {
+        crate::files::name_lines(face, px, text, max_w)
+    }
 }
 
 fn layout(c: &Canvas, t: &Theme, f: &Fonts, r: &Row) -> Layout {
@@ -1762,7 +1772,7 @@ fn layout(c: &Canvas, t: &Theme, f: &Fonts, r: &Row) -> Layout {
         _ => (Vec::new(), 0.0, None),
     };
     let text_max = card_w - text_x - (end + value_w);
-    let title_lines = if one_line { vec![r.title.to_string()] } else { fitted(c, &f.heading, r.title, m.row_title_px, text_max) };
+    let title_lines = if one_line { vec![r.title.to_string()] } else { titled(c, &f.heading, r.title, m.row_title_px, text_max) };
     let sub_lines = r.sub.map(|s| wrap(c, &f.body, s, m.sub_px, text_max)).unwrap_or_default();
     let mut lay = Layout { text_x, text_max, title_lines, value_lines, value_w, value_max, sub_lines, h: 0.0 };
     lay.h = if lay.title_lines.len() == 1 && lay.sub_lines.is_empty() {
@@ -2322,24 +2332,36 @@ pub fn progress_bar(c: &mut Canvas, t: &Theme, x: f32, y: f32, w: f32, value: f3
     c.fill_round_rect(x, y, (w * value.clamp(0.0, 1.0)).max(h), h, h / 2.0, t.pal.accent);
 }
 
-/// A card for a long job: what is under way, a line on where it stands,
-/// and a bar when the share done is known. Returns the card's bottom.
+/// A card for a long job: what is under way, on two lines where one does
+/// not hold it and with its middle left out where two do not, where it
+/// stands, and a bar when the share done is known. Returns the card's
+/// bottom.
 pub fn progress_card(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, title: &str, detail: &str, done: Option<f32>) -> f32 {
     let m = &t.m;
     let (card_x, right) = (m.margin, m.w as f32 - m.margin);
     let x = card_x + m.inner;
     let width = right - m.inner - x;
     let (ink_top, _) = f.heading.ink(m.row_title_px);
-    let title_base = top + m.dp(23.5) - ink_top;
-    let detail_base = title_base + m.dp(20.2);
-    let bar_top = detail_base + m.dp(18.0);
+    let titles = crate::files::name_lines(&f.heading, m.row_title_px, title, width);
+    let details = wrap(c, &f.body, detail, m.sub_px, width);
+    let below = |lines: &[String], pitch: f32| pitch * lines.len().saturating_sub(1) as f32;
+    let (title_pitch, title_base) = (m.dp(22.0), top + m.dp(23.5) - ink_top);
+    let detail_base = title_base + below(&titles, title_pitch) + m.dp(20.2);
+    // With nothing to say of where it stands, the bar comes up in its
+    // place.
+    let last = if detail.is_empty() { title_base + below(&titles, title_pitch) } else { detail_base + below(&details, m.sub_pitch) };
+    let bar_top = last + m.dp(18.0);
     let bottom = match done {
         Some(_) => bar_top + m.dp(6.0) + m.dp(22.0),
-        None => detail_base + m.dp(24.0),
+        None => last + m.dp(24.0),
     };
     c.fill_round_rect(card_x, top, right - card_x, bottom - top, m.card_radius, t.pal.card);
-    c.text(&f.heading, title, x, title_base, m.row_title_px, t.pal.text, Some(width));
-    c.text(&f.body, detail, x, detail_base, m.sub_px, t.pal.subtitle, Some(width));
+    for (k, line) in titles.iter().enumerate() {
+        c.text(&f.heading, line, x, title_base + title_pitch * k as f32, m.row_title_px, t.pal.text, None);
+    }
+    for (k, line) in details.iter().enumerate() {
+        c.text(&f.body, line, x, detail_base + m.sub_pitch * k as f32, m.sub_px, t.pal.subtitle, None);
+    }
     if let Some(v) = done {
         progress_bar(c, t, x, bar_top, width, v);
     }
@@ -3829,7 +3851,7 @@ mod tests {
     }
 
     #[test]
-    fn a_title_too_long_for_its_row_goes_onto_more_lines_and_a_name_stays_on_one() {
+    fn a_title_too_long_for_its_row_goes_onto_more_lines_and_a_name_keeps_its_end() {
         let t = Theme::light(1200, 2608, 3.0);
         let f = crate::font::bundled();
         let c = Canvas::new(1, 1);
@@ -3843,13 +3865,36 @@ mod tests {
         assert!(long.h > t.m.row_h, "the row grows with its lines");
         let under = layout(&c, &t, &f, &Row::new(title).subtitle("Vom Telefon"));
         assert!(under.h > long.h, "and has the line under the title below them");
-        // A file's name is one word, and ends where the row does.
+        // A file's name is one word: it takes two lines, the middle left
+        // out, so that how it ends shows too.
         let name = "OTA_ishtar_OS3.0.305.0.WMACNXM_20260412_full_package_signed_for_recovery_install.zip";
         let file = layout(&c, &t, &f, &Row::new(name));
-        assert_eq!((file.title_lines.as_slice(), file.h), ([name.to_string()].as_slice(), t.m.row_h));
+        assert_eq!(file.title_lines.len(), 2, "{:?}", file.title_lines);
+        assert!(name.starts_with(&file.title_lines[0]) && file.title_lines[1].ends_with("_install.zip"), "{:?}", file.title_lines);
+        assert!(file.title_lines.iter().all(|line| width(line) <= file.text_max) && file.h > t.m.row_h);
         // A network's name stays beside its fan, whatever it is called.
         let network = layout(&c, &t, &f, &Row::new("The network of the house at the end of the long road").fan(2).trail(Trail::Network { locked: true }));
         assert_eq!(network.title_lines.len(), 1);
+    }
+
+    #[test]
+    fn a_job_s_card_grows_with_what_it_says_and_closes_up_without_it() {
+        let t = Theme::light(1200, 2608, 3.0);
+        let f = crate::font::bundled();
+        let card = |title: &str, detail: &str, done: Option<f32>| {
+            let mut c = Canvas::filled(1200, 2608, t.pal.bg);
+            progress_card(&mut c, &t, &f, 300.0, title, detail, done)
+        };
+        let one = card("Copying", "2.93 GB of 7.01 GB", Some(0.4));
+        let long = "Empties the data partition, apps, accounts, settings and internal storage included, and formats the metadata partition";
+        let lines = wrap(&Canvas::new(1, 1), &f.body, long, t.m.sub_px, 1200.0 - (t.m.margin + t.m.inner) * 2.0).len();
+        assert!(lines > 1);
+        assert!((card("Copying", long, Some(0.4)) - one - t.m.sub_pitch * (lines - 1) as f32).abs() < 0.01, "a line more for each it takes");
+        let name = "OTA_ishtar_OS3.0.305.0.WMACNXM_20260412_full_package_signed_for_recovery_install.zip";
+        assert!(card(name, "2.93 GB of 7.01 GB", Some(0.4)) > one, "a long name takes two lines");
+        assert_eq!(card(name, "", None), card(&name.repeat(3), "", None), "and never more");
+        assert!(card("Waiting for network", "", Some(0.0)) < one, "no empty line where there is nothing to say");
+        assert!(card("Waiting for network", "", None) < card("Wiping", "All data", None));
     }
 
     #[test]

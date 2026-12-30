@@ -1,8 +1,8 @@
 use crate::app::{
     Action, BarButton, BackupAt, BackupEnd, BackupField, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
-    FileOp, FileTask, Fold, Folder, Frame, FsAction, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, Keep, Keys, LeftOut, LeftOutWhy, Log,
+    FileOp, FileSums, FileTask, Fold, Folder, FolderSize, Frame, FsAction, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, Keep, Keys, LeftOut, LeftOutWhy, Log,
     Menu, Missing, Part, Pick, Place, Region, Rows,
-    Screen, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, Target, TextChoice, UsbDrive, UsbLink, Wipe,
+    Screen, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, SortBy, Source, State, Switch, SystemsWork, Target, TextChoice, UsbDrive, UsbLink, Wipe,
     ADDABLE, BACKUP_PARTS, DATA_PART, DATA_PARTITION, DOWNLOADS, FASTBOOT_CHOICES, LOGS, MEDIA_PART, SCREEN_OFF, TARGETS, TIME_ZONES, UTC, WIPES, installs, listed, slider_place, starting,
 };
 use crate::canvas::Canvas;
@@ -19,7 +19,7 @@ use crate::term::{self, Term};
 use crate::texts;
 use crate::theme::Theme;
 use crate::icons::{self, Icon};
-use crate::widgets::{self, Caption, Choice, Detail, DockButton, Fact, Outline, Row, Spec, SystemCard, SystemMark, Tone, Trail};
+use crate::widgets::{self, Caption, Choice, Mark, Detail, DockButton, Fact, Outline, Row, Spec, SystemCard, SystemMark, Tone, Trail};
 use skyward_info::{DeviceInfo, VERSION};
 use skyward_install::{Outcome, Place as FlashPlace, Reflash, Refusal, Stage};
 use skyward_net::download::Progress;
@@ -3166,7 +3166,7 @@ pub fn files(cx: &Ctx) -> Frame {
     if s.files.entries.is_ok() {
         buttons.push(BarButton::new(widgets::Glyph::More, Action::OpenFolderMenu));
     }
-    let menu = s.folder_menu.then(|| folder_menu(t, f, s));
+    let menu = s.folder_menu.then(|| folder_menu(t, f, s, 1, &s.folder_menu_items()));
     Frame { dock, buttons, menu, ..listing(cx, &s.files, root, None, none, Action::OpenEntry, l.pick(texts::page::FILES).into()) }
 }
 
@@ -3185,7 +3185,13 @@ pub fn choose(cx: &Ctx, place: Place) -> Frame {
         _ => None,
     };
     let empty = l.pick(texts::choose::NONE);
-    listing(cx, s.folder(Screen::Choose(place)), place_name(l, place), absent, empty, Action::ChooseEntry, l.pick(texts::choose::TITLE).into())
+    let folder = s.folder(Screen::Choose(place));
+    // The order the files go in is chosen from the list under the round
+    // button, where there are any to put in one.
+    let listed = absent.is_none() && folder.entries.as_ref().is_ok_and(|entries| !entries.is_empty());
+    let buttons = listed.then(|| BarButton::new(widgets::Glyph::More, Action::OpenFolderMenu)).into_iter().collect();
+    let menu = (listed && s.folder_menu).then(|| folder_menu(cx.t, cx.f, s, 0, &State::ORDERS));
+    Frame { buttons, menu, ..listing(cx, folder, place_name(l, place), absent, empty, Action::ChooseEntry, l.pick(texts::choose::TITLE).into()) }
 }
 
 /// A folder laid out as the stock file manager lays one out: the path as
@@ -3261,9 +3267,28 @@ pub fn file_info(cx: &Ctx) -> Frame {
         FileKind::Folder { items: Some(n) } => facts.push((holds, texts::files::line::items(l, *n as u64))),
         FileKind::Folder { items: None } => facts.push((holds, l.pick(texts::common::UNREADABLE).to_string())),
         FileKind::File | FileKind::Special => facts.push((l.pick(texts::common::SIZE), texts::files::size(l, e.size, fmt::file_size(e.size)))),
+        FileKind::Unreadable => facts.push((l.pick(texts::common::SIZE), l.pick(texts::common::UNREADABLE).to_string())),
     }
-    facts.push((l.pick(texts::files::MODIFIED), fmt::datetime(l, e.modified, s.zone())));
-    facts.push((l.pick(texts::files::PERMISSIONS), texts::files::owned_by(l, fmt::mode(e.mode), e.uid, e.gid)));
+    let more = &s.file_more;
+    if folder {
+        let size = match more.size {
+            FolderSize::Measuring => l.pick(texts::files::MEASURING).to_string(),
+            FolderSize::Known(bytes) => texts::files::size(l, bytes, fmt::file_size(bytes)),
+            FolderSize::Unreadable => l.pick(texts::common::UNREADABLE).to_string(),
+        };
+        facts.push((l.pick(texts::common::SIZE), size));
+    }
+    if e.kind != FileKind::Unreadable {
+        facts.push((l.pick(texts::files::MODIFIED), fmt::datetime(l, e.modified, s.zone())));
+        let named = |name: &Option<String>, id: u32| name.clone().unwrap_or_else(|| id.to_string());
+        facts.push((l.pick(texts::files::PERMISSIONS), texts::files::owned_by(l, fmt::mode(e.mode), named(&more.owner, e.uid), named(&more.group, e.gid))));
+    }
+    if let Some(label) = &more.label {
+        facts.push((l.pick(texts::files::LABEL), label.clone()));
+    }
+    if let FileSums::Known { md5, sha256 } = &more.sums {
+        facts.extend([("MD5", md5.clone()), ("SHA-256", sha256.clone())]);
+    }
     let y = widgets::info_card(&mut c, t, f, top, &facts);
     let mut rows = Vec::new();
     let mut acts = Vec::new();
@@ -3274,7 +3299,8 @@ pub fn file_info(cx: &Ctx) -> Frame {
         rows.push(Row::new(l.pick(if image { texts::files::FLASH } else { texts::page::INSTALL })));
         acts.push(Action::InstallEntry);
     }
-    if e.kind == FileKind::File {
+    // Through a link, the file it leads to is edited.
+    if matches!(e.kind, FileKind::File | FileKind::Link { folder: false, .. }) && files::may_be_text(&e.name) {
         rows.push(Row::new(l.pick(texts::files::EDIT)));
         acts.push(Action::EditEntry);
     }
@@ -3282,9 +3308,25 @@ pub fn file_info(cx: &Ctx) -> Frame {
     acts.extend([Action::PickEntry(FileOp::Copy), Action::PickEntry(FileOp::Move), Action::RenameEntry]);
     // A link's own permissions mean nothing; its target is changed where
     // it is.
-    if !matches!(e.kind, FileKind::Link { .. }) {
+    if !matches!(e.kind, FileKind::Link { .. } | FileKind::Unreadable) {
         rows.push(Row::new(l.pick(texts::files::CHANGE_PERMISSIONS)));
         acts.push(Action::OpenPermissions);
+    }
+    // Once worked out, the checksums stand on the card above.
+    let share;
+    if e.kind == FileKind::File {
+        let row = Row::new(l.pick(texts::files::CHECKSUMS));
+        match more.sums {
+            FileSums::Unasked => rows.push(row),
+            FileSums::Working(read) => {
+                share = texts::common::share_done(l, percent(read));
+                rows.push(row.trail(Trail::Text(&share)));
+            }
+            FileSums::Known { .. } => {}
+        }
+        if !matches!(more.sums, FileSums::Known { .. }) {
+            acts.push(Action::SumEntry);
+        }
     }
     rows.push(Row::new(l.pick(texts::files::DELETE)).tint(t.pal.danger).trail(Trail::None));
     acts.push(Action::AskDelete);
@@ -3364,24 +3406,36 @@ pub fn new_file(cx: &Ctx) -> Frame {
     name_page(cx, texts::files::NEW_FILE, texts::files::NEW_FILE_NOTE)
 }
 
-/// The list open under the file manager's second round button: what can
-/// be done in the folder shown, the choice a finger holds darkened.
-pub fn folder_menu(t: &Theme, f: &Fonts, s: &State) -> Menu {
+/// The list open under a folder's round button at `place` of the bar: the
+/// `items` of what can be done in the folder shown, the order its entries
+/// are in marked with the way it goes, and the choice a finger holds
+/// darkened.
+fn folder_menu(t: &Theme, f: &Fonts, s: &State, place: usize, items: &[Action]) -> Menu {
     let l = s.lang;
-    let items = s.folder_menu_items();
-    let names: Vec<&str> = items
-        .iter()
-        .map(|item| match item {
+    let choice = |(i, item): (usize, &Action)| {
+        let choice = Choice::new(match item {
             Action::TickEntries => l.pick(texts::files::TICK),
             Action::NewFolder => l.pick(texts::files::NEW_FOLDER),
             Action::NewFile => l.pick(texts::files::NEW_FILE),
+            Action::Sort(SortBy::Name) => l.pick(texts::files::sort::NAME),
+            Action::Sort(SortBy::Modified) => l.pick(texts::files::sort::MODIFIED),
+            Action::Sort(SortBy::Size) => l.pick(texts::files::sort::SIZE),
+            Action::Sort(SortBy::Kind) => l.pick(texts::files::sort::KIND),
+            Action::ToggleHidden => l.pick(texts::files::SHOW_HIDDEN),
             other => unreachable!("{other:?} is not in the folder's list"),
-        })
-        .collect();
+        });
+        let choice = match item {
+            Action::Sort(by) if *by == s.order.by => choice.mark(if s.order.down { Mark::Down } else { Mark::Up }),
+            Action::ToggleHidden if s.show_hidden => choice.mark(Mark::Tick),
+            _ => choice,
+        };
+        let another = i > 0 && matches!(item, Action::Sort(SortBy::Name) | Action::ToggleHidden);
+        if another { choice.apart() } else { choice }
+    };
+    let choices: Vec<Choice> = items.iter().enumerate().map(choice).collect();
     let held = items.iter().position(|item| s.held.contains(item));
-    let choices: Vec<Choice> = names.into_iter().map(Choice::new).collect();
-    let (canvas, at, rects) = widgets::button_menu(t, f, 1, &choices, held);
-    Menu { canvas, at, hits: hits(&rects, &items) }
+    let (canvas, at, rects) = widgets::button_menu(t, f, place, &choices, held);
+    Menu { canvas, at, hits: hits(&rects, items) }
 }
 
 /// The folder entries go to already holds the names of some: which, and

@@ -1145,6 +1145,10 @@ new_folder = "Neuer Ordner"
 new_folder_note = "Ein Name darf kein „/“ enthalten. Tippe zum Erstellen auf „Fertig“."
 new_file = "Neue Datei"
 new_file_note = "Ein Name darf kein „/“ enthalten. Tippe zum Erstellen und Öffnen auf „Fertig“."
+measuring = "Wird berechnet …"
+label = "SELinux-Label"
+checksums = "Prüfsummen berechnen"
+show_hidden = "Versteckte Dateien"
 
 [editor]
 cut = "Ausschneiden"
@@ -1226,6 +1230,12 @@ write = "Schreiben"
 execute = "Ausführen"
 special = "Spezial"
 sticky = "Sticky"
+
+[files.sort]
+name = "Nach Name"
+modified = "Nach Datum"
+size = "Nach Größe"
+kind = "Nach Typ"
 
 [files.clash]
 title = "Name vergeben"

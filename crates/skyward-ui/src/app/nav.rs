@@ -134,6 +134,9 @@ impl App {
             Screen::Restore => fx.push(self.find_backups()),
             s @ (Screen::Wipe | Screen::FactoryReset) if left != Screen::FactoryReset => fx.extend(self.arrive_at(s)),
             Screen::Filesystem | Screen::Filesystems if left == Screen::PartWork => fx.push(Effect::ReadFilesystems),
+            // What was typed at the shell, or an install script did, may
+            // have changed the folder.
+            s @ (Screen::Files | Screen::Choose(_)) if matches!(left, Screen::Terminal | Screen::Installing) => fx.extend(self.arrive_at(s)),
             _ => {}
         }
         fx
@@ -180,6 +183,11 @@ impl App {
                 self.state.folder_menu = false;
             }
             Screen::Choose(place) => {
+                if climb && self.state.folder_menu {
+                    self.close_menu();
+                    return false;
+                }
+                self.state.folder_menu = false;
                 if climb && let Some(up) = self.state.folder(Screen::Choose(place)).up() {
                     fx.push(Effect::ReadPlace(place, up));
                     return false;

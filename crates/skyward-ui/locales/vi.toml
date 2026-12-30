@@ -1145,6 +1145,10 @@ new_folder = "Thư mục mới"
 new_folder_note = "Tên không được chứa “/”. Nhấn Xong để tạo thư mục."
 new_file = "Tệp mới"
 new_file_note = "Tên không được chứa “/”. Nhấn Xong để tạo tệp và mở tệp."
+measuring = "Đang tính…"
+label = "Nhãn SELinux"
+checksums = "Tính mã kiểm tra"
+show_hidden = "Tệp ẩn"
 
 [editor]
 cut = "Cắt"
@@ -1226,6 +1230,12 @@ write = "Ghi"
 execute = "Thực thi"
 special = "Đặc biệt"
 sticky = "Bit dính"
+
+[files.sort]
+name = "Xếp theo tên"
+modified = "Xếp theo ngày"
+size = "Xếp theo kích thước"
+kind = "Xếp theo loại"
 
 [files.clash]
 title = "Tên đã tồn tại"

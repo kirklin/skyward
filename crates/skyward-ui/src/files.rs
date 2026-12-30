@@ -1,6 +1,7 @@
 use crate::app::{Action, FileKind, FileRow, Hit, Pinned, Rows};
 use crate::canvas::Canvas;
 use crate::color::{mix, Rgba};
+use crate::editor::Written;
 use crate::fmt;
 use crate::font::{Face, Fonts};
 use crate::geom::Rect;
@@ -138,11 +139,35 @@ const TYPES: [(FileType, &[&str]); 12] = [
     (FileType::Pdf, &["pdf"]),
 ];
 
-/// What the file called `name` holds, by its extension in any case.
+/// The extensions of files that are text among types that are not: a
+/// drawing, a table, a letter, and TypeScript, which video shares its own
+/// with.
+const WRITTEN: [&str; 4] = ["svg", "csv", "rtf", "ts"];
+
+/// A file's extension, in lower case; none is empty.
+fn extension(name: &str) -> String {
+    Path::new(name).extension().map(|ext| ext.to_string_lossy().to_ascii_lowercase()).unwrap_or_default()
+}
+
+/// What the file called `name` holds, by its extension in any case, and
+/// otherwise by what the editor knows of its name: a program's source, or a
+/// list of a system's that goes without an extension.
 pub fn file_type(name: &str) -> FileType {
-    let Some(ext) = Path::new(name).extension() else { return FileType::Other };
-    let ext = ext.to_string_lossy().to_ascii_lowercase();
-    TYPES.iter().find(|(_, exts)| exts.contains(&ext.as_str())).map_or(FileType::Other, |&(kind, _)| kind)
+    let ext = extension(name);
+    match TYPES.iter().find(|(_, exts)| exts.contains(&ext.as_str())) {
+        Some(&(kind, _)) => kind,
+        None => match crate::editor::written_in(name) {
+            Some(Written::Code) => FileType::Code,
+            Some(Written::Text) => FileType::Text,
+            None => FileType::Other,
+        },
+    }
+}
+
+/// Whether the file called `name` may hold text to edit: one whose name
+/// does not tell what it holds may.
+pub fn may_be_text(name: &str) -> bool {
+    matches!(file_type(name), FileType::Text | FileType::Code | FileType::Other) || WRITTEN.contains(&extension(name).as_str())
 }
 
 /// The colour of a type's sheet, as the stock list shows it on screen.
@@ -254,7 +279,7 @@ pub fn row(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, e: &FileRow, now: i64,
         folder_icon(c, ix, iy, size);
     } else {
         let kind = match e.kind {
-            FileKind::Special => FileType::Other,
+            FileKind::Special | FileKind::Unreadable => FileType::Other,
             _ => file_type(&e.name),
         };
         file_icon(c, f, ix, iy, size, p.page, kind);
@@ -541,6 +566,15 @@ mod tests {
             ("recovery.log", FileType::Text),
             ("build.prop", FileType::Code),
             ("init.rc", FileType::Code),
+            ("Main.java", FileType::Code),
+            ("MainActivity.SMALI", FileType::Code),
+            ("build.prop.bak", FileType::Code),
+            ("updater-script", FileType::Code),
+            ("prop.default", FileType::Code),
+            (".bashrc", FileType::Code),
+            ("fstab.qcom", FileType::Text),
+            ("last_kmsg", FileType::Text),
+            ("clip.ts", FileType::Video),
             ("report.docx", FileType::Document),
             ("budget.csv", FileType::Spreadsheet),
             ("slides.pptx", FileType::Presentation),
@@ -549,7 +583,7 @@ mod tests {
         for (name, kind) in typed {
             assert_eq!(file_type(name), kind, "{name}");
         }
-        for name in ["boot.img.lz4.000", ".bashrc", "toybox", "notes."] {
+        for name in ["boot.img.lz4.000", "boot.img.bak", "toybox", "notes."] {
             assert_eq!(file_type(name), FileType::Other, "{name}");
         }
     }

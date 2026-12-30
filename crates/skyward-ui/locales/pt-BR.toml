@@ -1156,6 +1156,10 @@ new_folder = "Nova pasta"
 new_folder_note = "O nome não pode conter “/”. Toque em “Concluir” para criar a pasta."
 new_file = "Novo arquivo"
 new_file_note = "O nome não pode conter “/”. Toque em “Concluir” para criar o arquivo e abri-lo."
+measuring = "Calculando…"
+label = "Rótulo SELinux"
+checksums = "Calcular somas de verificação"
+show_hidden = "Arquivos ocultos"
 
 [editor]
 cut = "Recortar"
@@ -1242,6 +1246,12 @@ write = "Gravação"
 execute = "Execução"
 special = "Especiais"
 sticky = "Sticky"
+
+[files.sort]
+name = "Ordenar por nome"
+modified = "Ordenar por data"
+size = "Ordenar por tamanho"
+kind = "Ordenar por tipo"
 
 [files.clash]
 title = "Nome já existe"

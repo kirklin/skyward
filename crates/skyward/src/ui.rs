@@ -3,6 +3,7 @@ use crate::decrypt::{self, Decryptor};
 use crate::filework;
 use crate::haptics::Haptics;
 use crate::relabel;
+use crate::inspect;
 use crate::input::{monotonic_ms, Event, Inputs};
 use crate::merge;
 use crate::partwork;
@@ -38,7 +39,7 @@ use skyward_sys::uevent;
 use skyward_systems::Who;
 use skyward_ui::app::{
     App, Asked, BackupAt, BackupEnd, BackupEntry, BackupRefusal, ClashChoice, Data, DownloadEnd, Effect, EraseStop, FileKind, FileOp,
-    FileRow, FileTask, FolderRefused, FsAction, FsRow, HapticScene, Have, Held, ItemEnd, ItemState, JobEnd, Keep, Keys, LeftOut, LeftOutWhy, Log, LogSources,
+    FileRow, FileSums, FileTask, FolderRefused, FsAction, FsRow, HapticScene, Have, Held, ItemEnd, ItemState, JobEnd, Keep, Keys, LeftOut, LeftOutWhy, Log, LogSources,
     Missing, MountFailure, NotUnlocked, Part, PartKind, PartStop, Place, RenameRefused, Screen, Shot, SkywardEnd, SkywardStage, Target,
     Touch, UsbDrive, UsbLink, Wipe, DATA_OPENING, DATA_PARTITION, DOWNLOADS, INSTALL_UNFINISHED, USB_DRIVE,
 };
@@ -1075,36 +1076,40 @@ fn show_closed(app: &mut App, closed: &[Closed], now: u64) -> Result<()> {
     Ok(())
 }
 
-/// What the file manager lists for a folder: its entries, folders and
-/// links to folders first, then by name ignoring case, each folder with how
-/// many entries it holds. An entry gone by the time it is looked at, as
-/// processes in /proc go, is left out.
+/// What the file manager lists for a folder: its entries, each folder with
+/// how many entries it holds. An entry gone by the time it is looked at, as
+/// processes in /proc go, is left out; one that cannot be looked at is
+/// listed as that, and a link that cannot be followed as leading to no
+/// folder.
 fn read_folder(path: &Path) -> Result<Vec<FileRow>> {
     let gone = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
     let mut rows = Vec::new();
     for entry in fs::read_dir(path).with_context(|| format!("read {}", path.display()))? {
-        let full = entry.with_context(|| format!("read {}", path.display()))?.path();
+        let entry = entry.with_context(|| format!("read {}", path.display()))?;
+        let (full, name) = (entry.path(), entry.file_name().to_string_lossy().into_owned());
         let meta = match fs::symlink_metadata(&full) {
             Ok(meta) => meta,
             Err(e) if gone(&e) => continue,
-            Err(e) => return Err(e).with_context(|| format!("stat {}", full.display())),
+            Err(_) => {
+                rows.push(FileRow { name, kind: FileKind::Unreadable, size: 0, modified: 0, mode: 0, uid: 0, gid: 0 });
+                continue;
+            }
         };
         let kind = if meta.file_type().is_symlink() {
-            let target = fs::read_link(&full).with_context(|| format!("read the link {}", full.display()))?;
-            // A link to nothing leads to no folder.
-            let folder = match fs::metadata(&full) {
-                Ok(to) => to.is_dir(),
-                Err(e) if gone(&e) => false,
-                Err(e) => return Err(e).with_context(|| format!("follow {}", full.display())),
-            };
-            FileKind::Link { target: target.to_string_lossy().into_owned(), folder }
+            match fs::read_link(&full) {
+                Ok(target) => {
+                    let folder = fs::metadata(&full).is_ok_and(|to| to.is_dir());
+                    FileKind::Link { target: target.to_string_lossy().into_owned(), folder }
+                }
+                Err(e) if gone(&e) => continue,
+                Err(_) => FileKind::Unreadable,
+            }
         } else if meta.is_dir() {
             // A folder that may not be read shows that in place of a count.
             let items = match fs::read_dir(&full) {
                 Ok(inside) => Some(inside.count()),
-                Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => None,
                 Err(e) if gone(&e) => continue,
-                Err(e) => return Err(e).with_context(|| format!("read {}", full.display())),
+                Err(_) => None,
             };
             FileKind::Folder { items }
         } else if meta.is_file() {
@@ -1112,10 +1117,8 @@ fn read_folder(path: &Path) -> Result<Vec<FileRow>> {
         } else {
             FileKind::Special
         };
-        let name = full.file_name().with_context(|| format!("{} has no name", full.display()))?.to_string_lossy().into_owned();
         rows.push(FileRow { name, kind, size: meta.len(), modified: meta.mtime(), mode: meta.mode(), uid: meta.uid(), gid: meta.gid() });
     }
-    rows.sort_by_key(|r| (!matches!(r.kind, FileKind::Folder { .. } | FileKind::Link { folder: true, .. }), r.name.to_lowercase()));
     Ok(rows)
 }
 
@@ -1371,6 +1374,8 @@ struct Pages<'a> {
     eraser: Option<Eraser>,
     /// Measuring the data partition for the wipe pages, while they show.
     measurer: Option<Measurer>,
+    /// Looking up what the file page tells of its entry, while it shows.
+    inspector: Option<inspect::Inspector>,
     /// Erasing the system asked for leaves on its own once it is done, as
     /// does erasing an update asked for, sideloaded with a restart after it;
     /// what the user chose waits for them.
@@ -1668,6 +1673,7 @@ impl<'a> Pages<'a> {
             rescue_leaves: None,
             eraser: None,
             measurer: None,
+            inspector: None,
             erase_leaves: false,
             rescue_erasing: false,
             decryptor: None,
@@ -1891,6 +1897,7 @@ impl<'a> Pages<'a> {
         self.installer_told(now)?;
         self.eraser_told(now)?;
         self.measurer_told();
+        self.inspector_told(now);
         self.files_told(now)?;
         self.relabel_told(now);
         self.parts_told(now)?;
@@ -2073,6 +2080,9 @@ impl<'a> Pages<'a> {
         }
         if let Some(m) = &self.measurer {
             fds.push(m.fd());
+        }
+        if let Some(i) = &self.inspector {
+            fds.push(i.fd());
         }
         if let Some(sh) = &self.shell {
             fds.extend(sh.fds());
@@ -2358,6 +2368,38 @@ impl Pages<'_> {
             list(&mut self.app, folder)?;
         }
         Ok(())
+    }
+
+    /// Stop looking up what the file page tells, so that nothing of this
+    /// program holds the entry.
+    fn stop_inspecting(&mut self, now: u64) {
+        if let Some(inspector) = self.inspector.take() {
+            // Checksums cut short are to be asked for again.
+            if inspector.sums && !inspector.ended() {
+                self.app.file_summed(&inspector.path, Ok(FileSums::Unasked), now);
+            }
+            inspector.stop();
+        }
+    }
+
+    /// What was looked up for the file page since the last turn. It stops
+    /// once the page is left.
+    fn inspector_told(&mut self, now: u64) {
+        let Some(inspector) = &self.inspector else { return };
+        for found in inspector.events() {
+            let path = &inspector.path;
+            match found {
+                inspect::Found::Size(size) => self.app.folder_measured(path, size),
+                inspect::Found::Read(share) => self.app.file_summed(path, Ok(FileSums::Working(share)), now),
+                inspect::Found::Sums(sums) => {
+                    let sums = sums.map(|sums| FileSums::Known { md5: sums.md5, sha256: sums.sha256 });
+                    self.app.file_summed(path, sums, now);
+                }
+            }
+        }
+        if inspector.ended() || self.app.state.file.is_none() {
+            self.stop_inspecting(now);
+        }
     }
 
     /// What giving the data partition's files their labels told.
@@ -2921,6 +2963,7 @@ impl Pages<'_> {
             }
             Effect::InstallPath(path) => {
                 if self.may_install(now)? {
+                    self.stop_inspecting(now);
                     self.installer = Some(Installer::open(PathBuf::from(path), detach(self.programs.to_vec()), install_options(&self.app))?);
                 }
             }
@@ -2965,6 +3008,26 @@ impl Pages<'_> {
             }
             Effect::ReadDir(folder) => list(&mut self.app, folder)?,
             Effect::ReadPlace(place, folder) => list_place(&mut self.app, place, folder)?,
+            // What cannot be looked up is left off the page, and the kernel
+            // log says why.
+            Effect::Inspect { path, folder } => {
+                match inspect::known(Path::new(&path)) {
+                    Ok((owner, group, label)) => self.app.file_inspected(&path, owner, group, label),
+                    Err(e) => skyward_sys::kmsg(&format!("what the file page tells was not all looked up: {e:#}"))?,
+                }
+                self.stop_inspecting(now);
+                if folder {
+                    let task = inspect::Task::Size(PathBuf::from(&path));
+                    self.inspector = Some(inspect::Inspector::start(path, task)?);
+                }
+            }
+            Effect::SumFile(path) => {
+                if let Some(before) = self.inspector.take() {
+                    before.stop();
+                }
+                let task = inspect::Task::Sums(PathBuf::from(&path));
+                self.inspector = Some(inspect::Inspector::start(path, task)?);
+            }
             Effect::Paste { op, paths, into, clash } => self.paste(op, paths, into, clash, now)?,
             Effect::Delete(paths) => {
                 ensure!(self.worker.is_none(), "work on files is under way already");
@@ -3070,6 +3133,7 @@ impl Pages<'_> {
             // and time.
             Effect::SaveText { path, bytes } => match skyward_files::replace(Path::new(&path), &bytes) {
                 Ok(()) => {
+                    self.stop_inspecting(now);
                     self.app.text_saved(Ok(()), now);
                     let folder = self.app.state.files.path.clone();
                     list(&mut self.app, folder)?;

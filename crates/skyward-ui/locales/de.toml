@@ -483,6 +483,8 @@ busy = "Das Terminal führt einen Befehl aus. Beende ihn und versuche es dann no
 restart = "{how}. Drücke Enter, um sie neu zu starten"
 larger_text = "Schrift vergrößern"
 smaller_text = "Schrift verkleinern"
+clear = "Bildschirm leeren"
+start_over = "Terminal neu starten"
 
 [transfer]
 storage_name = "Interner gemeinsamer Speicher"

@@ -480,6 +480,8 @@ busy = "ターミナルでコマンドを実行中です。終了してから、
 restart = "{how}。Enter を押すともう一度起動します"
 larger_text = "文字を大きく"
 smaller_text = "文字を小さく"
+clear = "画面を消去"
+start_over = "ターミナルを再起動"
 
 [transfer]
 storage_name = "内部共有ストレージ"

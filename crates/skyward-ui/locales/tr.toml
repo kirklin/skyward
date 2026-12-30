@@ -483,6 +483,8 @@ busy = "Terminal bir komut çalıştırıyor. Komutu sonlandırıp tekrar deneyi
 restart = "{how}. Yeniden başlatmak için Enter'a basın"
 larger_text = "Metni büyüt"
 smaller_text = "Metni küçült"
+clear = "Ekranı temizle"
+start_over = "Terminali yeniden başlat"
 
 [transfer]
 storage_name = "Dahili olarak paylaşılan depolama alanı"

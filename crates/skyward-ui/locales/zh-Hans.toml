@@ -480,6 +480,8 @@ busy = "终端正在运行命令，请结束后重试"
 restart = "{how}。按「回车」重新启动"
 larger_text = "放大文字"
 smaller_text = "缩小文字"
+clear = "清屏"
+start_over = "重启终端"
 
 [transfer]
 storage_name = "内部存储设备"

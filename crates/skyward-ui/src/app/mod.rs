@@ -21,7 +21,7 @@ use crate::sprite::{Blurs, Sprite};
 use crate::search;
 use crate::select;
 use crate::settings::Settings;
-use crate::term::{self, Term, TermKey};
+use crate::term::{self, Term, TermAct, TermKey, TermPart};
 use crate::texts;
 use crate::theme::Theme;
 use crate::widgets::{self, Bar, Bolt, Cap, Layer, WlanMark};
@@ -348,8 +348,9 @@ pub enum Action {
     SystemSize(usize),
     /// A key of the on-screen keyboard.
     Type(Cap),
-    /// A key of the terminal's row above the keyboard.
-    TermKey(TermKey),
+    /// A part of the terminal page: one of its own keys, something done with
+    /// the screen, a handle of the selection, or the mark that scrolls it.
+    Term(TermPart),
     /// A part of the editor page: a key of its rows above the keyboard, a
     /// handle of the selection, or another of its controls.
     Edit(EditPart),
@@ -637,6 +638,9 @@ pub enum Effect {
     /// Forget what the system asked of the recovery, so that the next start
     /// goes where its reboot reason says.
     Dismiss,
+    /// End the terminal page's shell, with whatever holds its terminal, and
+    /// start another as [`Effect::StartShell`] does.
+    RestartShell(String),
     /// Start a shell for the terminal page in this folder, on a screen of
     /// the size [`App::term_size`] gives, telling of it with
     /// [`App::term_started`].
@@ -647,6 +651,9 @@ pub enum Effect {
     ShellTo(String),
     /// Send these bytes to the shell, as typed.
     TermInput(Vec<u8>),
+    /// The terminal page's screen now holds this many rows and columns: tell
+    /// the shell and what it runs.
+    TermSize { rows: u16, cols: u16 },
     /// Copy or move entries into a folder; with no choice made yet, names
     /// taken there are told with [`App::file_clash`] instead of going on.
     Paste { op: FileOp, paths: Vec<String>, into: String, clash: Option<ClashChoice> },
@@ -774,14 +781,18 @@ enum Drag {
     /// or across where `across` says so; neither yet, until the finger has
     /// gone far enough to tell.
     Pan { last: (f32, f32), across: Option<bool> },
-    /// Moving `what` of the editor's text, as an end of
+    /// Setting the terminal's or the editor's type larger or smaller with a
+    /// second finger, `other`, now at `at`: how far apart the two were as it
+    /// came down, and the type size then.
+    Pinch { other: u32, at: (f32, f32), span: f32, from: u8 },
+    /// Moving `what` of the editor's or the terminal's text, as an end of
     /// the selection by its handle: how far the finger is from the middle
     /// of the row's end it holds, where it came down, where it is on the
     /// page, whether it has gone anywhere yet, and when the text next
     /// scrolls under a finger held past the edge of the card.
     Handle { what: Grasp, off: (f32, f32), from: (f32, f32), at: (f32, f32), moved: bool, next: u64 },
-    /// Dragging the mark that shows how far through its text the
-    /// editor's view stands, held `grab` below the mark's top.
+    /// Dragging the mark that shows how far through its text the editor's or
+    /// the terminal's view stands, held `grab` below the mark's top.
     Thumb { grab: f32 },
     /// Moving a field's cursor along its text: the field as the page
     /// showed it when the finger came down, where the finger is across
@@ -946,13 +957,16 @@ const TEXT_SCROLL_MS: u64 = 16;
 /// How many files the editor keeps the place in of.
 const STOOD: usize = 50;
 
-/// How much larger or smaller a choice of the list sets the editor's type, in dp.
+/// How much larger or smaller a choice of the list sets the editor's or the
+/// terminal's type, in dp.
 const TEXT_STEP_DP: u8 = 2;
 
 /// How far along the editor's keys a finger on one goes to turn their page.
 const KEY_SWIPE_DP: f32 = 24.0;
 
-
+/// How often the terminal's screen scrolls a row under a handle of the
+/// selection held past the card's first or last row.
+const HANDLE_SCROLL_MS: u64 = 60;
 /// How often a field's cursor moves on a character under a finger held
 /// past the end of the field, where the field has text out of sight.
 const CARET_CREEP_MS: u64 = 60;
@@ -1393,6 +1407,9 @@ pub struct App {
     /// What can be done with the editor's selection is away while its text
     /// scrolls, and comes back once it rests.
     unbubbled: bool,
+    /// How wide a cell of the terminal is for each unit of its type's size,
+    /// measured as a shell starts.
+    term_em: f32,
     /// When and where on the page the editor's text was last tapped, and
     /// the row and column of the text there: a second tap there soon
     /// after selects the word.
@@ -1414,6 +1431,8 @@ pub struct App {
     /// key of the on-screen keyboard, until it lifts. The page follows it
     /// alone; fingers beside it only type.
     finger: Option<u32>,
+    /// Where that finger was last seen.
+    lead: (f32, f32),
     /// The fingers on keys of the on-screen keyboard and of the row above
     /// it, each with its own key, in the order they came down.
     key_holds: Vec<KeyHold>,
@@ -1549,6 +1568,7 @@ impl App {
             text_em: 0.0,
             stood: Vec::new(),
             unbubbled: false,
+            term_em: 0.0,
             last_tap: None,
             leaving_saved: false,
             dither: None,
@@ -1557,6 +1577,7 @@ impl App {
             drag: Drag::Idle,
             field: None,
             finger: None,
+            lead: (0.0, 0.0),
             key_holds: Vec::new(),
             tracker: Tracker::default(),
             fling: None,
@@ -1730,7 +1751,7 @@ impl App {
         let easing = self.bright.moving(now).then_some(now + BACKLIGHT_STEP_MS);
         let held = match self.drag {
             Drag::Press { action: Some(Action::OpenEntry(_)), at, .. } => Some(at + LONG_PRESS_MS),
-            Drag::Press { action: None, at, .. } if self.screen() == Screen::Editor => Some(at + LONG_PRESS_MS),
+            Drag::Press { action: None, at, .. } if matches!(self.screen(), Screen::Editor | Screen::Terminal) => Some(at + LONG_PRESS_MS),
             Drag::Handle { at, off, next, moved: true, .. } if self.handle_past(off, at).is_some() => Some(next),
             Drag::Caret { past: Some(_), next, .. } => Some(next),
             _ => None,
@@ -1799,14 +1820,22 @@ impl App {
             self.drag = Drag::Held;
             fx.extend(self.held_entry(i));
         }
-        // The editor's text held long enough has the word under the finger
-        // selected, with a tap of the motor.
+        // The editor's text or the terminal's held long enough has the word
+        // under the finger selected, with a tap of the motor.
         if let Drag::Press { action: None, x, y, at, .. } = self.drag
-            && self.screen() == Screen::Editor
             && now >= at + LONG_PRESS_MS
         {
-            self.drag = Drag::Held;
-            fx.extend(self.held_text(x, y, now));
+            match self.screen() {
+                Screen::Editor => {
+                    self.drag = Drag::Held;
+                    fx.extend(self.held_text(x, y, now));
+                }
+                Screen::Terminal => {
+                    self.drag = Drag::Held;
+                    fx.extend(self.held_term(x, y));
+                }
+                _ => {}
+            }
         }
         // What a finger holds of a text past the edge of the card scrolls
         // the text under it.
@@ -1890,7 +1919,7 @@ impl App {
                 let (y, done) = fling.at(now);
                 let rows = (y / pitch).trunc() as isize;
                 if rows != scrolled {
-                    self.scroll_rows(rows - scrolled);
+                    fx.extend(self.scroll_rows(rows - scrolled));
                 }
                 self.glide = (!done).then_some(Glide::Rows { fling, pitch, rows });
             }

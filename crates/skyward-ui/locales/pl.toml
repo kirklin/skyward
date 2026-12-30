@@ -489,6 +489,8 @@ busy = "Terminal wykonuje polecenie. Zakończ je i spróbuj ponownie"
 restart = "{how}. Naciśnij Enter, aby uruchomić ją ponownie"
 larger_text = "Powiększ tekst"
 smaller_text = "Pomniejsz tekst"
+clear = "Wyczyść ekran"
+start_over = "Uruchom terminal ponownie"
 
 [transfer]
 storage_name = "Wewnętrzna pamięć współdzielona"

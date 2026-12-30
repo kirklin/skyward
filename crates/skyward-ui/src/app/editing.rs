@@ -443,6 +443,9 @@ impl App {
     /// the finger holds it, the cursor does, or what is up to there is
     /// taken, too.
     pub(super) fn move_handle(&mut self, what: Grasp, off: (f32, f32), at: (f32, f32)) {
+        if self.screen() == Screen::Terminal {
+            return self.move_term_handle(off, at);
+        }
         let (row, col) = self.text_at(at.0 - off.0, at.1 - off.1);
         let ed = self.ed_mut();
         match what {
@@ -460,6 +463,9 @@ impl App {
     /// row, and across while it is past an edge of text that does not wrap;
     /// the faster the further past.
     pub(super) fn handle_past(&self, off: (f32, f32), at: (f32, f32)) -> Option<Pull> {
+        if self.screen() == Screen::Terminal {
+            return self.term_handle_past(off, at).map(|rows| Pull { rows: rows as f32, cols: 0.0, every: HANDLE_SCROLL_MS });
+        }
         let (m, l, ed) = (self.theme().m, self.editor_layout(), self.ed());
         let pace = |past: f32| if past > 0.0 { (0.12 + past / m.dp(80.0)).min(1.4) } else { 0.0 };
         let (x, y) = (at.0 - off.0, at.1 - off.1);
@@ -477,10 +483,14 @@ impl App {
     /// Scroll the text as `pull` has it under what a finger holds past the
     /// edge of the card, and take that along.
     pub(super) fn pull_handle(&mut self, pull: Pull, what: Grasp, off: (f32, f32), at: (f32, f32)) {
-        let ed = self.ed_mut();
-        let (down, across) = (ed.scroll_by(pull.rows), ed.scroll_across(pull.cols));
-        if !down && !across {
-            return;
+        if self.screen() == Screen::Terminal {
+            self.term.as_mut().expect("a handle shows on a screen").scroll(-(pull.rows as isize));
+        } else {
+            let ed = self.ed_mut();
+            let (down, across) = (ed.scroll_by(pull.rows), ed.scroll_across(pull.cols));
+            if !down && !across {
+                return;
+            }
         }
         self.move_handle(what, off, at);
     }
@@ -489,6 +499,10 @@ impl App {
     /// is offered beside it again. The cursor's handle only tapped has what
     /// can be done at the cursor offered, or no longer.
     pub(super) fn drop_handle(&mut self, what: Grasp, moved: bool) {
+        if self.screen() == Screen::Terminal {
+            self.term.as_mut().expect("a handle shows on a screen").bubble = true;
+            return self.refresh_rows(0, self.h);
+        }
         let ed = self.ed_mut();
         match (what, moved) {
             (Grasp::Taken, false) => {}
@@ -591,7 +605,10 @@ impl App {
     /// page height `y` is, for a finger to drag the mark from there.
     pub(super) fn thumb_grab(&self, y: f32) -> f32 {
         let t = self.theme();
-        let thumb = self.editor_layout().thumb(&t, self.ed());
+        let thumb = match self.term.as_ref().filter(|_| self.screen() == Screen::Terminal) {
+            Some(term) => self.term_layout().thumb(&t, term),
+            None => self.editor_layout().thumb(&t, self.ed()),
+        };
         let thumb = thumb.expect("the mark is dragged while it shows");
         (y - thumb.y).clamp(0.0, thumb.h)
     }
@@ -600,6 +617,13 @@ impl App {
     /// at page height `y`: the view goes where the mark is dragged to.
     pub(super) fn drag_thumb(&mut self, grab: f32, y: f32) {
         let t = self.theme();
+        if self.screen() == Screen::Terminal {
+            let l = self.term_layout();
+            let term = self.term.as_mut().expect("the mark shows on a screen");
+            let above = l.scrolled_to(&t, term, y - grab);
+            term.scroll_to(above);
+            return self.refresh_rows(0, self.h);
+        }
         let l = self.editor_layout();
         let above = l.scrolled_to(&t, self.ed(), y - grab);
         self.ed_mut().stand_at(above);
@@ -1270,10 +1294,21 @@ mod tests {
     }
 
     #[test]
-    fn the_list_sets_the_type_larger_and_smaller() {
+    fn two_fingers_and_the_list_set_the_type_larger_and_smaller() {
         let (f, i) = (fonts(), info());
         let mut app = reading(&f, &long());
         app.frame(&f, &i);
+        let (rows, size) = (app.editor_layout().rows, app.state.edit_text);
+        let ((x, y), (_, y1)) = (text_spot(&app, 5, 5.0), text_spot(&app, 15, 5.0));
+        app.touch(Touch::Down(0, x, y), &f, 1000);
+        app.touch(Touch::Down(1, x, y1), &f, 1020);
+        app.touch(Touch::Move(1, x, y + (y1 - y) * 1.5), &f, 1040);
+        assert_eq!(app.state.edit_text, (f32::from(size) * 1.5).round() as u8);
+        assert!(app.editor_layout().rows < rows);
+        check_drawn(&mut app, &f, &i, 1050);
+        app.touch(Touch::Up(1), &f, 1100);
+        app.touch(Touch::Up(0), &f, 1120);
+        assert_eq!((ed(&app).keys, selected(&app)), (false, None), "the fingers let go do nothing more");
         let large = app.state.edit_text;
         tap_at(&mut app, &f, &i, act(EditAct::Menu), 2000);
         tap_at(&mut app, &f, &i, act(EditAct::Smaller), 2100);

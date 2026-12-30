@@ -233,6 +233,18 @@ impl App {
                     return false;
                 }
             }
+            // Going back from the terminal first closes the list under its
+            // round button, then lets go of what is selected.
+            Screen::Terminal => {
+                if climb && self.menu_open() {
+                    self.close_menu();
+                    return false;
+                }
+                if climb && self.let_term_go() {
+                    return false;
+                }
+                self.close_menu();
+            }
             // Turning the choice down leaves the entry picked, for another
             // folder.
             Screen::Clash => self.state.clash = None,
@@ -400,7 +412,7 @@ impl App {
                     self.shell_folder = "/".into();
                     vec![Effect::StartShell(self.shell_folder.clone())]
                 } else {
-                    Vec::new()
+                    self.fit_term().into_iter().collect()
                 }
             }
             Screen::Decrypt if matches!(self.state.data, Data::Closed | Data::Failed(_)) => self.open_data(),

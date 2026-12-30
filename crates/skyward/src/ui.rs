@@ -1909,7 +1909,7 @@ impl<'a> Pages<'a> {
         self.updates_told(now)?;
         self.skyward_told(now)?;
         self.decrypt_told(now)?;
-        self.shell_told()?;
+        self.shell_told(now)?;
         self.take_in(drive_told, now)?;
         self.offer_storage(now)
     }
@@ -2808,13 +2808,12 @@ impl Pages<'_> {
         Ok(())
     }
 
-    /// What the terminal's shell wrote, and its end.
-    fn shell_told(&mut self) -> Result<()> {
+    /// What the terminal's shell wrote, with what that asks of the
+    /// terminal, and its end.
+    fn shell_told(&mut self, now: u64) -> Result<()> {
         let Some(sh) = &mut self.shell else { return Ok(()) };
         let wrote = sh.read()?;
-        if !wrote.is_empty() {
-            self.app.term_output(&wrote);
-        }
+        let asked = if wrote.is_empty() { Vec::new() } else { self.app.term_output(&wrote) };
         if let Some(status) = sh.ended()? {
             // What it wrote last shows before its end does.
             let last = sh.read()?;
@@ -2823,8 +2822,10 @@ impl Pages<'_> {
             }
             self.app.term_ended(pty::how(status));
             self.shell = None;
+            // Nothing is left to hear an answer.
+            return Ok(());
         }
-        Ok(())
+        self.carry_out(asked, now)
     }
 
     /// Internal storage goes to the computer while it is open, and no
@@ -2930,11 +2931,26 @@ impl Pages<'_> {
             Effect::MeasureWipe => self.measure_wipe()?,
             Effect::Install => self.installer.as_ref().context("no installer holds an update")?.install(),
             Effect::StartShell(folder) => self.start_shell(&folder, now)?,
+            // One that will not end is left to go on, and the page says so.
+            Effect::RestartShell(folder) => {
+                if let Some(sh) = self.shell.take()
+                    && let Err(e) = sh.end()
+                {
+                    self.app.report(&format!("{e:#}"), now);
+                }
+                self.start_shell(&folder, now)?;
+            }
             // A shell that will not take keys is the page's to report; the
             // recovery carries on.
             Effect::TermInput(bytes) => {
                 let sh = self.shell.as_mut().context("keys went to a shell that has ended")?;
                 if let Err(e) = sh.write(&bytes) {
+                    self.app.report(&format!("{e:#}"), now);
+                }
+            }
+            Effect::TermSize { rows, cols } => {
+                let sh = self.shell.as_ref().context("a size went to a shell that has ended")?;
+                if let Err(e) = sh.resize(rows, cols) {
                     self.app.report(&format!("{e:#}"), now);
                 }
             }

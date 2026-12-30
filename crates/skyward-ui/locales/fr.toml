@@ -486,6 +486,8 @@ busy = "Le terminal exécute une commande. Terminez-la, puis réessayez"
 restart = "{how}. Appuyez sur Entrée pour le relancer"
 larger_text = "Agrandir le texte"
 smaller_text = "Réduire le texte"
+clear = "Effacer l’écran"
+start_over = "Redémarrer le terminal"
 
 [transfer]
 storage_name = "Espace de stockage interne partagé"

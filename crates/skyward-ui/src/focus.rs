@@ -1,5 +1,6 @@
 use crate::app::{Action, Frame, Screen};
 use crate::editor::EditPart;
+use crate::term::TermPart;
 use crate::geom::Rect;
 use crate::theme::Theme;
 use crate::widgets;
@@ -76,7 +77,7 @@ pub fn spots(t: &Theme, frame: &Frame) -> Vec<Spot> {
     let mut page: Vec<Spot> = frame
         .hits
         .iter()
-        .filter(|h| !matches!(h.action, Action::Pattern | Action::CloseChoices | Action::Edit(EditPart::Handle(_) | EditPart::Grip | EditPart::Thumb)))
+        .filter(|h| !matches!(h.action, Action::Pattern | Action::CloseChoices | Action::Edit(EditPart::Handle(_) | EditPart::Grip | EditPart::Thumb) | Action::Term(TermPart::Handle(_) | TermPart::Thumb)))
         .map(|h| Spot { stop: Stop::Hit(h.action), group: Group::Page, rect: h.rect })
         .collect();
     if let Some((cx, cy, span)) = frame.pattern {
@@ -135,7 +136,7 @@ pub fn lit(t: &Theme, stop: Stop, r: Rect, keypad: bool) -> (Rect, f32) {
         }
         Stop::Hit(Action::Type(_)) if keypad => (r, r.w.min(r.h) / 2.0),
         Stop::Hit(Action::Type(_)) => (r, m.dp(widgets::KEY_RADIUS_DP)),
-        Stop::Hit(Action::TermKey(_)) => (r, m.dp(crate::term::KEY_RADIUS_DP)),
+        Stop::Hit(Action::Term(_)) => (r, m.dp(crate::term::KEY_RADIUS_DP)),
         Stop::Hit(Action::Edit(_)) => (r, m.dp(crate::editor::KEY_RADIUS_DP)),
         // The swipe and slider tracks and the buttons are tinted already,
         // and lit as a halo round them.

@@ -480,6 +480,8 @@ busy = "終端機正在執行指令，請結束後重試"
 restart = "{how}。按「Enter」重新啟動"
 larger_text = "放大文字"
 smaller_text = "縮小文字"
+clear = "清除畫面"
+start_over = "重新啟動終端機"
 
 [transfer]
 storage_name = "內部儲存裝置"

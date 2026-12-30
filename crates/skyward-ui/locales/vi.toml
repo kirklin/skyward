@@ -483,6 +483,8 @@ busy = "Terminal đang chạy một lệnh. Hãy kết thúc lệnh rồi thử 
 restart = "{how}. Nhấn Enter để chạy lại"
 larger_text = "Phóng to chữ"
 smaller_text = "Thu nhỏ chữ"
+clear = "Xóa màn hình"
+start_over = "Khởi động lại terminal"
 
 [transfer]
 storage_name = "Bộ nhớ trong dùng chung"

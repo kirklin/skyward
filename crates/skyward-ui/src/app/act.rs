@@ -417,15 +417,7 @@ impl App {
             Action::Type(cap) if self.screen() == Screen::Editor => self.edit_typed(cap),
             Action::Type(cap) => return self.type_key(cap, now),
             Action::Edit(part) => self.edit_part(part, now),
-            Action::TermKey(key) => {
-                let Some(term) = self.term.as_mut() else { return Vec::new() };
-                let bytes = term.key(key);
-                let running = term.running;
-                self.refresh();
-                if running && !bytes.is_empty() {
-                    return vec![Effect::TermInput(bytes)];
-                }
-            }
+            Action::Term(part) => return self.term_part(part),
             Action::ClearSearch => {
                 self.state.search.clear();
                 self.edits += 1;
@@ -457,7 +449,7 @@ impl App {
                 self.open(Screen::Terminal);
                 self.state.layer = Layer::Letters;
                 if running {
-                    return vec![Effect::ShellTo(folder)];
+                    return self.fit_term().into_iter().chain([Effect::ShellTo(folder)]).collect();
                 }
                 self.shell_folder = folder.clone();
                 return vec![Effect::StartShell(folder)];

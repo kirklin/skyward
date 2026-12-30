@@ -15,7 +15,7 @@ use crate::geom::Rect;
 use crate::lang::{same, Lang, Text};
 use crate::search;
 use crate::select;
-use crate::term::{self, Term};
+use crate::term::{self, Term, TermAct, TermPart};
 use crate::texts;
 use crate::theme::Theme;
 use crate::icons::{self, Icon};
@@ -3576,20 +3576,51 @@ pub fn file_job(cx: &Ctx) -> Frame {
     Frame { back: job.outcome.is_some(), ..Frame::new(t, c, out, title, top) }
 }
 
-/// A shell on a terminal: the screen it writes, the keys a phone keyboard
-/// lacks, and the keyboard, every key of which goes to the shell.
+/// A shell on a terminal: the screen it writes, on a card that takes all
+/// the room there is, the keys a phone keyboard lacks, and the keyboard,
+/// every key of which goes to the shell. The round button opens a list of
+/// what else can be done.
 pub fn terminal(cx: &Ctx) -> Frame {
-    let (t, f, s) = (cx.t, cx.f, cx.state);
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let mut c = page(cx);
     let mut out = Vec::new();
-    let top = t.m.content_top;
-    keyboard_hits(&mut c, t, f, s, s.lang.pick(texts::keyboard::ENTER), &mut out);
-    let l = term::layout(t, f, top);
-    term::draw(&mut c, t, f, &l, cx.term);
-    let held = cx.term.is_some_and(|term| term.ctrl);
-    let keys = term::keys(&mut c, t, f, &l, &term::TERM_KEYS, held);
-    out.extend(keys.into_iter().map(|(rect, key)| Hit { rect, action: Action::TermKey(key) }));
-    Frame { scrollback: Some((l.card, l.pitch)), ..Frame::new(t, c, out, s.lang.pick(texts::page::TERMINAL), top) }
+    let title = l.pick(texts::page::TERMINAL);
+    c.text_center(&f.heading, title, t.m.w as f32 / 2.0, t.m.back_cy, t.m.account_title_px, t.pal.text);
+    let keyboard = cx.term.is_none_or(|term| term.keys);
+    if keyboard {
+        keyboard_hits(&mut c, t, f, s, l.pick(texts::keyboard::ENTER), &mut out);
+    }
+    let lay = term::layout(t, term::em(f), s.term_text, keyboard);
+    let held: Vec<TermPart> = s.held.iter().filter_map(|action| if let Action::Term(part) = action { Some(*part) } else { None }).collect();
+    let look = term::Look { lang: l, held: &held, clip: s.text_clip.is_some() };
+    let parts = term::draw(&mut c, t, f, &lay, cx.term, &look);
+    out.extend(parts.into_iter().map(|(rect, part)| Hit { rect, action: Action::Term(part) }));
+    let buttons = cx.term.map(|_| BarButton::new(widgets::Glyph::More, Action::Term(TermPart::Do(TermAct::Menu)))).into_iter().collect();
+    let menu = cx.term.is_some_and(|term| term.menu).then(|| terminal_menu(t, f, s));
+    Frame { header: false, scrollback: Some((lay.card, lay.pitch)), buttons, menu, ..Frame::new(t, c, out, title, 0.0) }
+}
+
+/// The list open under the terminal's round button, the choice a finger
+/// holds darkened.
+fn terminal_menu(t: &Theme, f: &Fonts, s: &State) -> Menu {
+    let l = s.lang;
+    let acts = s.terminal_menu_items();
+    let items: Vec<Action> = acts.iter().map(|&act| Action::Term(TermPart::Do(act))).collect();
+    let name = |act: &TermAct| match act {
+        TermAct::Paste => l.pick(texts::editor::PASTE),
+        TermAct::SelectAll => l.pick(texts::editor::SELECT_ALL),
+        TermAct::Larger => l.pick(texts::terminal::LARGER_TEXT),
+        TermAct::Smaller => l.pick(texts::terminal::SMALLER_TEXT),
+        TermAct::Clear => l.pick(texts::terminal::CLEAR),
+        TermAct::Restart => l.pick(texts::terminal::START_OVER),
+        other @ (TermAct::Copy | TermAct::Menu | TermAct::Bottom) => unreachable!("{other:?} is not in the terminal's list"),
+    };
+    // Writing in and selecting, setting the type, and starting over.
+    let apart = |act: &TermAct| matches!(act, TermAct::Larger | TermAct::Clear);
+    let choices: Vec<Choice> = acts.iter().map(|act| if apart(act) { Choice::new(name(act)).apart() } else { Choice::new(name(act)) }).collect();
+    let held = items.iter().position(|item| s.held.contains(item));
+    let (canvas, at, rects) = widgets::button_menu(t, f, 0, &choices, held);
+    Menu { canvas, at, hits: hits(&rects, &items) }
 }
 
 /// A text file being read or edited: what is done most in the bar, where

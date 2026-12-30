@@ -480,6 +480,8 @@ busy = "Terminal sedang menjalankan perintah. Akhiri dulu, lalu coba lagi"
 restart = "{how}. Tekan Enter untuk memulainya lagi"
 larger_text = "Perbesar teks"
 smaller_text = "Perkecil teks"
+clear = "Bersihkan layar"
+start_over = "Mulai ulang terminal"
 
 [transfer]
 storage_name = "Penyimpanan bersama internal"

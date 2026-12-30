@@ -212,6 +212,8 @@ pub struct State {
     /// The text last cut or copied in the editor, kept to put in again
     /// there or in another file.
     pub text_clip: Option<String>,
+    /// The terminal's type size, in dp.
+    pub term_text: u8,
     /// Deleting the entry the file page shows, or the backup the restore
     /// page shows, was asked for; a swipe confirms it.
     pub asking_delete: bool,
@@ -364,6 +366,7 @@ impl Default for State {
             edit_text: editor::TEXT_START_DP,
             edit_wrap: true,
             text_clip: None,
+            term_text: term::TEXT_START_DP,
             asking_delete: false,
             clash: None,
             job: None,
@@ -562,6 +565,15 @@ impl State {
         let paste = self.text_clip.is_some().then_some(EditAct::Paste);
         let look = [EditAct::Wrap, EditAct::Larger, EditAct::Smaller, EditAct::Details];
         [EditAct::Goto, EditAct::SelectAll].into_iter().chain(paste).chain(look).collect()
+    }
+
+    /// What the list open under the terminal's round button offers, from
+    /// the top: putting in what was copied, once something was, selecting
+    /// all the screen holds, setting its type larger or smaller, letting go
+    /// of what was written, and starting the shell again.
+    pub fn terminal_menu_items(&self) -> Vec<TermAct> {
+        let paste = self.text_clip.is_some().then_some(TermAct::Paste);
+        paste.into_iter().chain([TermAct::SelectAll, TermAct::Larger, TermAct::Smaller, TermAct::Clear, TermAct::Restart]).collect()
     }
 
     /// Whether the phone has the page `screen`: the WLAN page where the

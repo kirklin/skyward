@@ -7,6 +7,7 @@
 
 use crate::app::{Order, Place, SortBy, State, SystemZone, SCREEN_OFF, TIME_ZONES};
 use crate::editor;
+use crate::term::TEXT_DP;
 use crate::Lang;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -58,6 +59,8 @@ pub struct Settings {
     pub vibrate: bool,
     /// The vibration slider's place, from 0 at its left end to 1.
     pub vibration: f32,
+    /// The terminal's type size, in dp.
+    pub terminal_text: u8,
     pub editor: Editor,
     pub files: Files,
     /// A computer connected over USB is offered internal storage.
@@ -181,6 +184,7 @@ impl Settings {
             system_time_zone: state.system_zone.as_ref().map(|zone| zone.name.clone()),
             vibrate: state.vibrate,
             vibration: state.vibration,
+            terminal_text: state.term_text,
             editor: Editor { text: state.edit_text, wrap: state.edit_wrap },
             files: Files {
                 sort: ORDERS.iter().find(|(_, by)| *by == state.order.by).expect("every order has a name").0.to_string(),
@@ -250,6 +254,9 @@ impl Settings {
         state.vibrate = self.vibrate;
         if (0.0..=1.0).contains(&self.vibration) {
             state.vibration = self.vibration;
+        }
+        if TEXT_DP.contains(&self.terminal_text) {
+            state.term_text = self.terminal_text;
         }
         if editor::TEXT_DP.contains(&self.editor.text) {
             state.edit_text = self.editor.text;
@@ -410,6 +417,7 @@ mod tests {
             system_zone: Some(SystemZone::named("Asia/Kabul").unwrap()),
             vibrate: false,
             vibration: 0.4,
+            term_text: 9,
             edit_text: 11,
             edit_wrap: false,
             order: Order { by: SortBy::Kind, down: true },
@@ -517,6 +525,7 @@ mod tests {
             language: Some("not a locale".into()),
             brightness: 17.5,
             vibration: f32::NAN,
+            terminal_text: 90,
             files: Files { sort: "colour".into(), ..Files::default() },
             screen_off: 7,
             time_zone: "Mars/Olympus".into(),
@@ -528,7 +537,7 @@ mod tests {
         let mut state = State::default();
         kept.apply(&mut state);
         let start = State::default();
-        assert_eq!((state.brightness, state.vibration), (start.brightness, start.vibration));
+        assert_eq!((state.brightness, state.vibration, state.term_text), (start.brightness, start.vibration, start.term_text));
         assert_eq!((state.screen_off, state.time_zone, state.backup_to, state.logs_to), (start.screen_off, start.time_zone, start.backup_to, start.logs_to));
         assert!(!state.language_chosen);
         assert_eq!(state.order, start.order);

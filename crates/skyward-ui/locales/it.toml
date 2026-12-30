@@ -486,6 +486,8 @@ busy = "Il terminale sta eseguendo un comando. Terminalo, quindi riprova"
 restart = "{how}. Premi Invio per riavviarla"
 larger_text = "Ingrandisci testo"
 smaller_text = "Riduci testo"
+clear = "Pulisci schermo"
+start_over = "Riavvia terminale"
 
 [transfer]
 storage_name = "Memoria condivisa interna"

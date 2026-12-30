@@ -24,7 +24,8 @@ use skyward_ui::app::{NotUnlocked, Order, SortBy};
 use skyward_ui::canvas::Drawn;
 use skyward_ui::editor::{EditAct, EditKey, EditPart};
 use skyward_ui::widgets::{self, Bar, Bolt, Cap, Layer};
-use skyward_ui::{editor, fmt, pages, Canvas, Ctx, Fonts, Lang, Theme};
+use skyward_ui::term::{TermAct, TermKey, TermPart};
+use skyward_ui::{editor, fmt, pages, term, Canvas, Ctx, Fonts, Lang, Theme};
 use skyward_vab::{BootSlots, FailureCode, Hold, Slot, SnapshotState, Standing};
 use std::collections::BTreeSet;
 use std::fs::File;
@@ -1597,7 +1598,7 @@ fn main() -> Result<()> {
     }
 
     // The panel mid-gesture, to set beside recordings of the same moves.
-    let moments: [Moment; 74] = [
+    let moments: [Moment; 78] = [
         ("08-about-light", Screen::About, false, &|_, _| 2000),
         ("08-about-dark", Screen::About, true, &|_, _| 2000),
         ("08-about-light-later", Screen::About, false, &|_, _| 9000),
@@ -1802,6 +1803,43 @@ fn main() -> Result<()> {
             tap_text(app, f, 0, 30, 100);
             let keys = [Cap::Space, Cap::Show(Layer::Digits), Cap::Char('-'), Cap::Show(Layer::Letters), Cap::Char('x')];
             let at = type_keys(app, f, &info, &keys, 600);
+            alone(app, at)
+        }),
+        // A path held on the terminal: it is selected between its handles,
+        // with what can be done with it over it, and Ctrl is on.
+        ("290-terminal-selection-light", Screen::Terminal, false, &|app, f| {
+            let at = terminal(app, f, SHELL_SAMPLE);
+            let at = tap_on(app, f, &info, Action::Term(TermPart::Key(TermKey::Ctrl)), at);
+            let at = hold_cell(app, f, 8, 6, at + 200);
+            alone(app, at)
+        }),
+        // Scrolled back through a long listing: the mark shows how far,
+        // and the button over it goes to the end again.
+        ("291-terminal-dark-back", Screen::Terminal, true, &|app, f| {
+            let at = terminal(app, f, shell_log().as_bytes());
+            // A drag goes by the page as it was last drawn.
+            app.frame(f, &info);
+            let (x, y) = cell_spot(app, f, 4, 10);
+            app.touch(Touch::Down(0, x, y), f, at);
+            app.touch(Touch::Move(0, x, y + 900.0), f, at + 400);
+            app.touch(Touch::Up(0), f, at + 900);
+            alone(app, at + 1000)
+        }),
+        // The keyboard put away and the type at its smallest: a table made
+        // for eighty columns fits.
+        ("292-terminal-light-small", Screen::Terminal, false, &|app, f| {
+            app.state.term_text = 7;
+            let at = terminal(app, f, shell_log().as_bytes());
+            let at = tap_on(app, f, &info, Action::Term(TermPart::Key(TermKey::Keyboard)), at);
+            alone(app, at)
+        }),
+        // The list the terminal's round button opens, with something
+        // copied, and the type at its largest.
+        ("293-terminal-dark-menu", Screen::Terminal, true, &|app, f| {
+            app.state.term_text = 20;
+            app.state.text_clip = Some("/data/adb".into());
+            let at = terminal(app, f, SHELL_SAMPLE);
+            let at = tap_on(app, f, &info, Action::Term(TermPart::Do(TermAct::Menu)), at);
             alone(app, at)
         }),
         // The keyboard up under the editor's keys on its symbols, with
@@ -2226,6 +2264,54 @@ fn text_spot(app: &App, f: &Fonts, row: usize, col: usize) -> (f32, f32) {
     let ed = app.state.editor.as_ref().expect("the editor page shows a file");
     let l = editor::layout(&t, editor::em(f), app.state.edit_text, ed.under());
     (l.text_x(ed) + (col as f32 + 0.5) * l.cell, l.row_y(ed, row as isize) + l.pitch / 2.0)
+}
+
+/// Start the terminal page's shell and have it write `text`; returns a
+/// time after.
+fn terminal(app: &mut App, f: &Fonts, text: &[u8]) -> u64 {
+    let (rows, cols) = app.term_size(f);
+    app.term_started(rows, cols);
+    app.term_output(text);
+    100
+}
+
+/// Where the terminal page, its keyboard up, shows the middle of column
+/// `col` of the row `row` of its view.
+fn cell_spot(app: &App, f: &Fonts, row: u16, col: u16) -> (f32, f32) {
+    let l = term::layout(&app.theme(), term::em(f), app.state.term_text, true);
+    let (x, y) = l.at(row, col);
+    (x + l.cell / 2.0, y + l.pitch / 2.0)
+}
+
+/// Hold the terminal's screen at column `col` of the row `row` of its view
+/// from `at` until the word there is selected, and let go; returns a time
+/// after.
+fn hold_cell(app: &mut App, f: &Fonts, row: u16, col: u16, at: u64) -> u64 {
+    let (x, y) = cell_spot(app, f, row, col);
+    app.touch(Touch::Down(0, x, y), f, at);
+    app.tick(at + 500);
+    app.touch(Touch::Up(0), f, at + 560);
+    at + 620
+}
+
+/// A long listing as a shell writes it: files with Chinese names among
+/// them, then the mounts, in a table wider than a phone's screen.
+fn shell_log() -> String {
+    let mut out = String::from("ishtar:/ # ls -l /sdcard/Download\r\n");
+    for (n, name) in ["开机动画.zip", "boot-ishtar-15.0.21.img", "说明 first.txt", "magisk_patched.img", "壁纸.png"].iter().cycle().take(60).enumerate() {
+        out.push_str(&format!("-rw-rw---- 1 u0_a214 media_rw {:>9} 2026-10-{:02} 09:41 {name}\r\n", 104_857 * (n + 3), n % 28 + 1));
+    }
+    out.push_str("ishtar:/ # df -h | grep -v tmpfs\r\n");
+    out.push_str("Filesystem                          Size  Used Avail Use% Mounted on\r\n");
+    for (dev, size, used, free, share, at) in [
+        ("/dev/block/mapper/system_b", "1.0G", "1.0G", "0", "100%", "/system_root"),
+        ("/dev/block/mapper/vendor_b", "2.4G", "2.4G", "0", "100%", "/vendor"),
+        ("/dev/block/sda9", "59M", "7.0M", "52M", "12%", "/metadata"),
+        ("/dev/block/dm-52", "462G", "118G", "344G", "26%", "/data"),
+    ] {
+        out.push_str(&format!("{dev:<34} {size:>5} {used:>5} {free:>5} \x1b[1;33m{share:>4}\x1b[0m {at}\r\n"));
+    }
+    out + "ishtar:/ # "
 }
 
 /// Tap the editor's text at column `col` of the row `row` of its view;
@@ -2756,8 +2842,10 @@ fn write_png(path: &Path, canvas: &Canvas) -> Result<()> {
     }
     // Of what was drawn for this picture, only what was drawn on a canvas
     // of its size lies where the picture shows it; a text drawn again in
-    // the same place, as a page drawn twice draws it, is one text.
-    let runs: Vec<&Drawn> = watched.drawn.iter().filter(|run| run.canvas == (canvas.w, canvas.h) && !run.text.trim().is_empty()).collect();
+    // the same place, as a page drawn twice draws it, is one text; so is
+    // one the terminal strikes twice, a hair apart, to set it bold.
+    let mut runs: Vec<&Drawn> = watched.drawn.iter().filter(|run| run.canvas == (canvas.w, canvas.h) && !run.text.trim().is_empty()).collect();
+    runs.dedup_by(|again, run| again.text == run.text && again.top == run.top && (again.left - run.left).abs() < STRUCK);
     let mut said = BTreeSet::new();
     for (k, run) in runs.iter().enumerate() {
         if (run.left < -EDGE || run.right > canvas.w as f32 + EDGE) && said.insert(run.text.clone()) {
@@ -2774,6 +2862,9 @@ fn write_png(path: &Path, canvas: &Canvas) -> Result<()> {
     }
     Ok(())
 }
+
+/// How far apart, in pixels, the two strokes of a bold text lie at most.
+const STRUCK: f32 = 2.0;
 
 /// How far, in pixels, a text's box may reach past the screen's edge or
 /// into another's before the preview says so.

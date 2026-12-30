@@ -363,15 +363,15 @@ impl App {
     }
 
     /// Whether a list is open under a round button of the bar: the file
-    /// manager's, or the editor's.
+    /// manager's, the editor's, or the terminal's.
     pub(super) fn menu_open(&self) -> bool {
-        self.state.folder_menu || self.state.editor.as_ref().is_some_and(|ed| ed.menu)
+        self.state.folder_menu || self.state.editor.as_ref().is_some_and(|ed| ed.menu) || self.term.as_ref().is_some_and(|term| term.menu)
     }
 
-    /// Close the list open under the file manager's round button or the
-    /// editor's, if one is open. The page under it stands as drawn with
-    /// the list taken off it, and the keys go back from a choice of the
-    /// list to the button.
+    /// Close the list open under the file manager's round button, the
+    /// editor's or the terminal's, if one is open. The page under it
+    /// stands as drawn with the list taken off it, and the keys go back
+    /// from a choice of the list to the button.
     pub(super) fn close_menu(&mut self) {
         let (of, button) = if std::mem::take(&mut self.state.folder_menu) {
             // Where a file to install is chosen, the button is that page's.
@@ -380,6 +380,9 @@ impl App {
         } else if let Some(ed) = self.state.editor.as_mut().filter(|ed| ed.menu) {
             ed.menu = false;
             (Screen::Editor, Action::Edit(EditPart::Do(EditAct::Menu)))
+        } else if let Some(term) = self.term.as_mut().filter(|term| term.menu) {
+            term.menu = false;
+            (Screen::Terminal, Action::Term(TermPart::Do(TermAct::Menu)))
         } else {
             return;
         };

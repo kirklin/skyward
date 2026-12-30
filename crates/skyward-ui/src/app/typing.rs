@@ -9,7 +9,7 @@ use super::*;
 /// Whether `action` is a key of the on-screen keyboard or of the rows above
 /// it, the terminal's or the editor's.
 pub(super) fn is_key(action: Action) -> bool {
-    matches!(action, Action::Type(_) | Action::TermKey(_) | Action::Edit(EditPart::Key(_)))
+    matches!(action, Action::Type(_) | Action::Term(TermPart::Key(_)) | Action::Edit(EditPart::Key(_)))
 }
 
 /// Whether a key held down types again and again: those that erase, those
@@ -20,19 +20,20 @@ fn repeats(action: Action) -> bool {
     matches!(
         action,
         Action::Type(Cap::Backspace)
-            | Action::TermKey(TermKey::Left | TermKey::Up | TermKey::Down | TermKey::Right)
+            | Action::Term(TermPart::Key(TermKey::Left | TermKey::Up | TermKey::Down | TermKey::Right | TermKey::PageUp | TermKey::PageDown))
             | Action::Edit(EditPart::Key(Left | Up | Down | Right | Delete | PageUp | PageDown | RaiseLine | LowerLine | Undo | Redo))
     )
 }
 
 impl App {
-    /// Whether Shift or Ctrl is on, for the key that turns it on and off;
+    /// Whether Shift, Ctrl or Alt is on, for the key that turns it on and off;
     /// none for any other key, and for one with nothing to turn.
     fn modifier_on(&self, action: Action) -> Option<bool> {
         match (action, self.state.layer) {
             (Action::Type(Cap::Shift), Layer::Shifted) => Some(true),
             (Action::Type(Cap::Shift), Layer::Letters) => Some(false),
-            (Action::TermKey(TermKey::Ctrl), _) => self.term.as_ref().map(|term| term.ctrl),
+            (Action::Term(TermPart::Key(TermKey::Ctrl)), _) => self.term.as_ref().map(|term| term.ctrl),
+            (Action::Term(TermPart::Key(TermKey::Alt)), _) => self.term.as_ref().map(|term| term.alt),
             _ => None,
         }
     }
@@ -239,18 +240,19 @@ impl App {
     }
 
     /// The keys fingers rest on, the choice of a list open over the page a
-    /// finger holds, and the control of the editor page one holds, show
-    /// held down: what is newly held or let go is drawn again.
+    /// finger holds, and the control of the editor or terminal page one
+    /// holds, show held down: what is newly held or let go is drawn again.
     pub(super) fn show_held(&mut self) {
         self.keep_keys_of_page();
-        let shown = |action: Action| matches!(action, Action::Type(_) | Action::Edit(EditPart::Key(_)));
+        let shown = is_key;
         let typing = self.key_holds.iter().filter(|hold| !matches!(hold.stage, KeyStage::Left | KeyStage::Spent) && shown(hold.action));
         let mut held: Vec<Action> = typing.map(|hold| hold.action).collect();
         match self.drag {
             Drag::Press {
-                action: Some(choice @ (Action::PickSecurity(_) | Action::TickEntries | Action::NewFolder | Action::NewFile | Action::Sort(_) | Action::ToggleHidden | Action::PickText(_) | Action::Edit(EditPart::Do(_)))),
+                action: Some(choice @ (Action::PickSecurity(_) | Action::TickEntries | Action::NewFolder | Action::NewFile | Action::Sort(_) | Action::ToggleHidden | Action::PickText(_) | Action::Edit(EditPart::Do(_)) | Action::Term(TermPart::Do(_)))),
                 ..
             } => held.push(choice),
+            Drag::Thumb { .. } if self.screen() == Screen::Terminal => held.push(Action::Term(TermPart::Thumb)),
             Drag::Thumb { .. } => held.push(Action::Edit(EditPart::Thumb)),
             _ => {}
         }
@@ -477,7 +479,7 @@ mod tests {
     fn ctrl_held_goes_with_every_key_another_finger_types() {
         let (f, i) = (fonts(), info());
         let mut app = terminal(&f, &i);
-        let ctrl = Action::TermKey(TermKey::Ctrl);
+        let ctrl = Action::Term(TermPart::Key(TermKey::Ctrl));
         assert!(down(&mut app, &f, &i, 0, ctrl, 0).is_empty());
         assert!(app.term.as_ref().unwrap().ctrl, "on as the finger comes down");
         assert_eq!(tap_with(&mut app, &f, &i, 1, key('c'), 10), vec![Effect::TermInput(vec![0x03])]);
@@ -534,7 +536,7 @@ mod tests {
         let (f, i) = (fonts(), info());
         let mut app = terminal(&f, &i);
         let left = vec![Effect::TermInput(b"\x1b[D".to_vec())];
-        let (x, y) = spot(&mut app, &f, &i, Action::TermKey(TermKey::Left));
+        let (x, y) = spot(&mut app, &f, &i, Action::Term(TermPart::Key(TermKey::Left)));
         assert!(app.touch(Touch::Down(0, x, y), &f, 1000).is_empty());
         assert_eq!(app.tick(1000 + REPEAT_DELAY_MS), left);
         assert_eq!(app.tick(1000 + REPEAT_DELAY_MS + REPEAT_MS), left);
@@ -637,7 +639,7 @@ mod tests {
     fn a_key_held_comes_to_nothing_once_its_page_is_left_or_the_panel_goes_dark() {
         let (f, i) = (fonts(), info());
         let mut app = terminal(&f, &i);
-        down(&mut app, &f, &i, 0, Action::TermKey(TermKey::Left), 1000);
+        down(&mut app, &f, &i, 0, Action::Term(TermPart::Key(TermKey::Left)), 1000);
         app.key(Key::Back, 1100);
         assert_ne!(app.screen(), Screen::Terminal);
         assert!(app.tick(1000 + REPEAT_DELAY_MS).is_empty(), "nothing is sent from another page");
@@ -698,11 +700,13 @@ mod tests {
 
         // A key that has begun to repeat is past giving way to the swipe.
         let mut app = terminal(&f, &i);
-        let (x, y) = spot(&mut app, &f, &i, Action::TermKey(TermKey::Right));
+        app.term_output(b"\x1b[?1049h");
+        let last = Action::Term(TermPart::Key(TermKey::PageDown));
+        let (x, y) = spot(&mut app, &f, &i, last);
         let edge = W as f32 - 50.0;
-        assert!(app.frame(&f, &i).hit(edge, y).is_some_and(|h| h.action == Action::TermKey(TermKey::Right)), "the key reaches the edge: {x}");
+        assert!(app.frame(&f, &i).hit(edge, y).is_some_and(|h| h.action == last), "the key reaches the edge: {x}");
         app.touch(Touch::Down(0, edge, y), &f, 1000);
-        assert_eq!(app.tick(1000 + REPEAT_DELAY_MS), vec![Effect::TermInput(b"\x1b[C".to_vec())]);
+        assert_eq!(app.tick(1000 + REPEAT_DELAY_MS), vec![Effect::TermInput(b"\x1b[6~".to_vec())]);
         app.touch(Touch::Move(0, edge - 90.0, y), &f, 1000 + REPEAT_DELAY_MS + 10);
         assert!(!matches!(app.drag, Drag::Edge { .. }));
         app.touch(Touch::Move(0, edge - 600.0, y), &f, 1000 + REPEAT_DELAY_MS + 20);

@@ -559,9 +559,13 @@ ended = "The shell ended: {status}"
 busy = "The terminal is running a command. End it, then try again"
 # On the terminal once its shell has ended; `how` is how it ended.
 restart = "{how}. Press Enter to start it again"
-# In the editor's list: set the type a size larger, or smaller.
+# In the list the terminal's round button opens: set the type a size larger,
+# or smaller, let go of all that was written, and end the shell with what it
+# runs to start another.
 larger_text = "Larger text"
 smaller_text = "Smaller text"
+clear = "Clear screen"
+start_over = "Restart terminal"
 
 # File transfer to a computer.
 [transfer]

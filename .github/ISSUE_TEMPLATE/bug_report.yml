@@ -36,7 +36,7 @@ body:
       description: |
         Shown beside "About phone" on Skyward's Settings page, and in the name of the zip you flashed.
         显示在 Skyward「设置」页面「关于本机」的右侧，也写在你刷入的 zip 的文件名里。
-      placeholder: v0.6.1
+      placeholder: v0.7.0
     validations:
       required: true
   - type: checkboxes

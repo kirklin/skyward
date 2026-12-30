@@ -804,7 +804,7 @@ mod tests {
         assert_eq!(term.typed(Cap::Space, false), b" ");
         assert_eq!(term.typed(Cap::Backspace, false), [0x7f]);
         assert_eq!(term.typed(Cap::Enter, false), b"\r");
-        assert!(term.typed(Cap::Show(Layer::Digits), false).is_empty());
+        assert!(term.typed(Cap::Show(Layer::Symbols), false).is_empty());
         assert_eq!(term.key(TermKey::Esc), [0x1b]);
         assert_eq!(term.key(TermKey::Tab), b"\t");
     }
@@ -814,7 +814,7 @@ mod tests {
         let mut term = Term::new(24, 80);
         assert!(term.key(TermKey::Ctrl).is_empty());
         assert!(term.ctrl);
-        assert!(term.typed(Cap::Show(Layer::Digits), false).is_empty(), "changing the layer keeps it held");
+        assert!(term.typed(Cap::Show(Layer::Symbols), false).is_empty(), "changing the layer keeps it held");
         assert_eq!(term.typed(Cap::Char('c'), false), [0x03]);
         assert!(!term.ctrl, "it lasts one key");
         assert_eq!(term.typed(Cap::Char('c'), false), b"c");

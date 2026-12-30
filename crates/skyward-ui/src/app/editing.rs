@@ -186,11 +186,11 @@ impl App {
         }
     }
 
-    /// Open the bar that goes to a line, whose number the keyboard's digits
-    /// type.
+    /// Open the bar that goes to a line, whose number the digits along the
+    /// keyboard's top type.
     fn open_goto(&mut self) {
         self.ed_mut().open_goto();
-        self.state.layer = Layer::Digits;
+        self.state.layer = Layer::Letters;
     }
 
     /// Set the editor's type to `size` dp, or as near as it goes; the line
@@ -946,7 +946,7 @@ mod tests {
         let mut app = reading(&f, &long());
         tap(&mut app, &f, &i, act(EditAct::Menu));
         tap_at(&mut app, &f, &i, act(EditAct::Goto), 1000);
-        assert_eq!((ed(&app).under(), app.state.layer), (Under::Line, Layer::Digits), "the keyboard comes up on its digits under the bar");
+        assert_eq!((ed(&app).under(), app.state.layer), (Under::Line, Layer::Letters), "the keyboard comes up under the bar");
         check_drawn(&mut app, &f, &i, 1100);
         tap_at(&mut app, &f, &i, Action::Type(Cap::Enter), 1200);
         assert!(ed(&app).bar.is_some(), "with no number typed the bar stays");
@@ -1202,7 +1202,7 @@ mod tests {
         tap_at(&mut app, &f, &i, key(EditKey::Within), 7100);
         assert_eq!(toast(&app), Some("没有匹配的括号"));
         tap_at(&mut app, &f, &i, key(EditKey::Goto), 8000);
-        assert_eq!((ed(&app).under(), app.state.layer), (Under::Line, Layer::Digits));
+        assert_eq!((ed(&app).under(), app.state.layer), (Under::Line, Layer::Letters));
     }
 
     #[test]
@@ -1570,12 +1570,12 @@ mod tests {
         tap_at(&mut app, &f, &i, key(EditKey::Redo), 2000);
         assert_eq!(ed(&app).text(), "xyone\ntwo\n");
         // The button that opens the bar that finds closes it, too, and
-        // takes the keyboard from the digits of a line's number.
+        // takes the place of the one that goes to a line.
         tap_at(&mut app, &f, &i, act(EditAct::Menu), 3000);
         tap_at(&mut app, &f, &i, act(EditAct::Goto), 3100);
-        assert_eq!(app.state.layer, Layer::Digits);
+        assert_eq!(ed(&app).under(), Under::Line);
         tap_at(&mut app, &f, &i, act(EditAct::Find), 3200);
-        assert_eq!((ed(&app).under(), app.state.layer), (Under::Find, Layer::Letters));
+        assert_eq!(ed(&app).under(), Under::Find);
         tap_at(&mut app, &f, &i, act(EditAct::Find), 3300);
         assert_eq!(ed(&app).under(), Under::Keys);
         check_drawn(&mut app, &f, &i, 3400);

@@ -1040,7 +1040,6 @@ mod tests {
         tap(&mut app, &f, &i, Action::Type(Cap::Shift));
         type_text(&mut app, &f, &i, "ab");
         assert_eq!(app.state.search, "Ab");
-        tap(&mut app, &f, &i, Action::Type(Cap::Show(Layer::Digits)));
         type_text(&mut app, &f, &i, "1");
         tap(&mut app, &f, &i, Action::Type(Cap::Show(Layer::Symbols)));
         type_text(&mut app, &f, &i, "|");

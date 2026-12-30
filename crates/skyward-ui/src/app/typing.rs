@@ -269,8 +269,6 @@ impl App {
         let held = &self.state.held;
         let changed = was.iter().filter(|a| !held.contains(a)).chain(held.iter().filter(|a| !was.contains(a)));
         let rects: Option<Vec<Rect>> = self.frame.as_ref().and_then(|fr| {
-            // Two keys of the digits type a comma, and two a full stop: each
-            // shows held with the other.
             let of_page = |a: &Action| fr.hits.iter().filter(|h| h.action == *a).map(|h| h.rect).collect::<Vec<Rect>>();
             let of_list = |a: &Action| fr.menu.as_ref()?.hits.iter().find(|h| h.action == *a).map(|h| Rect { y: h.rect.y + scroll, ..h.rect });
             let in_bar = |a: &Action| fr.buttons.iter().any(|button| button.action == *a);
@@ -334,16 +332,19 @@ mod tests {
     }
 
     #[test]
-    fn both_keys_that_type_a_comma_are_drawn_as_one_is_held() {
+    fn a_key_held_on_either_side_of_the_space_bar_is_drawn() {
         let (f, i) = (fonts(), info());
         let mut app = editing(&f, &i, b"a");
-        app.state.layer = Layer::Digits;
+        app.state.layer = Layer::Symbols;
         app.refresh();
         check_drawn(&mut app, &f, &i, 1000);
-        down(&mut app, &f, &i, 0, key(','), 2000);
-        check_drawn(&mut app, &f, &i, 2010);
-        app.touch(Touch::Up(0), &f, 2050);
-        check_drawn(&mut app, &f, &i, 2060);
+        for (k, ch) in [',', '?', '.', '7'].into_iter().enumerate() {
+            let at = 2000 + 100 * k as u64;
+            down(&mut app, &f, &i, 0, key(ch), at);
+            check_drawn(&mut app, &f, &i, at + 10);
+            app.touch(Touch::Up(0), &f, at + 50);
+            check_drawn(&mut app, &f, &i, at + 60);
+        }
     }
 
     #[test]

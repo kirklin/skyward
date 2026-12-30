@@ -3145,15 +3145,14 @@ fn fitted_px(c: &Canvas, face: &Face, text: &str, most: f32, least: f32, room: f
     }
 }
 
-/// Which keys the on-screen keyboard shows.
+/// Which keys the on-screen keyboard shows under its digits, which are
+/// always there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Layer {
     Letters,
     /// Capitals, for the next letter typed.
     Shifted,
-    /// Digits and the common symbols.
-    Digits,
-    /// The rest of the ASCII symbols.
+    /// Every ASCII symbol.
     Symbols,
 }
 
@@ -3169,23 +3168,28 @@ pub enum Cap {
     Show(Layer),
 }
 
-/// The keys between the side keys of each row, per layer. Together the
-/// digit and symbol layers hold every printable ASCII character.
+/// The digits, along the top of the keyboard whatever it shows under them.
+const DIGITS: &str = "1234567890";
+
+/// The keys of the three rows under the digits, per layer, between the side
+/// keys of the last. The symbols, with those beside the space bar, are
+/// every one ASCII has.
 fn rows(layer: Layer) -> [&'static str; 3] {
     match layer {
         Layer::Letters | Layer::Shifted => ["qwertyuiop", "asdfghjkl", "zxcvbnm"],
-        Layer::Digits => ["1234567890", "-/:;()$&@\"", ".,?!'"],
-        Layer::Symbols => ["[]{}#%^*+=", "_\\|~<>`", ".,?!'"],
+        Layer::Symbols => ["-/:;()$&@\"", "[]{}#%^*+=", "_\\|~<>`'!"],
     }
 }
 
 const KEY_H_DP: f32 = 44.0;
+/// How tall the digits' keys are.
+const DIGIT_H_DP: f32 = 38.0;
 /// How round a key's corners are.
 pub const KEY_RADIUS_DP: f32 = 6.0;
 const KEY_GAP_X_DP: f32 = 5.5;
 /// How far in from a key's sides, in dp, the word on it stays.
 const KEY_WORD_INSET_DP: f32 = 8.0;
-const KEY_GAP_Y_DP: f32 = 11.0;
+const KEY_GAP_Y_DP: f32 = 9.0;
 const KEYBOARD_PAD_X_DP: f32 = 3.5;
 const KEYBOARD_TOP_DP: f32 = 9.0;
 /// Room under the last row for the gesture area of the screen's edge.
@@ -3194,14 +3198,14 @@ const KEYBOARD_BOTTOM_DP: f32 = 26.0;
 /// How tall the keyboard is on this theme's screen.
 pub fn keyboard_height(t: &Theme) -> f32 {
     let m = &t.m;
-    m.dp(KEYBOARD_TOP_DP + 4.0 * KEY_H_DP + 3.0 * KEY_GAP_Y_DP + KEYBOARD_BOTTOM_DP)
+    m.dp(KEYBOARD_TOP_DP + DIGIT_H_DP + 4.0 * (KEY_GAP_Y_DP + KEY_H_DP) + KEYBOARD_BOTTOM_DP)
 }
 
 /// The on-screen keyboard across the bottom of the screen, its top at
-/// `top`: four rows of keys in `layer`, those `pressed` drawn held down,
-/// and the return key saying what it does; its words in `l`. Returns where
-/// each key answers a touch, the gaps between keys shared out among their
-/// neighbours.
+/// `top`: the digits and under them four rows of keys in `layer`, those
+/// `pressed` drawn held down, and the return key saying what it does; its
+/// words in `l`. Returns where each key answers a touch, the gaps between
+/// keys shared out among their neighbours.
 #[allow(clippy::too_many_arguments)]
 pub fn keyboard(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, layer: Layer, pressed: &[Cap], enter: &str) -> Vec<(Rect, Cap)> {
     let m = &t.m;
@@ -3217,49 +3221,55 @@ pub fn keyboard(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, layer: 
     let (pad, gx, gy, kh) = (m.dp(KEYBOARD_PAD_X_DP), m.dp(KEY_GAP_X_DP), m.dp(KEY_GAP_Y_DP), m.dp(KEY_H_DP));
     let kw = (kb_w - pad * 2.0 - gx * 9.0) / 10.0;
     let side_w = kw * 1.35;
-    let row_top = |r: usize| top + m.dp(KEYBOARD_TOP_DP) + r as f32 * (kh + gy);
+    let digits_top = top + m.dp(KEYBOARD_TOP_DP);
+    let row_top = |r: usize| digits_top + m.dp(DIGIT_H_DP) + gy + r as f32 * (kh + gy);
     let mut keys: Vec<(Rect, Cap)> = Vec::new();
     let [first, second, third] = rows(layer);
     // Rows of plain keys are centred: the letters' second row sits half a
     // key in, as on any phone keyboard.
     let centred = |n: usize, width: f32| kb_x + (kb_w - (n as f32 * width + (n as f32 - 1.0) * gx)) / 2.0;
-    for (r, row) in [first, second].iter().enumerate() {
-        let n = row.chars().count();
-        let x0 = centred(n, kw);
+    for (row, y, h) in [(DIGITS, digits_top, m.dp(DIGIT_H_DP)), (first, row_top(0), kh), (second, row_top(1), kh)] {
+        let x0 = centred(row.chars().count(), kw);
         for (k, ch) in row.chars().enumerate() {
-            keys.push((Rect::new(x0 + k as f32 * (kw + gx), row_top(r), kw, kh), Cap::Char(ch)));
+            keys.push((Rect::new(x0 + k as f32 * (kw + gx), y, kw, h), Cap::Char(ch)));
         }
     }
-    let (left, right) = (kb_x + pad, kb_x + kb_w - pad - side_w);
-    let shift = match layer {
-        Layer::Letters | Layer::Shifted => Cap::Shift,
-        Layer::Digits => Cap::Show(Layer::Symbols),
-        Layer::Symbols => Cap::Show(Layer::Digits),
+    let (left, end) = (kb_x + pad, kb_x + kb_w - pad);
+    // The symbols' last row runs from the left edge, with no key for
+    // capitals before it, and leaves a key's width to erase with.
+    let (x0, mid_w, erase_w) = match layer {
+        Layer::Letters | Layer::Shifted => {
+            keys.push((Rect::new(left, row_top(2), side_w, kh), Cap::Shift));
+            let n = third.chars().count() as f32;
+            let room = kb_w - (pad + side_w + gx * 2.0) * 2.0;
+            let mid_w = ((room - (n - 1.0) * gx) / n).min(kw * 1.4);
+            (centred(third.chars().count(), mid_w), mid_w, side_w)
+        }
+        Layer::Symbols => (left, kw, kw),
     };
-    keys.push((Rect::new(left, row_top(2), side_w, kh), shift));
-    let n = third.chars().count();
-    let room = right - gx * 2.0 - (left + side_w + gx * 2.0);
-    let mid_w = ((room - (n as f32 - 1.0) * gx) / n as f32).min(kw * 1.4);
-    let x0 = centred(n, mid_w);
     for (k, ch) in third.chars().enumerate() {
         keys.push((Rect::new(x0 + k as f32 * (mid_w + gx), row_top(2), mid_w, kh), Cap::Char(ch)));
     }
-    keys.push((Rect::new(right, row_top(2), side_w, kh), Cap::Backspace));
+    keys.push((Rect::new(end - erase_w, row_top(2), erase_w, kh), Cap::Backspace));
     let switch = match layer {
-        Layer::Letters | Layer::Shifted => Cap::Show(Layer::Digits),
-        Layer::Digits | Layer::Symbols => Cap::Show(Layer::Letters),
+        Layer::Letters | Layer::Shifted => Cap::Show(Layer::Symbols),
+        Layer::Symbols => Cap::Show(Layer::Letters),
     };
     // The return key is as wide as its word takes, of the room the space
     // bar can spare it.
     let inset = m.dp(KEY_WORD_INSET_DP);
     let enter_w = (c.text_width(&f.heading, enter, m.sub_px) + inset * 2.0).clamp(kw * 2.2, kw * 3.6);
-    let space_x = left + side_w + gx + kw + gx;
-    let space_w = kb_x + kb_w - pad - enter_w - gx - kw - gx - space_x;
     keys.push((Rect::new(left, row_top(3), side_w, kh), switch));
-    keys.push((Rect::new(left + side_w + gx, row_top(3), kw, kh), Cap::Char(',')));
+    let mut space_x = left + side_w + gx;
+    let before: &[char] = if layer == Layer::Symbols { &[',', '?'] } else { &[','] };
+    for &ch in before {
+        keys.push((Rect::new(space_x, row_top(3), kw, kh), Cap::Char(ch)));
+        space_x += kw + gx;
+    }
+    let space_w = end - enter_w - gx - kw - gx - space_x;
     keys.push((Rect::new(space_x, row_top(3), space_w, kh), Cap::Space));
     keys.push((Rect::new(space_x + space_w + gx, row_top(3), kw, kh), Cap::Char('.')));
-    keys.push((Rect::new(kb_x + kb_w - pad - enter_w, row_top(3), enter_w, kh), Cap::Enter));
+    keys.push((Rect::new(end - enter_w, row_top(3), enter_w, kh), Cap::Enter));
 
     let radius = m.dp(KEY_RADIUS_DP);
     let glyph_px = m.dp(21.0);
@@ -3284,7 +3294,6 @@ pub fn keyboard(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, layer: 
             }
             Cap::Space => c.text_center_in(&f.body, l.pick(texts::keyboard::SPACE), cx, cy, m.sub_px, ink, r.w - inset * 2.0),
             Cap::Enter => c.text_center_in(&f.heading, enter, cx, cy, m.sub_px, Rgba::rgb(255, 255, 255), r.w - inset * 2.0),
-            Cap::Show(Layer::Digits) => c.text_center(&f.heading, "123", cx, cy, m.sub_px, ink),
             Cap::Show(Layer::Symbols) => c.text_center(&f.heading, "#+=", cx, cy, m.sub_px, ink),
             Cap::Show(_) => c.text_center(&f.heading, "abc", cx, cy, m.sub_px, ink),
             Cap::Shift => {
@@ -3962,6 +3971,34 @@ mod tests {
     }
 
     #[test]
+    fn the_keyboard_types_every_printable_ascii_character_each_from_one_key() {
+        let f = crate::font::bundled();
+        for (w, h, px) in [(1200, 2608, 3.25), (1440, 3200, 3.5), (2800, 1980, 2.25)] {
+            let t = Theme::light(w, h, px);
+            let mut c = Canvas::new(w, h);
+            let top = h as f32 - keyboard_height(&t);
+            let mut types: Vec<char> = vec![' '];
+            for layer in [Layer::Letters, Layer::Shifted, Layer::Symbols] {
+                let keys = keyboard(&mut c, &t, &f, Lang::Ru, top, layer, &[], "Расшифровать");
+                let typed: Vec<char> = keys.iter().filter_map(|(_, cap)| if let Cap::Char(ch) = cap { Some(*ch) } else { None }).collect();
+                assert_eq!(typed[..10].iter().collect::<String>(), DIGITS, "{layer:?} has the digits along its top");
+                assert_eq!(typed.iter().collect::<std::collections::BTreeSet<_>>().len(), typed.len(), "{layer:?} has no character twice");
+                types.extend(typed.iter().map(|ch| if layer == Layer::Shifted { ch.to_ascii_uppercase() } else { *ch }));
+                for (k, (a, cap)) in keys.iter().enumerate() {
+                    assert!(a.x >= 0.0 && a.x + a.w <= w as f32 && a.y >= top && a.y + a.h <= h as f32, "{cap:?} on the keyboard");
+                    let over = |b: &Rect| a.x + a.w > b.x + 0.5 && b.x + b.w > a.x + 0.5 && a.y + a.h > b.y + 0.5 && b.y + b.h > a.y + 0.5;
+                    let other = keys[k + 1..].iter().find(|(b, _)| over(b));
+                    assert!(other.is_none(), "{cap:?} and {other:?} answer the same touch in {layer:?}");
+                    assert!(a.w >= t.m.dp(30.0), "{cap:?} is wide enough for a finger");
+                }
+            }
+            for ch in ' '..='~' {
+                assert!(types.contains(&ch), "{ch:?} can be typed");
+            }
+        }
+    }
+
+    #[test]
     fn every_language_s_words_on_keys_and_sliders_stay_legible() {
         let t = Theme::light(1200, 2608, 3.0);
         let f = crate::font::bundled();
@@ -3973,7 +4010,9 @@ mod tests {
             let enters =
                 [texts::page::DECRYPT, texts::wlan::CONNECT, texts::common::DONE, texts::search::SEARCH, texts::keyboard::ENTER, texts::keyboard::NEW_LINE];
             for enter in enters {
-                keyboard(&mut c, &t, &f, l, 1000.0, Layer::Letters, &[], l.pick(enter));
+                for layer in [Layer::Letters, Layer::Symbols] {
+                    keyboard(&mut c, &t, &f, l, 1000.0, layer, &[], l.pick(enter));
+                }
             }
             keypad(&mut c, &t, &f, l, 1000.0, &[]);
             let slides: Vec<&str> = file["confirm"].as_table().unwrap().values().map(|text| text.as_str().unwrap()).collect();

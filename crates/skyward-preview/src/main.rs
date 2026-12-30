@@ -1801,7 +1801,7 @@ fn main() -> Result<()> {
         ("126-editor-changed-light", Screen::Files, false, &|app, f| {
             app.text_opened(f, "/data/adb/service.d/tune.sh".into(), Ok(Some(EDITOR_SAMPLE.into())), 0);
             tap_text(app, f, 0, 30, 100);
-            let keys = [Cap::Space, Cap::Show(Layer::Digits), Cap::Char('-'), Cap::Show(Layer::Letters), Cap::Char('x')];
+            let keys = [Cap::Space, Cap::Show(Layer::Symbols), Cap::Char('-'), Cap::Show(Layer::Letters), Cap::Char('x')];
             let at = type_keys(app, f, &info, &keys, 600);
             alone(app, at)
         }),
@@ -1847,7 +1847,7 @@ fn main() -> Result<()> {
         ("257-editor-dark-symbols", Screen::Files, true, &|app, f| {
             app.text_opened(f, "/vendor/etc/init/hw/init.target.performance.rc".into(), Ok(Some(editor_config().into_bytes())), 0);
             tap_text(app, f, 6, 12, 100);
-            let at = type_keys(app, f, &info, &[Cap::Show(Layer::Digits), Cap::Show(Layer::Symbols)], 600);
+            let at = type_keys(app, f, &info, &[Cap::Show(Layer::Symbols)], 600);
             alone(app, at)
         }),
         // A word held while the file is read: it is selected between its

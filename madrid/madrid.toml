@@ -1,0 +1,32 @@
+# Skyward device profile for experimental Global 4.0.5.0, recovery in vendor_boot v4.
+[device]
+codename = "madrid"
+brand = "Xiaomi"
+model = "Xiaomi 18 Pro Max"
+ab = true
+soc = { hans = "第六代骁龙8超级至尊版", hant = "Snapdragon 8 Elite Extreme Gen 6", en = "Snapdragon 8 Elite Extreme Gen 6" }
+os_version_prop = "ro.mi.os.version.incremental"
+
+# Main panel, not the rear display.
+[display]
+width = 1208
+height = 2624
+density = 480
+diagonal = 6.9
+
+# Global 5 4K. In B, prepare() reads only the pinned ramdisk copies.
+# Retain the normal sources for other modes. Follow factory modules.load.
+[modules]
+sources = ["vendor_boot", "vendor_dlkm", "vendor", "system_dlkm"]
+load = ["xiaomi_touch", "goodix_core_9926", "goodix_core"]
+
+# Keep the GT9926 raw stream for the isolated front-panel THP worker.
+# On madrid, turning it off stops the interrupt stream.
+[touch]
+writes = []
+
+[partitions]
+mounted = []
+
+# No [stock]: the stock recovery is a vendor_boot v4 fragment.
+# Skyward's stock command expects a standalone recovery partition.

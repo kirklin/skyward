@@ -326,6 +326,21 @@ mod tests {
     use crate::app::testing::*;
 
     #[test]
+    fn madrid_slot_a_is_opt_in_and_does_not_change_the_saved_selection() {
+        let (f, i) = (fonts(), info());
+        let mut app = opened(Screen::Backup, &f, &i);
+        app.data_waiting(Some((10, Keys::Digits)));
+        app.state.madrid_from_a = Some(false);
+        app.state.verify = false;
+        let old = app.state.backup;
+        tap(&mut app, &f, &i, Action::MadridSourceA);
+        assert!(matches!(swipe(&mut app, &f, &i, Confirm::Backup).as_slice(),
+            [Effect::Backup { from_a: true, parts: [true, true, false, false, false], verify: true, .. }]));
+        assert_eq!(app.state.backup, old);
+        assert!(!app.state.verify);
+    }
+
+    #[test]
     fn a_backup_takes_what_is_ticked_to_where_it_is_sent() {
         let (f, i) = (fonts(), info());
         let mut app = opened(Screen::Backup, &f, &i);
@@ -334,7 +349,7 @@ mod tests {
         assert_eq!(app.deadline(0), Some(TOAST_MS), "and says so");
         // The owner's files open first; another user's still wait.
         app.data_waiting(Some((10, Keys::Digits)));
-        let first = Effect::Backup { parts: [true, true, false, false, true], place: Place::Storage, compress: false, verify: true, name: None, note: None };
+        let first = Effect::Backup { from_a: false, parts: [true, true, false, false, true], place: Place::Storage, compress: false, verify: true, name: None, note: None };
         assert_eq!(swipe(&mut app, &f, &i, Confirm::Backup), vec![first]);
         tap(&mut app, &f, &i, Action::BackupPart(MEDIA_PART));
         assert!(swipe(&mut app, &f, &i, Confirm::Backup).is_empty(), "the users' own files are backed up only with every user's files open");
@@ -350,7 +365,7 @@ mod tests {
         assert!(swipe(&mut app, &f, &i, Confirm::Backup).is_empty(), "no drive is plugged in");
         app.set_usb_drive(Some(UsbDrive::Shown));
         tap(&mut app, &f, &i, Action::BackupPart(MEDIA_PART));
-        let second = Effect::Backup { parts: [false, true, true, true, true], place: Place::UsbDrive, compress: true, verify: false, name: None, note: None };
+        let second = Effect::Backup { from_a: false, parts: [false, true, true, true, true], place: Place::UsbDrive, compress: true, verify: false, name: None, note: None };
         assert_eq!(swipe(&mut app, &f, &i, Confirm::Backup), vec![second]);
         for k in 1..5 {
             tap(&mut app, &f, &i, Action::BackupPart(k));

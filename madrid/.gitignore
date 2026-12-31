@@ -1,0 +1,8 @@
+__pycache__/
+*.img
+*.img.*
+*.zip
+*.bin
+*.elf
+*.ko
+vendor_boot*.json

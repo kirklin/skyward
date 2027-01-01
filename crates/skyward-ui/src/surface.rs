@@ -860,6 +860,22 @@ pub mod kms {
                 return Err(anyhow!("canvas {}x{} does not match the display {}x{}", canvas.w, canvas.h, self.w, self.h));
             }
             let order = self.order;
+            self.settle()?;
+            // A display turned off comes back in the panel's preferred mode,
+            // and its driver wants that mode given to a CRTC that is not
+            // running: asked for in the same commit that starts the CRTC
+            // again, msm_drm reads the whole commit as invalid and returns
+            // EINVAL, and the frame never goes up. So the mode is given
+            // first, with the CRTC still stopped, and the frame then starts
+            // it.
+            if self.power == Power::Off {
+                let mut setup = atomic::AtomicModeReq::new();
+                setup.add_property(self.crtc, self.mode_id, self.preferred);
+                if let Some((id, value)) = self.spr {
+                    setup.add_property(self.crtc, id, value);
+                }
+                self.card.atomic_commit(AtomicCommitFlags::ALLOW_MODESET, setup).context("give the panel its mode back")?;
+            }
             let buf = &self.bufs[self.back];
             let pitch = buffer::Buffer::pitch(&buf.db) as usize;
             let row = self.w as usize * 4;
@@ -890,13 +906,8 @@ pub mod kms {
             }
             if self.power == Power::Off {
                 req.add_property(self.crtc, self.active, property::Value::Boolean(true));
-                req.add_property(self.crtc, self.mode_id, self.preferred);
-                if let Some((id, setup)) = self.spr {
-                    req.add_property(self.crtc, id, setup);
-                }
                 flags |= AtomicCommitFlags::ALLOW_MODESET;
             }
-            self.settle()?;
             self.card.atomic_commit(flags, req).context(if self.power == Power::On { "flip" } else { "turn the display on" })?;
             if self.power == Power::Off {
                 self.slow = self.fastest.is_some();

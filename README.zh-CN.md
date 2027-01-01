@@ -18,9 +18,12 @@ Skyward 是使用 Rust 编写的 recovery，从零开始编写。
 `marble` 加入 Redmi Note 12 Turbo（第二代骁龙 7+ 移动平台）的支持，按照国行
 OS3.0.5.0.VMRCNXM 完整包（Android 15）构建。上游的 `main` 在这里仍为 `main`。
 本分支的发布在 [Releases](https://github.com/lingdiansr/skyward-marble/releases)，
-标签在上游版本后加 `-rc.N` 之类的预发布后缀，例如 `v0.5.1-rc.1`；镜像自身的更新
+标签在上游版本后加 `-rc.N` 之类的预发布后缀，例如 `v0.7.0-rc.1`；镜像自身的更新
 检查指向本 fork 的 Releases。镜像也可以按[构建](#构建)中的步骤构建，再刷入
-recovery 分区。
+recovery 分区。从 `v0.7.0-rc.1` 起，本分支同步上游 Skyward `0.7.0` 的更改，并
+基于江南的 HyperOS 4.0.100.5 移植 18 Pro Max Beta 版系统包
+（`OS4.0.100.5.XEOCNXM`，Android 17）适配这台手机；recovery 本身仍基于原厂
+OS3.0.5.0.VMRCNXM 构建。
 
 这台手机的原厂 recovery 比上游构建所基于的 recovery 少了很多东西：没有
 servicemanager，也不挂载 binder 文件系统；自身用户空间是 Android 12L，已安装的
@@ -205,11 +208,11 @@ Release 标为预发布。
 
 ## 安装 Skyward
 
-Skyward 需要已解锁的 bootloader。从本 fork 的 [Releases](https://github.com/lingdiansr/skyward-marble/releases) 下载对应机型的 zip，或者按[构建](#构建)中的步骤构建镜像。每个 zip 以版本和机型代号命名，例如 `skyward-v0.5.1-rc.1-marble.zip`；版本在上游版本后加预发布后缀，例如 `v0.5.1-rc.1`，发布页上同时标出机型。使用 `SHA256SUMS` 核对并解压之后，在手机处于 fastboot 模式的时候，把其中的镜像刷入当前运行槽位的 recovery 分区：
+Skyward 需要已解锁的 bootloader。从本 fork 的 [Releases](https://github.com/lingdiansr/skyward-marble/releases) 下载对应机型的 zip，或者按[构建](#构建)中的步骤构建镜像。每个 zip 以版本和机型代号命名，例如 `skyward-v0.7.0-rc.1-marble.zip`；版本在上游版本后加预发布后缀，例如 `v0.7.0-rc.1`，发布页上同时标出机型。使用 `SHA256SUMS` 核对并解压之后，在手机处于 fastboot 模式的时候，把其中的镜像刷入当前运行槽位的 recovery 分区：
 
 ```sh
-unzip skyward-v0.5.1-rc.1-marble.zip
-fastboot flash recovery skyward-v0.5.1-rc.1-marble.img
+unzip skyward-v0.7.0-rc.1-marble.zip
+fastboot flash recovery skyward-v0.7.0-rc.1-marble.img
 fastboot reboot recovery
 ```
 

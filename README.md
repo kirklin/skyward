@@ -264,7 +264,7 @@ not been verified.
 Skyward needs an unlocked bootloader. Download the zip for this phone from the
 fork's [Releases](https://github.com/lingdiansr/skyward-marble/releases), or
 build the image as [Building](#building) shows. Each zip is named after its
-version and the phone's codename, such as `skyward-v0.7.0-rc.1-marble.zip`, and
+version and the phone's codename, such as `skyward-v0.7.2-marble.zip`, and
 its version is `0.<upstream minor>.<branch version>`, optionally with a
 pre-release suffix such as `-rc.1`: the minor follows upstream and the last
 number is maintained by this branch; the release shows it under the phone's
@@ -273,8 +273,8 @@ model too. Check it against
 the slot the phone runs from, with the phone in fastboot mode:
 
 ```sh
-unzip skyward-v0.7.0-rc.1-marble.zip
-fastboot flash recovery skyward-v0.7.0-rc.1-marble.img
+unzip skyward-v0.7.2-marble.zip
+fastboot flash recovery skyward-v0.7.2-marble.img
 fastboot reboot recovery
 ```
 

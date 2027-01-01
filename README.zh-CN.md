@@ -212,11 +212,11 @@ supplicant 是 Android 12L 构建，运行在 recovery 自己的 12L 链接器�
 
 ## 安装 Skyward
 
-Skyward 需要已解锁的 bootloader。从本 fork 的 [Releases](https://github.com/lingdiansr/skyward-marble/releases) 下载对应机型的 zip，或者按[构建](#构建)中的步骤构建镜像。每个 zip 以版本和机型代号命名，例如 `skyward-v0.7.0-rc.1-marble.zip`；版本为 `0.<上游次版本>.<本分支版本>`，可加 `-rc.1` 之类的预发布后缀：第二级版本号跟随上游，第三级版本号由本分支维护，发布页上同时标出机型。使用 `SHA256SUMS` 核对并解压之后，在手机处于 fastboot 模式的时候，把其中的镜像刷入当前运行槽位的 recovery 分区：
+Skyward 需要已解锁的 bootloader。从本 fork 的 [Releases](https://github.com/lingdiansr/skyward-marble/releases) 下载对应机型的 zip，或者按[构建](#构建)中的步骤构建镜像。每个 zip 以版本和机型代号命名，例如 `skyward-v0.7.2-marble.zip`；版本为 `0.<上游次版本>.<本分支版本>`，可加 `-rc.1` 之类的预发布后缀：第二级版本号跟随上游，第三级版本号由本分支维护，发布页上同时标出机型。使用 `SHA256SUMS` 核对并解压之后，在手机处于 fastboot 模式的时候，把其中的镜像刷入当前运行槽位的 recovery 分区：
 
 ```sh
-unzip skyward-v0.7.0-rc.1-marble.zip
-fastboot flash recovery skyward-v0.7.0-rc.1-marble.img
+unzip skyward-v0.7.2-marble.zip
+fastboot flash recovery skyward-v0.7.2-marble.img
 fastboot reboot recovery
 ```
 

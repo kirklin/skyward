@@ -2957,15 +2957,22 @@ const OUTPUT_TOP_DP: f32 = 18.0;
 /// From the baseline of the card's last line to its foot.
 const OUTPUT_FOOT_DP: f32 = 20.0;
 
-/// One line a program showed, as its card lays it out: in the monospaced
-/// face where it has every character of the line, so that what is laid out
-/// in columns stays so, and in the body face otherwise; wrapped to the
-/// card, on one line at least.
-fn output_line<'f>(c: &Canvas, t: &Theme, f: &'f Fonts, line: &str) -> (&'f Face, Vec<String>) {
+/// One line a program showed, as its card lays it out: whether it is in
+/// the monospaced face where that has every character of the line, so that
+/// what is laid out in columns stays so, and the line wrapped to the card,
+/// on one line at least.
+fn output_parts(c: &Canvas, t: &Theme, f: &Fonts, line: &str) -> (bool, Vec<String>) {
     let m = &t.m;
-    let face = if line.chars().all(|ch| f.mono.has(ch)) { &f.mono } else { &f.body };
+    let mono = line.chars().all(|ch| f.mono.has(ch));
+    let face = if mono { &f.mono } else { &f.body };
     let parts = wrap(c, face, line, m.sub_px, m.w as f32 - 2.0 * (m.margin + m.inner));
-    (face, if parts.is_empty() { vec![String::new()] } else { parts })
+    (mono, if parts.is_empty() { vec![String::new()] } else { parts })
+}
+
+/// One line a program showed, with the face its card draws it in.
+fn output_line<'f>(c: &Canvas, t: &Theme, f: &'f Fonts, line: &str) -> (&'f Face, Vec<String>) {
+    let (mono, parts) = output_parts(c, t, f, line);
+    (if mono { &f.mono } else { &f.body }, parts)
 }
 
 /// Where a line's baseline sits in a band as tall as the line, the ink of
@@ -2990,7 +2997,7 @@ pub fn output_edges(c: &Canvas, t: &Theme, f: &Fonts, top: f32, lines: &[String]
     let mut edges = Vec::with_capacity(lines.len() + 1);
     edges.push(y);
     for (k, line) in lines.iter().enumerate() {
-        let (_, parts) = output_line(c, t, f, line);
+        let (_, parts) = output_parts(c, t, f, line);
         let pad = if k == 0 { above } else { 0.0 } + if k + 1 == lines.len() { below } else { 0.0 };
         y += (pitch * parts.len() as f32 + pad).round();
         edges.push(y);
@@ -3019,37 +3026,96 @@ pub fn output_row(c: &mut Canvas, t: &Theme, f: &Fonts, lines: &[String], i: usi
     }
 }
 
+/// The wrapped lines of a program's output as a card lays them out: the
+/// lines' parts, whether each is monospaced, and where each row starts and
+/// ends. Kept by the page between frames so scrolling moves the rows
+/// instead of wrapping every line again.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OutputFit {
+    key: Option<u64>,
+    parts: Vec<(bool, Vec<String>)>,
+    edges: Vec<f32>,
+}
+
+fn output_key(lines: &[String], t: &Theme) -> u64 {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let m = &t.m;
+    let mut hasher = DefaultHasher::new();
+    lines.hash(&mut hasher);
+    m.w.hash(&mut hasher);
+    m.sub_px.to_bits().hash(&mut hasher);
+    m.margin.to_bits().hash(&mut hasher);
+    m.inner.to_bits().hash(&mut hasher);
+    hasher.finish()
+}
+
+impl OutputFit {
+    fn fit(&mut self, c: &Canvas, t: &Theme, f: &Fonts, lines: &[String], key: u64) {
+        if self.key == Some(key) {
+            return;
+        }
+        let (_, above, below) = output_layout(t, f);
+        let pitch = t.m.dp(OUTPUT_PITCH_DP);
+        let mut edges = Vec::with_capacity(lines.len() + 1);
+        let mut parts = Vec::with_capacity(lines.len());
+        let mut y = 0.0;
+        edges.push(y);
+        for (k, line) in lines.iter().enumerate() {
+            let (mono, laid) = output_parts(c, t, f, line);
+            let pad = if k == 0 { above } else { 0.0 } + if k + 1 == lines.len() { below } else { 0.0 };
+            y += (pitch * laid.len() as f32 + pad).round();
+            edges.push(y);
+            parts.push((mono, laid));
+        }
+        self.key = Some(key);
+        self.parts = parts;
+        self.edges = edges;
+    }
+}
+
 /// A card from `top` to `bottom` holding the lines of a program in a box
 /// that scrolls inside itself: `back` pixels back from the latest line, at
 /// most the returned furthest. Lines are scrolled with the box, clipped to
-/// it, and the box's height is what is left of the page.
-pub fn output_box(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, bottom: f32, lines: &[String], back: f32) -> f32 {
+/// it, and the box's height is what is left of the page. Its thumb stands
+/// at the right of the card, as a text card's does.
+pub fn output_box(c: &mut Canvas, t: &Theme, f: &Fonts, card: Rect, lines: &[String], fit: &mut OutputFit, back: f32) -> f32 {
     let m = &t.m;
     let (base, above, _) = output_layout(t, f);
     let pitch = m.dp(OUTPUT_PITCH_DP);
-    let edges = output_edges(c, t, f, 0.0, lines);
-    let content = edges.last().copied().unwrap_or(0.0);
-    let height = (bottom - top).max(0.0);
+    fit.fit(c, t, f, lines, output_key(lines, t));
+    let (top, bottom) = (card.y, card.y + card.h);
+    let content = fit.edges.last().copied().unwrap_or(0.0);
+    let height = card.h.max(0.0);
     let max_back = (content - height).max(0.0);
     let back = back.clamp(0.0, max_back);
     let y0 = if content <= height { top } else { bottom - content + back };
-    let width = m.w as f32 - 2.0 * m.margin;
-    c.fill_round_rect(m.margin, top, width, height, m.card_radius, t.pal.card);
-    let card = Rect::new(m.margin, top, width, height);
+    c.fill_round_rect(card.x, top, card.w, height, m.card_radius, t.pal.card);
     let x = m.margin + m.inner;
     c.clipped(card, |c| {
-        for (i, line) in lines.iter().enumerate() {
-            let row = y0 + edges[i];
-            if y0 + edges[i + 1] <= top || row >= bottom {
+        for (i, (mono, parts)) in fit.parts.iter().enumerate() {
+            let row = y0 + fit.edges[i];
+            if y0 + fit.edges[i + 1] <= top || row >= bottom {
                 continue;
             }
-            let (face, parts) = output_line(c, t, f, line);
+            let face = if *mono { &f.mono } else { &f.body };
             let first = row + base + if i == 0 { above } else { 0.0 };
             for (k, part) in parts.iter().enumerate() {
                 c.text(face, part, x, first + pitch * k as f32, m.sub_px, t.pal.info, None);
             }
         }
     });
+    if max_back > 0.0 && height > 0.0 {
+        let pad = m.card_radius + m.dp(2.0);
+        if height > pad * 2.0 {
+            let shown = (height.floor() as usize).max(1);
+            let total = (content.ceil() as usize).max(shown + 1);
+            let view = crate::select::View { total, shown, above: (max_back - back) as f64 };
+            if let Some(at) = crate::select::thumb(t, card, pad, view) {
+                crate::select::draw_thumb(c, t, card, at, false);
+            }
+        }
+    }
     max_back
 }
 

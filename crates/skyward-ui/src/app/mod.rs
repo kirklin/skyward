@@ -780,8 +780,9 @@ enum Drag {
     /// `carry` being the part of a row not yet scrolled.
     History { last: f32, carry: f32, pitch: f32 },
     /// Scrolling the install script's output inside its box, the finger
-    /// last at `last`, `max` being how far back its lines go.
-    Output { last: f32, max: f32 },
+    /// last at `last`, `max` being how far back its lines go, and the
+    /// screen rows the box draws for a partial repaint.
+    Output { last: f32, max: f32, rows: (u32, u32) },
     /// Scrolling the editor's text, the finger last at `last`: down and up,
     /// or across where `across` says so; neither yet, until the finger has
     /// gone far enough to tell.

@@ -359,10 +359,16 @@ impl App {
                         }
                         _ if dy.abs() > slop => {
                             if let Some(view) = self.frame.as_ref().and_then(|fr| fr.script_box).filter(|v| v.rect.contains(x0, y0 + scroll)) {
-                                self.state.script_output_back =
-                                    (self.state.script_output_back + (y - y0)).clamp(0.0, view.max_back);
-                                self.dirty = true;
-                                Drag::Output { last: y, max: view.max_back }
+                                let back = (self.state.script_output_back + (y - y0)).clamp(0.0, view.max_back);
+                                let rows = (
+                                    view.rect.y.floor().max(0.0) as u32,
+                                    ((view.rect.y + view.rect.h).ceil() as u32).min(self.h),
+                                );
+                                if back != self.state.script_output_back {
+                                    self.state.script_output_back = back;
+                                    self.refresh_rows(rows.0, rows.1);
+                                }
+                                Drag::Output { last: y, max: view.max_back, rows }
                             } else {
                                 let history = self.frame.as_ref().and_then(|fr| fr.scrollback).filter(|(r, _)| r.contains(x0, y0 + scroll));
                                 if let Some((_, pitch)) = history {
@@ -423,10 +429,13 @@ impl App {
                     self.tracker.add(now, y);
                     self.drag = self.scroll_history(last, y, carry, pitch, &mut fx);
                 }
-                Drag::Output { last, max } => {
-                    self.state.script_output_back = (self.state.script_output_back + (y - last)).clamp(0.0, max);
-                    self.drag = Drag::Output { last: y, max };
-                    self.dirty = true;
+                Drag::Output { last, max, rows } => {
+                    let back = (self.state.script_output_back + (y - last)).clamp(0.0, max);
+                    if back != self.state.script_output_back {
+                        self.state.script_output_back = back;
+                        self.refresh_rows(rows.0, rows.1);
+                    }
+                    self.drag = Drag::Output { last: y, max, rows };
                 }
                 Drag::Pan { last, across } => {
                     let (dx, dy) = (x - last.0, y - last.1);

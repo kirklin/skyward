@@ -95,6 +95,9 @@ pub struct State {
     pub script_output: Vec<String>,
     /// How far back from the latest line the script output box shows, in pixels.
     pub script_output_back: f32,
+    /// The script output lines wrapped for the box, kept between frames so
+    /// scrolling does not lay every line out again.
+    pub script_output_fit: std::cell::RefCell<crate::widgets::OutputFit>,
     /// A zip's install script runs only if the zip was signed with one of
     /// the phone's update keys.
     pub check_signature: bool,
@@ -326,6 +329,7 @@ impl Default for State {
             package_name: None,
             script_output: Vec::new(),
             script_output_back: 0.0,
+            script_output_fit: std::cell::RefCell::new(crate::widgets::OutputFit::default()),
             check_signature: false,
             recovery_partitions: false,
             keep_recovery: true,

@@ -1078,8 +1078,10 @@ fn script_output(c: &mut Canvas, cx: &Ctx, y: f32, view: &mut Option<ScriptBox>)
     let m = &cx.t.m;
     let y = widgets::section(c, cx.t, cx.f, y, cx.state.lang.pick(texts::installing::SCRIPT_OUTPUT));
     let bottom = (m.h as f32 - m.bottom_margin).max(y + m.dp(96.0));
-    let max_back = widgets::output_box(c, cx.t, cx.f, y, bottom, lines, cx.state.script_output_back);
-    *view = Some(ScriptBox { rect: Rect::new(m.margin, y, m.w as f32 - 2.0 * m.margin, bottom - y), max_back });
+    let rect = Rect::new(m.margin, y, m.w as f32 - 2.0 * m.margin, bottom - y);
+    let mut fit = cx.state.script_output_fit.borrow_mut();
+    let max_back = widgets::output_box(c, cx.t, cx.f, rect, lines, &mut fit, cx.state.script_output_back);
+    *view = Some(ScriptBox { rect, max_back });
     bottom
 }
 
@@ -1099,10 +1101,9 @@ fn pick_title(l: Lang, pick: Pick, current: Option<Slot>) -> String {
 /// with `adb sideload`, or reading the file chosen, then installing it.
 pub fn installing(cx: &Ctx) -> Frame {
     let (t, s) = (cx.t, cx.state);
-    // Three screens hold every step but one: an image that tells nothing of
-    // where it goes lists every partition of the phone, and is drawn again
-    // on a canvas as tall as the page came to.
-    let (mut c, mut out, mut script_box, mut bottom) = installing_on(cx, long_page(cx));
+    // A page fits the screen first; one longer is drawn again on a sheet as
+    // tall as it came to.
+    let (mut c, mut out, mut script_box, mut bottom) = installing_on(cx, page(cx));
     if fitted(t, bottom) > c.h {
         (c, out, script_box, bottom) = installing_on(cx, sheet(cx, fitted(t, bottom), t.pal.bg));
     }

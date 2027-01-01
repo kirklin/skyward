@@ -31,6 +31,14 @@ impl BarButton {
     }
 }
 
+/// The install script's output box: where it shows on the page, and how far
+/// back its lines may be scrolled from the latest.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScriptBox {
+    pub rect: Rect,
+    pub max_back: f32,
+}
+
 /// A rendered page in page coordinates. The status-bar band at its top is
 /// left empty, and the `<`, the titles and the bar are laid over the page
 /// as it scrolls.
@@ -55,6 +63,8 @@ pub struct Frame {
     /// A list too long to draw whole: its rows are drawn as they scroll
     /// into view, below the canvas's content and past its end.
     pub rows: Option<Rows>,
+    /// The install script's output box whose lines scroll inside it.
+    pub script_box: Option<ScriptBox>,
     /// A strip that scrolls with the page until it reaches the bar, then
     /// stays under it.
     pub pinned: Option<Pinned>,
@@ -245,6 +255,7 @@ impl Frame {
             pattern: None,
             bg: t.pal.bg,
             rows: None,
+            script_box: None,
             pinned: None,
             fold: None,
             scrollback: None,

@@ -405,6 +405,8 @@ changed_read = "File berubah saat dibaca. Pilih lagi."
 
 [wlan]
 turn_on_note = "Jika aktif, update sistem dan versi baru Skyward dapat didownload melalui Wi-Fi."
+preparing = "Menyiapkan Wi-Fi (kalibrasi pertama, sekitar 10 detik)"
+preparing_ready = "Menyiapkan Wi-Fi (kalibrasi pertama, sekitar 10 detik); setelah itu siap dinyalakan."
 cant_turn_on = "Tidak dapat mengaktifkan Wi-Fi: {why}"
 turning_on_wlan = "Mengaktifkan Wi-Fi"
 nearby = "Pilih jaringan di sekitar"
@@ -492,6 +494,8 @@ stopped = "Transfer file dihentikan: {why}"
 
 [update]
 merge_failed = "Tidak dapat menggabungkan update: {why}"
+cache_cleared = "Cache yang ditinggalkan pembaruan telah dibersihkan: {n}"
+cache_clear_failed = "Gagal membersihkan cache yang ditinggalkan pembaruan: {why}"
 new_version = "Versi baru"
 new_version_named = "Versi baru {version}"
 up_to_date = "Sudah terbaru"
@@ -655,6 +659,11 @@ file_transfer_note = "Jika aktif, komputer dapat mengelola file di penyimpanan i
 adb = "Proses debug adb"
 adb_note = "Jika aktif, komputer mendapat shell root di ponsel ini melalui adb tanpa kunci layar. adb sideload tetap berfungsi saat nonaktif."
 debugging = "Proses debug"
+preload_wlan = "Pramuat Wi-Fi"
+preload_wlan_note = "Saat aktif, recovery memuat driver Wi-Fi dan menjalankan kalibrasi pertama chip saat mulai, sehingga pembukaan pertama lebih cepat; chip tetap menyala selama itu."
+install = "Pasang"
+allow_downgrade = "Izinkan pemasangan sistem yang lebih lama"
+allow_downgrade_note = "Saat aktif, OTA lengkap yang lebih lama dari sistem terpasang juga dapat dipasang, dengan menghapus semua data pengguna."
 about = "Tentang"
 
 [reboot]

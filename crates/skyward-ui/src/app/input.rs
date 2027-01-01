@@ -358,17 +358,30 @@ impl App {
                             Drag::Pan { last: (x, y), across: Some(across) }
                         }
                         _ if dy.abs() > slop => {
-                            let history = self.frame.as_ref().and_then(|fr| fr.scrollback).filter(|(r, _)| r.contains(x0, y0 + scroll));
-                            if let Some((_, pitch)) = history {
-                                self.scroll_history(y0, y, 0.0, pitch, &mut fx)
-                            } else {
-                                // A page still gliding or springing back is
-                                // caught where it has got to; one at rest
-                                // follows the finger from where it came down.
-                                if !self.catch(now) {
-                                    self.drag_by(y0 - y);
+                            if let Some(view) = self.frame.as_ref().and_then(|fr| fr.script_box).filter(|v| v.rect.contains(x0, y0 + scroll)) {
+                                let back = (self.state.script_output_back + (y - y0)).clamp(0.0, view.max_back);
+                                let rows = (
+                                    view.rect.y.floor().max(0.0) as u32,
+                                    ((view.rect.y + view.rect.h).ceil() as u32).min(self.h),
+                                );
+                                if back != self.state.script_output_back {
+                                    self.state.script_output_back = back;
+                                    self.refresh_rows(rows.0, rows.1);
                                 }
-                                Drag::Scroll { last: y }
+                                Drag::Output { last: y, max: view.max_back, rows }
+                            } else {
+                                let history = self.frame.as_ref().and_then(|fr| fr.scrollback).filter(|(r, _)| r.contains(x0, y0 + scroll));
+                                if let Some((_, pitch)) = history {
+                                    self.scroll_history(y0, y, 0.0, pitch, &mut fx)
+                                } else {
+                                    // A page still gliding or springing back is
+                                    // caught where it has got to; one at rest
+                                    // follows the finger from where it came down.
+                                    if !self.catch(now) {
+                                        self.drag_by(y0 - y);
+                                    }
+                                    Drag::Scroll { last: y }
+                                }
                             }
                         }
                         _ => Drag::Press { x: x0, y: y0, action, edge: at_edge, at },
@@ -415,6 +428,14 @@ impl App {
                 Drag::History { last, carry, pitch } => {
                     self.tracker.add(now, y);
                     self.drag = self.scroll_history(last, y, carry, pitch, &mut fx);
+                }
+                Drag::Output { last, max, rows } => {
+                    let back = (self.state.script_output_back + (y - last)).clamp(0.0, max);
+                    if back != self.state.script_output_back {
+                        self.state.script_output_back = back;
+                        self.refresh_rows(rows.0, rows.1);
+                    }
+                    self.drag = Drag::Output { last: y, max, rows };
                 }
                 Drag::Pan { last, across } => {
                     let (dx, dy) = (x - last.0, y - last.1);

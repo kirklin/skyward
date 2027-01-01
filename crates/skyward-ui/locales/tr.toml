@@ -408,6 +408,8 @@ changed_read = "Dosya okunurken değişti. Yeniden seçin."
 
 [wlan]
 turn_on_note = "Açıkken sistem güncellemeleri ve Skyward'ın yeni sürümleri Wi-Fi üzerinden indirilebilir."
+preparing = "Wi-Fi hazırlanıyor (ilk kalibrasyon, yaklaşık 10 saniye)"
+preparing_ready = "Wi-Fi hazırlanıyor (ilk kalibrasyon, yaklaşık 10 saniye); sonrasında açılmaya hazır olacak."
 cant_turn_on = "Wi-Fi açılamadı: {why}"
 turning_on_wlan = "Wi-Fi açılıyor"
 nearby = "Yakındaki bir ağı seçin"
@@ -495,6 +497,8 @@ stopped = "Dosya aktarımı durdu: {why}"
 
 [update]
 merge_failed = "Güncelleme birleştirilemedi: {why}"
+cache_cleared = "Bir güncellemenin bıraktığı önbellek temizlendi: {n}"
+cache_clear_failed = "Bir güncellemenin bıraktığı önbellek temizlenemedi: {why}"
 new_version = "Yeni sürüm"
 new_version_named = "Yeni sürüm {version}"
 up_to_date = "Güncel"
@@ -660,6 +664,11 @@ file_transfer_note = "Açıkken, şifresi çözüldükten sonra dahili depolamad
 adb = "adb hata ayıklaması"
 adb_note = "Açıkken, bilgisayar ekran kilidi olmadan adb üzerinden bu telefonda root kabuğu alır. adb sideload kapalıyken de çalışır."
 debugging = "Hata ayıklama"
+preload_wlan = "Wi-Fi'yi önceden yükle"
+preload_wlan_note = "Açıkken recovery başlarken Wi-Fi sürücüsünü yükler ve çipin ilk kalibrasyonunu yapar, böylece ilk açılış daha hızlı olur; çip bu sırada güç altında kalır."
+install = "Yükle"
+allow_downgrade = "Daha eski bir sistemin yüklenmesine izin ver"
+allow_downgrade_note = "Açıkken yüklü sistemden daha eski bir tam OTA da yüklenebilir; bu sırada tüm kullanıcı verileri silinir."
 about = "Hakkında"
 
 [reboot]

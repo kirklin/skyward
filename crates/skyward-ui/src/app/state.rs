@@ -52,6 +52,10 @@ pub struct State {
     pub vibration: f32,
     /// A computer connected over USB is offered internal storage.
     pub file_transfer: bool,
+    /// Load the WLAN driver and bring the chip up as the recovery starts.
+    pub preheat_wlan: bool,
+    /// The WLAN is being brought up before it is asked for.
+    pub wlan_preparing: bool,
     /// A computer connected over USB gets a root shell over adb.
     pub adb: bool,
     pub reboot: usize,
@@ -89,6 +93,11 @@ pub struct State {
     pub package_name: Option<String>,
     /// What the install script last run showed, its latest lines.
     pub script_output: Vec<String>,
+    /// How far back from the latest line the script output box shows, in pixels.
+    pub script_output_back: f32,
+    /// The script output lines wrapped for the box, kept between frames so
+    /// scrolling does not lay every line out again.
+    pub script_output_fit: std::cell::RefCell<crate::widgets::OutputFit>,
     /// A zip's install script runs only if the zip was signed with one of
     /// the phone's update keys.
     pub check_signature: bool,
@@ -98,6 +107,9 @@ pub struct State {
     /// Skyward goes back into the recovery partitions an install writes
     /// over.
     pub keep_recovery: bool,
+    /// An update older than the installed system installs too, erasing the
+    /// data partition with it.
+    pub allow_downgrade: bool,
     /// How Skyward went back into the recovery partitions the install
     /// wrote over, where it did.
     pub reflash: Option<Reflash>,
@@ -296,6 +308,8 @@ impl Default for State {
             vibrate: true,
             vibration: SLIDER_START,
             file_transfer: true,
+            preheat_wlan: false,
+            wlan_preparing: false,
             adb: true,
             reboot: 0,
             wipe: [false; WIPES.len()],
@@ -314,9 +328,12 @@ impl Default for State {
             source: Source::Computer,
             package_name: None,
             script_output: Vec::new(),
+            script_output_back: 0.0,
+            script_output_fit: std::cell::RefCell::new(crate::widgets::OutputFit::default()),
             check_signature: false,
             recovery_partitions: false,
             keep_recovery: true,
+            allow_downgrade: false,
             reflash: None,
             mounts: Ok(Vec::new()),
             mount_failure: None,

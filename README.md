@@ -12,6 +12,116 @@ Skyward is a recovery written in Rust, from scratch.
   <img src="assets/time-zone.png" width="30%" alt="Time zone">
 </p>
 
+## This branch: Redmi Note 12 Turbo (marble)
+
+This repository is a fork of [kirklin/skyward](https://github.com/kirklin/skyward)
+whose default branch, `marble`, adds the Redmi Note 12 Turbo (Snapdragon 7+ Gen 2
+Mobile Platform), built on the Chinese OS3.0.5.0.VMRCNXM package (Android 15).
+Upstream's `main` is kept as `main` here. The fork's releases are on
+[Releases](https://github.com/lingdiansr/skyward-marble/releases), tagged
+`v0.<upstream minor>.<branch version>` (with an optional pre-release suffix such
+as `-rc.<n>`, as in `v0.7.0-rc.1`): the minor follows upstream and the last
+number is maintained by this branch; the image's own update check asks this
+fork's releases. The image is also built as
+[Building](#building) shows and flashed to the recovery partition. From
+`v0.7.0-rc.1`, the branch syncs upstream Skyward `0.7.0` and adapts the device
+support to Jiangnan's HyperOS 4.0.100.5 ported 18 Pro Max Beta package
+(`OS4.0.100.5.XEOCNXM`, Android 17) for this phone; the recovery itself is still
+packed on the stock OS3.0.5.0.VMRCNXM recovery.
+
+The phone's stock recovery is barer than the ones upstream builds on: no
+servicemanager and no binder filesystem, a 12L user space beside a newer
+installed system, and none of the platform libraries the vendor's WLAN
+supplicant needs. The branch therefore changes both the device configuration
+and, where the stock recovery leaves nothing to configure, the recovery itself.
+
+**Touch.** The panel is Goodix's 9916r on SPI, driven by `gtx8_spi` in
+`goodix_core.ko`; the other panel drivers the phone's own `modules.load` names
+belong to the suppliers another unit of this model may carry and bring up nothing
+here. The recovery's init loads `goodix_core` before `xiaomi_touch`, the core it
+registers with, so Skyward unloads and reloads it after that. The owner list
+holds only the nodes this panel makes: `hand_over` used to stop on one the panel
+never creates, which ended `bring_up` before the services and the WLAN started.
+
+**Data decryption.** The stock recovery carries no servicemanager and mounts no
+binder filesystem, so nothing answers a key request and data stays locked. Its
+ramdisk now mounts binderfs at early-init, and when the recovery has no service
+directory of its own Skyward starts the installed system's, speaks its AIDL wire
+format (`SYST` in place of the recovery's `RECO`) and its method numbers, and
+lets those services link against the installed system's libraries. The credential
+service is HIDL on this phone and runs through the installed system's
+`hwservicemanager`, which Skyward exposes at its standard path
+`/system/bin/hwservicemanager`; `qseecomd`, the daemon the secure world calls
+back through, is kept off the installed system's libraries, whose `libxml2` needs
+the i18n apex's `libandroidicu.so`.
+
+**Boot control.** The service calls
+`android::base::Basename(std::string const&)`, which the installed system's
+`libbase` no longer exports, so it exits as it starts and the boot slot page
+reports it missing. Its libraries come from the vendor build first and the
+installed system's last, and it registers.
+
+**WLAN.** The chip is `qca6490` over PCIe, driven by `qca_cld3_qca6490` over
+`cnss2`; its firmware and the MAC address come from the modem and persist
+partitions. The device configuration mounts persist read-write already, so
+Skyward reuses that mount for the firmware instead of mounting the partition
+read-only again, which the kernel refuses on a busy device. The vendor supplicant
+is an Android 12L build and runs on the recovery's own 12L linker and libc; the
+15.0 platform libraries the stock recovery does not carry are kept under
+`/system/lib64/a15` and added to the ramdisk with
+`--extra devices/marble-extra`, whose README records where each comes from.
+Skyward describes the supplicant's HIDL manifest by its name and instance
+elements, so the hardware service directory finds it.
+
+**MTP.** Events answer no command; they are sent with transaction 0, so a host
+no longer ignores one that names the last command's transaction, and storage
+added while a session is open appears without re-binding.
+
+**Command line.** init starts the recovery service by path with no arguments,
+but the same binary carries the command line. Installed as recovery, it runs the
+service only when it has no arguments, so `skyward recovery slot`, `bcb` and
+`info` still parse.
+
+### Provenance
+
+The port began from upstream's `devices/nuwa.toml`, with
+[pubglite55/skyward-for-nuwa](https://github.com/pubglite55/skyward-for-nuwa)
+as the reference for a one-device fork. These parts come from other work:
+
+| Measure | Where it came from |
+| --- | --- |
+| The key service chain — `qseecomd`, KeyMint, the HIDL credential service and `hwservicemanager` — with its users and groups | Upstream [`devices/ishtar.toml`](https://github.com/kirklin/skyward/blob/main/devices/ishtar.toml) (Xiaomi 13 Ultra), adapted here: the library paths, and no wait on `vendor.sys.listeners.registered` |
+| The backup's `efs` and skipped data, the interfaces KeyMint registers, and the log folders a wipe clears | Upstream [`devices/nezha.toml`](https://github.com/kirklin/skyward/blob/main/devices/nezha.toml) (Xiaomi 17 Ultra); these lists are the same |
+| The binderfs mount at early-init, the installed system's AIDL servicemanager, the `SYST` parcel header and method numbers, and `modules.reload` putting `goodix_core` back after `xiaomi_touch` | [Upstream PR #26](https://github.com/kirklin/skyward/pull/26), Memories-white's Redmi K60 (`mondrian`) recovery, cherry-picked from `feat/mondrian-recovery` at `a84f5f67`; the PR is still open |
+| The boot control's library order | Reached here from the missing `Basename` symbol, then checked against PR #26's phone — the same ported system and stock Android 15 recovery, where `IBootControl` registers |
+| The WLAN MAC address read from the persist mount that is already there | [CLF184/skyward `47c6eb6f`](https://github.com/CLF184/skyward/commit/47c6eb6ff6ff9c019293b6a8af898b64e8d1faec) (`piano`, Xiaomi Pad 8 Pro) and [mengguizzz/skyward](https://github.com/mengguizzz/skyward)'s `pipa` branch, which fixed it the same way; both are fork-only |
+
+The rest — the Goodix panel and its owner list, the WLAN runtime, the MTP event
+and the command line — was worked out on this branch and phone. The VINTF
+manifest matching was written here as well, and also covers what open upstream
+PR #27 proposes, HIDL names included.
+
+### Releases
+
+A release version is `0.<upstream minor>.<branch version>`, optionally with a
+pre-release suffix such as `-rc.<n>`. Only the second component follows
+upstream: syncing upstream's `0.y.z` puts the branch on the `0.y` series, while
+the third component is this branch's own maintenance number, incremented for
+its fixes and releases rather than copied from upstream's patch version.
+The workspace `Cargo.toml` version names the same string as the tag
+(`v<version>`), so the binary and its update check agree. The workflow builds
+only this phone for a tag and marks a tag with a pre-release suffix a
+pre-release.
+
+### Limits
+
+- Dual boot: the phone has no `init_boot` partition, the official Android 15
+  package either, so upstream's design — the kernel in `boot`, the second
+  system's first program in `init_boot` — has no place here. The entry stays
+  hidden, and no variant writes the program into `boot`'s ramdisk.
+- The image is built on the stock Android 15 package; the installed system the
+  phone runs is a ported HyperOS build.
+
 ## Features
 
 ### Dual boot
@@ -50,6 +160,12 @@ and it goes to the one you choose. The page shows the room each partition has
 for the image, and a partition the image does not fit in can't be chosen. An
 image in the sparse format is expanded as it is written. While a system update
 waits to be merged, super and the logical partitions in it are not flashed.
+
+An unlocked bootloader puts one more choice on the Settings page: **Allow
+installing an older system**. With it on, a full OTA older than the installed
+system installs too, and the data partition is erased once the update is applied;
+Skyward refuses an older package while the bootloader is locked. It is off until
+it is turned on.
 
 ### Online updates
 
@@ -145,21 +261,26 @@ not been verified.
 
 ## Installing Skyward
 
-Skyward needs an unlocked bootloader. Download the zip for your phone from
-[Releases](https://github.com/kirklin/skyward/releases), where each shows as the
-phone's model and codename, such as Xiaomi 17 Ultra (nezha). Check it against
+Skyward needs an unlocked bootloader. Download the zip for this phone from the
+fork's [Releases](https://github.com/lingdiansr/skyward-marble/releases), or
+build the image as [Building](#building) shows. Each zip is named after its
+version and the phone's codename, such as `skyward-v0.7.2-marble.zip`, and
+its version is `0.<upstream minor>.<branch version>`, optionally with a
+pre-release suffix such as `-rc.1`: the minor follows upstream and the last
+number is maintained by this branch; the release shows it under the phone's
+model too. Check it against
 `SHA256SUMS`, unzip it, and flash the image inside to the recovery partition of
 the slot the phone runs from, with the phone in fastboot mode:
 
 ```sh
-unzip skyward-v0.7.0-nezha-OS4.0.4.0.XPACNXM.zip
-fastboot flash recovery skyward-v0.7.0-nezha-OS4.0.4.0.XPACNXM.img
+unzip skyward-v0.7.2-marble.zip
+fastboot flash recovery skyward-v0.7.2-marble.img
 fastboot reboot recovery
 ```
 
-Afterwards Skyward updates itself over Wi-Fi from its newest release, on the
-Skyward update page in Settings; a newer image, unzipped, also installs from its own
-Install page. With **Flash Skyward again** on, a system update or zip that writes
+Afterwards Skyward updates itself over Wi-Fi from this fork's newest release, on
+the Skyward update page in Settings; a newer image, unzipped, also installs from
+its own Install page. With **Flash Skyward again** on, a system update or zip that writes
 over the recovery partitions gets Skyward back in them.
 
 adb in Skyward is a root shell that needs no authorization on the phone: anyone
@@ -259,6 +380,34 @@ target/release/skyward-pack recovery \
   --mono resources/fonts/KirkMono-Regular.ttf \
   --mono-license resources/fonts/KirkMono-OFL.txt \
   --out target/skyward-nezha.img
+```
+
+### This branch's image (marble)
+
+The WLAN's platform libraries are not in the stock recovery, so packing the
+marble image adds `devices/marble-extra` to the ramdisk; the rest is the steps
+above.
+
+```sh
+target/release/skyward-pack stock --config devices/marble.toml --out target/stock/marble/recovery.img
+target/release/skyward-pack recovery \
+  --stock target/stock/marble/recovery.img \
+  --binary target/aarch64-linux-android/release/skyward \
+  --system-init target/system-init/aarch64-linux-android/release/system-init \
+  --icu target/aarch64-linux-android/release/libicu.so \
+  --config devices/marble.toml \
+  --font resources/fonts/MiSansVF.ttf \
+  --mono resources/fonts/KirkMono-Regular.ttf \
+  --mono-license resources/fonts/KirkMono-OFL.txt \
+  --extra devices/marble-extra \
+  --out target/skyward-marble.img
+```
+
+Flash it to the recovery partition of the slot the phone starts from:
+
+```sh
+fastboot flash recovery_a target/skyward-marble.img
+fastboot reboot recovery
 ```
 
 Tests and lints run on the computer; what runs only on the phone is linted for it:

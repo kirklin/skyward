@@ -408,6 +408,8 @@ changed_read = "Die Datei hat sich beim Lesen geändert. Wähle sie noch einmal 
 
 [wlan]
 turn_on_note = "Wenn aktiviert, können Systemupdates und neue Versionen von Skyward über WLAN heruntergeladen werden."
+preparing = "WLAN wird vorbereitet (erste Kalibrierung, etwa 10 Sekunden)"
+preparing_ready = "WLAN wird vorbereitet (erste Kalibrierung, etwa 10 Sekunden); danach kann es eingeschaltet werden."
 cant_turn_on = "WLAN konnte nicht eingeschaltet werden: {why}"
 turning_on_wlan = "WLAN wird eingeschaltet"
 nearby = "Netzwerk in der Nähe wählen"
@@ -495,6 +497,8 @@ stopped = "Dateiübertragung gestoppt: {why}"
 
 [update]
 merge_failed = "Das Update konnte nicht gemergt werden: {why}"
+cache_cleared = "Der Cache einer abgebrochenen Aktualisierung wurde geleert: {n}"
+cache_clear_failed = "Der Cache einer abgebrochenen Aktualisierung blieb: {why}"
 new_version = "Neue Version"
 new_version_named = "Neue Version {version}"
 up_to_date = "Aktuell"
@@ -660,6 +664,11 @@ file_transfer_note = "Wenn aktiviert, kann ein Computer die Dateien im internen 
 adb = "adb-Debugging"
 adb_note = "Wenn aktiviert, erhält ein Computer über adb eine Root-Shell auf diesem Telefon, ohne die Displaysperre. adb sideload funktioniert auch, wenn es deaktiviert ist."
 debugging = "Debugging"
+preload_wlan = "WLAN vorladen"
+preload_wlan_note = "Wenn aktiviert, lädt die Recovery beim Start den WLAN-Treiber und führt die erste Kalibrierung des Chips aus, sodass das erste Einschalten schneller geht; der Chip bleibt unterdessen mit Strom versorgt."
+install = "Installieren"
+allow_downgrade = "Älteres System installieren erlauben"
+allow_downgrade_note = "Wenn aktiviert, lässt sich auch ein vollständiges OTA installieren, das älter als das installierte System ist; dabei werden alle Benutzerdaten gelöscht."
 about = "Info"
 
 [reboot]

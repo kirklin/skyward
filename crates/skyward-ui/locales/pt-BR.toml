@@ -411,6 +411,8 @@ changed_read = "O arquivo mudou durante a leitura. Escolha-o novamente."
 
 [wlan]
 turn_on_note = "Quando ativado, as atualizações do sistema e as novas versões do Skyward podem ser baixadas por Wi-Fi."
+preparing = "Preparando o Wi-Fi (primeira calibração, cerca de 10 segundos)"
+preparing_ready = "Preparando o Wi-Fi (primeira calibração, cerca de 10 segundos); depois estará pronto para ativar."
 cant_turn_on = "Falha ao ativar o Wi-Fi: {why}"
 turning_on_wlan = "Ativando o Wi-Fi"
 nearby = "Escolha uma rede próxima"
@@ -498,6 +500,8 @@ stopped = "A transferência de arquivos parou: {why}"
 
 [update]
 merge_failed = "Falha ao mesclar a atualização: {why}"
+cache_cleared = "O cache deixado por uma atualização foi limpo: {n}"
+cache_clear_failed = "Não foi possível limpar o cache deixado por uma atualização: {why}"
 new_version = "Nova versão"
 new_version_named = "Nova versão {version}"
 up_to_date = "Atualizado"
@@ -665,6 +669,11 @@ file_transfer_note = "Quando ativada, um computador pode gerenciar os arquivos d
 adb = "Depuração adb"
 adb_note = "Quando ativada, um computador obtém pelo adb um shell de root neste telefone, sem o bloqueio de tela. O adb sideload funciona mesmo com ela desativada."
 debugging = "Depuração"
+preload_wlan = "Pré-carregar Wi-Fi"
+preload_wlan_note = "Quando ativado, a recovery carrega o driver de Wi-Fi e faz a primeira calibração do chip ao iniciar, então a primeira ativação é mais rápida; o chip fica energizado nesse meio-tempo."
+install = "Instalar"
+allow_downgrade = "Permitir instalar um sistema mais antigo"
+allow_downgrade_note = "Quando ativado, uma OTA completa mais antiga que o sistema instalado também é instalada, apagando todos os dados do usuário."
 about = "Sobre"
 
 [reboot]

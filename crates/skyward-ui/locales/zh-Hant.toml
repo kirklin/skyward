@@ -405,6 +405,8 @@ changed_read = "檔案在讀取過程中被修改，請重新選擇。"
 
 [wlan]
 turn_on_note = "開啟後，可連接 Wi-Fi 下載系統更新和 Skyward 新版本。"
+preparing = "正在準備 Wi-Fi（首次校準約 10 秒）"
+preparing_ready = "正在準備 Wi-Fi（首次校準約 10 秒），完成後可直接開啟。"
 cant_turn_on = "無法開啟 Wi-Fi：{why}"
 turning_on_wlan = "正在開啟 Wi-Fi"
 nearby = "選擇附近的 Wi-Fi 網路"
@@ -492,6 +494,8 @@ stopped = "檔案傳輸已停止：{why}"
 
 [update]
 merge_failed = "無法合併更新：{why}"
+cache_cleared = "已清除失敗的更新快取：{n}"
+cache_clear_failed = "無法清除失敗的更新快取：{why}"
 new_version = "有新版本"
 new_version_named = "新版本 {version}"
 up_to_date = "已是最新版本"
@@ -655,6 +659,11 @@ file_transfer_note = "開啟後，可在電腦上管理內部儲存空間中的�
 adb = "adb 偵錯"
 adb_note = "開啟後，電腦無需螢幕鎖定密碼，即可透過 adb 以 root 權限操作本機。關閉後仍可使用 adb sideload。"
 debugging = "偵錯"
+preload_wlan = "預載 WLAN"
+preload_wlan_note = "開啟後，recovery 啟動時就會載入 WLAN 驅動並完成晶片的首次校準，第一次開啟 WLAN 更快；晶片在此期間保持上電。"
+install = "安裝"
+allow_downgrade = "允許安裝更舊的系統"
+allow_downgrade_note = "開啟後，比目前系統更舊的完整更新檔也可以安裝；安裝時會清除全部資料。"
 about = "關於"
 
 [reboot]

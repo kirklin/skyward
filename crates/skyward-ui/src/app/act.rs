@@ -74,11 +74,13 @@ impl App {
                 let on = match switch {
                     Switch::Vibrate => &mut self.state.vibrate,
                     Switch::FileTransfer => &mut self.state.file_transfer,
+                    Switch::WlanPreheat => &mut self.state.preheat_wlan,
                     Switch::Adb => &mut self.state.adb,
                     Switch::Compress => &mut self.state.compress,
                     Switch::Verify => &mut self.state.verify,
                     Switch::Signature => &mut self.state.check_signature,
                     Switch::KeepRecovery => &mut self.state.keep_recovery,
+                    Switch::AllowDowngrade => &mut self.state.allow_downgrade,
                     Switch::ShowPassword => &mut self.state.show_password,
                     Switch::KeepBackups => &mut self.state.keep_backups,
                     Switch::KeepSystems => &mut self.state.keep_systems,
@@ -91,6 +93,9 @@ impl App {
                     Switch::FileTransfer => return vec![Effect::FileTransfer(now_on)],
                     Switch::Adb => return vec![Effect::Adb(now_on)],
                     _ => {}
+                }
+                if switch == Switch::WlanPreheat && now_on {
+                    return vec![Effect::WlanPreheat];
                 }
             }
             Action::MountToggle(i) => {

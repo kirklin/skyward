@@ -97,7 +97,9 @@ jobs:
         env:
           DEVICE: ${{ inputs.device }}
         run: |
-          if [ -n "$DEVICE" ]; then
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            echo 'devices=["marble"]' >> "$GITHUB_OUTPUT"
+          elif [ -n "$DEVICE" ]; then
             test -f "devices/$DEVICE.toml"
             echo "devices=$(jq -nc --arg device "$DEVICE" '[$device]')" >> "$GITHUB_OUTPUT"
           else
@@ -145,23 +147,49 @@ jobs:
           STOCK: ${{ steps.stock.outputs.version }}
         run: |
           if [ "$GITHUB_REF_TYPE" = tag ]; then version="$GITHUB_REF_NAME"; else version="${GITHUB_SHA::7}"; fi
-          name="skyward-$version-$DEVICE-$STOCK"
+          # The zip is named after the phone alone. v0.2.0-rc.4 was made
+          # before that, and is the one release that carries the older name
+          # too, with the stock build after the codename: a build made then
+          # reads no other, and the releases after this one carry only the
+          # name the zip has now.
+          name="skyward-$version-$DEVICE"
+          legacy="$name"
+          if [ "$GITHUB_REF_NAME" = "v0.2.0-rc.4" ]; then legacy="skyward-$version-$DEVICE-$STOCK"; fi
           mkdir out
+          # A device whose stock recovery lacks libraries its programs need
+          # keeps them beside its configuration.
+          extra=()
+          if [ -d "devices/$DEVICE-extra" ]; then extra=(--extra "devices/$DEVICE-extra"); fi
           tools/skyward-pack recovery --stock stock/recovery.img --binary tools/skyward --system-init tools/system-init --icu tools/libicu.so \
             --config "devices/$DEVICE.toml" --font resources/fonts/MiSansVF.ttf --mono resources/fonts/KirkMono-Regular.ttf \
-            --mono-license resources/fonts/KirkMono-OFL.txt --out "out/$name.img"
+            --mono-license resources/fonts/KirkMono-OFL.txt "${extra[@]}" --out "out/$name.img"
+          if [ "$legacy" != "$name" ]; then cp "out/$name.img" "out/$legacy.img"; fi
           echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "legacy=$legacy" >> "$GITHUB_OUTPUT"
       # The image is the whole partition, flashed as it is, and most of it
       # is the room the recovery leaves empty; it is handed out zipped.
       - name: Zip the image
         working-directory: out
         env:
           NAME: ${{ steps.pack.outputs.name }}
-        run: zip -9 "$NAME.zip" "$NAME.img"
-      # The artifact takes the zip's name.
+          LEGACY: ${{ steps.pack.outputs.legacy }}
+        run: |
+          zip -9 "$NAME.zip" "$NAME.img"
+          [ "$LEGACY" = "$NAME" ] || zip -9 "$LEGACY.zip" "$LEGACY.img"
+      # The artifact takes the zip's name, and an artifact left unarchived
+      # holds one file: the release that carries the older name too hands
+      # out its second zip as an artifact of its own.
       - uses: actions/upload-artifact@v7
         with:
           path: out/${{ steps.pack.outputs.name }}.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: ${{ steps.pack.outputs.legacy != steps.pack.outputs.name }}
+        with:
+          name: ${{ steps.pack.outputs.legacy }}
+          path: out/${{ steps.pack.outputs.legacy }}.zip
           archive: false
           if-no-files-found: error
           retention-days: 7
@@ -188,8 +216,9 @@ jobs:
         working-directory: images
         run: sha256sum -- *.zip > SHA256SUMS
       # Each zip shows on the release as the phone it is for, its model and
-      # then its codename, which is how people look for theirs; a device
-      # whose zip is missing stops the release.
+      # then its codename, which is how people look for theirs. A tag builds
+      # only this fork's phone, so the release carries the zips that are
+      # there; a version that names a pre-release is published as one.
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -198,8 +227,18 @@ jobs:
           zips=()
           for config in devices/*.toml; do
             device=$(basename "$config" .toml)
-            model=$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["device"]["model"])' "$config")
-            zip=$(ls images/skyward-"$GITHUB_REF_NAME"-"$device"-*.zip)
-            zips+=("$zip#$model ($device)")
+            # Every zip whose name is the release's and the phone's: the one
+            # the zip has now, and the older name the release before the
+            # change carries too. A phone this build left out has none.
+            for zip in images/skyward-"$GITHUB_REF_NAME"-"$device".zip images/skyward-"$GITHUB_REF_NAME"-"$device"-*.zip; do
+              [ -f "$zip" ] || continue
+              model=$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["device"]["model"])' "$config")
+              zips+=("$zip#$model ($device)")
+            done
           done
-          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes "${zips[@]}" images/SHA256SUMS
+          [ ${#zips[@]} -gt 0 ] || { echo "no images to publish"; exit 1; }
+          flags=()
+          case "$GITHUB_REF_NAME" in
+            *-rc.*|*-alpha.*|*-beta.*) flags+=(--prerelease) ;;
+          esac
+          gh release create "$GITHUB_REF_NAME" "${flags[@]}" --title "$GITHUB_REF_NAME" --generate-notes "${zips[@]}" images/SHA256SUMS

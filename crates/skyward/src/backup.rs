@@ -445,6 +445,12 @@ fn backup(t: BackupTask, tell: &dyn Fn(Event), cancel: &AtomicBool) -> Result<(P
             plan.push((Part::Efs, name.clone(), Source::Block(device), size));
         }
     }
+    for (part, selected) in Part::ALL.into_iter().zip(t.parts) {
+        if selected {
+            ensure!(plan.iter().any(|(planned, _, _, _)| *planned == part), "no backup sources found for {part:?}");
+        }
+    }
+    ensure!(!plan.is_empty(), "no backup sources selected");
     // Compressed, what the files take is not known until they are written.
     needed += plan.iter().map(|p| p.3).sum::<u64>();
     let free = free_bytes(&t.into)?;
@@ -453,7 +459,7 @@ fn backup(t: BackupTask, tell: &dyn Fn(Event), cancel: &AtomicBool) -> Result<(P
     }
     tell(Event::Plan(plan.iter().map(|(_, name, _, size)| (name.clone(), *size)).collect()));
     if let Some(at) = &t.remount {
-        mount::remount_writable(at, true)?;
+        skyward_block::usb::set_writable(at, true)?;
     }
     let folder = t.into.join(&t.stamp);
     let made = (|| -> Result<Vec<Unread>> {
@@ -531,7 +537,7 @@ fn backup(t: BackupTask, tell: &dyn Fn(Event), cancel: &AtomicBool) -> Result<(P
         other => other,
     };
     let left_out = if let Some(at) = &t.remount {
-        let read_only = mount::remount_writable(at, false);
+        let read_only = skyward_block::usb::set_writable(at, false);
         let left_out = made?;
         read_only?;
         left_out

@@ -564,9 +564,13 @@ fn describe(package: &Package) -> String {
 
 fn update_system<S>(ctx: &mut Context, mount: &Mount<S>, update: &Update) -> Result<Done> {
     let slot = skyward_vab::current_slot()?.context("not an A/B phone")?;
-    if let Err(refusal) = package::check(update, &phone(slot)?) {
-        return Ok(Done::Decided(Outcome::Refused(refusal)));
-    }
+    // An older package installs only where the screen allows one, and
+    // then the data partition is erased with it, as the system it brings
+    // cannot read what the newer one left.
+    let older = match package::check(update, &phone(slot)?, ctx.options.downgrade) {
+        Ok(older) => older,
+        Err(refusal) => return Ok(Done::Decided(Outcome::Refused(refusal))),
+    };
     if let Some(refusal) = short_of_charge(ctx.origin)? {
         return Ok(Done::Decided(Outcome::Refused(refusal)));
     }
@@ -579,7 +583,9 @@ fn update_system<S>(ctx: &mut Context, mount: &Mount<S>, update: &Update) -> Res
         return Ok(Done::Decided(Outcome::Cancelled));
     }
     let version = update.version().map(str::to_string);
-    let wipe = update.wipes();
+    // An older system may install only with the data partition erased: the
+    // newer system's data is not what it can read.
+    let wipe = update.wipes() || older;
     if waits(ctx.origin, wipe) {
         ctx.send(Event::Ready { version: version.clone(), wipe });
         match ctx.commands.recv() {
@@ -747,6 +753,9 @@ fn apply<S>(ctx: &Context, mount: &Mount<S>, update: &Update) -> Result<i32> {
             Ok(Line::Log(Log::Partition(_))) => partitions += 1,
             Ok(Line::Log(Log::Overwriting)) => ctx.send(Event::Overwriting),
             Ok(Line::Log(Log::Hashing { index, partition })) => verifying = Some((index, partition)),
+            // Which partition is written and how many operations are done
+            // say nothing the stage does not: the payload's bytes read do.
+            Ok(Line::Log(Log::Writing(_) | Log::Progress { .. })) => {}
             Err(RecvTimeoutError::Timeout) => {}
             // Both outputs closed: the program has ended.
             Err(RecvTimeoutError::Disconnected) => break,

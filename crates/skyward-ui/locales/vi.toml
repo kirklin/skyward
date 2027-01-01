@@ -408,6 +408,8 @@ changed_read = "Tệp đã thay đổi trong lúc đọc. Hãy chọn lại."
 
 [wlan]
 turn_on_note = "Khi bật, có thể tải bản cập nhật hệ thống và phiên bản mới của Skyward qua Wi-Fi."
+preparing = "Đang chuẩn bị Wi-Fi (hiệu chuẩn lần đầu, khoảng 10 giây)"
+preparing_ready = "Đang chuẩn bị Wi-Fi (hiệu chuẩn lần đầu, khoảng 10 giây); sau đó sẽ sẵn sàng để bật."
 cant_turn_on = "Không bật được Wi-Fi: {why}"
 turning_on_wlan = "Đang bật Wi-Fi"
 nearby = "Chọn mạng ở gần"
@@ -495,6 +497,8 @@ stopped = "Truyền tệp đã dừng: {why}"
 
 [update]
 merge_failed = "Không hợp nhất được bản cập nhật: {why}"
+cache_cleared = "Đã xóa bộ nhớ đệm do bản cập nhật để lại: {n}"
+cache_clear_failed = "Không xóa được bộ nhớ đệm do bản cập nhật để lại: {why}"
 new_version = "Phiên bản mới"
 new_version_named = "Phiên bản mới {version}"
 up_to_date = "Bản mới nhất"
@@ -660,6 +664,11 @@ file_transfer_note = "Khi bật, máy tính có thể quản lý các tệp tron
 adb = "Gỡ lỗi adb"
 adb_note = "Khi bật, máy tính có được shell root trên điện thoại này qua adb mà không cần khóa màn hình. adb sideload vẫn hoạt động khi tắt."
 debugging = "Gỡ lỗi"
+preload_wlan = "Tải trước Wi-Fi"
+preload_wlan_note = "Khi bật, recovery nạp trình điều khiển Wi-Fi và chạy lần hiệu chuẩn đầu tiên của chip ngay khi khởi động, nên lần bật đầu tiên sẽ nhanh hơn; chip vẫn được cấp nguồn trong thời gian đó."
+install = "Cài đặt"
+allow_downgrade = "Cho phép cài hệ thống cũ hơn"
+allow_downgrade_note = "Khi bật, một bản OTA đầy đủ cũ hơn hệ thống đã cài cũng được cài, đồng thời xóa toàn bộ dữ liệu người dùng."
 about = "Giới thiệu"
 
 [reboot]

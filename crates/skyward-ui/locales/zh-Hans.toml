@@ -405,6 +405,8 @@ changed_read = "文件在读取过程中被修改，请重新选择。"
 
 [wlan]
 turn_on_note = "开启后，可连接 WLAN 下载系统更新和 Skyward 新版本。"
+preparing = "正在准备 WLAN（首次校准约 10 秒）"
+preparing_ready = "正在准备 WLAN（首次校准约 10 秒），完成后可直接打开。"
 cant_turn_on = "无法开启 WLAN：{why}"
 turning_on_wlan = "正在开启 WLAN"
 nearby = "选取附近的 WLAN"
@@ -492,6 +494,8 @@ stopped = "文件传输已停止：{why}"
 
 [update]
 merge_failed = "未能合并更新：{why}"
+cache_cleared = "已清理失败的更新缓存：{n}"
+cache_clear_failed = "未能清理失败的更新缓存：{why}"
 new_version = "有新版本"
 new_version_named = "新版本 {version}"
 up_to_date = "已是最新版本"
@@ -655,6 +659,11 @@ file_transfer_note = "开启后，可在电脑上管理内部存储中的文件�
 adb = "adb 调试"
 adb_note = "开启后，电脑无需锁屏密码，即可通过 adb 以 root 权限操作本机。关闭后仍可使用 adb sideload。"
 debugging = "调试"
+preload_wlan = "预加载 WLAN"
+preload_wlan_note = "开启后，recovery 启动时就会加载 WLAN 驱动并完成芯片的首次校准，第一次打开 WLAN 更快；芯片在此期间保持上电。"
+install = "安装"
+allow_downgrade = "允许安装更旧的系统"
+allow_downgrade_note = "开启后，比当前系统更旧的完整更新包也可以安装；安装时会清除全部数据。"
 about = "关于"
 
 [reboot]

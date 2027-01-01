@@ -555,6 +555,8 @@ pub enum Effect {
     Screenshot { storage: bool },
     /// Offer internal storage to a computer over USB, or stop.
     FileTransfer(bool),
+    /// Load the WLAN driver and bring the chip up before the WLAN is asked for.
+    WlanPreheat,
     /// Give a computer connected over USB a root shell over adb, or stop.
     Adb(bool),
     /// Start receiving a package over USB.
@@ -777,6 +779,10 @@ enum Drag {
     /// Scrolling a terminal's screen back through what the shell wrote,
     /// `carry` being the part of a row not yet scrolled.
     History { last: f32, carry: f32, pitch: f32 },
+    /// Scrolling the install script's output inside its box, the finger
+    /// last at `last`, `max` being how far back its lines go, and the
+    /// screen rows the box draws for a partial repaint.
+    Output { last: f32, max: f32, rows: (u32, u32) },
     /// Scrolling the editor's text, the finger last at `last`: down and up,
     /// or across where `across` says so; neither yet, until the finger has
     /// gone far enough to tell.

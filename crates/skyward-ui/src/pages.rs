@@ -2,7 +2,7 @@ use crate::app::{
     Action, BarButton, BackupAt, BackupEnd, BackupField, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
     FileOp, FileSums, FileTask, Fold, Folder, FolderSize, Frame, FsAction, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, Keep, Keys, LeftOut, LeftOutWhy, Log,
     Menu, Missing, Part, Pick, Place, Region, Rows,
-    Screen, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, SortBy, Source, State, Switch, SystemsWork, Target, TextChoice, UsbDrive, UsbLink, Wipe,
+    Screen, ScriptBox, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, SortBy, Source, State, Switch, SystemsWork, Target, TextChoice, UsbDrive, UsbLink, Wipe,
     ADDABLE, BACKUP_PARTS, DATA_PART, DATA_PARTITION, DOWNLOADS, FASTBOOT_CHOICES, LOGS, MEDIA_PART, SCREEN_OFF, TARGETS, TIME_ZONES, UTC, WIPES, installs, listed, slider_place, starting,
 };
 use crate::canvas::Canvas;
@@ -399,6 +399,22 @@ pub fn settings(cx: &Ctx) -> Frame {
     let adb = widgets::list(&mut c, t, f, y + t.m.card_gap, &[Row::new(l.pick(texts::settings::ADB)).icon(GREEN, Icon::Terminal).trail(Trail::Switch(s.adb))]);
     out.extend(hits(&adb.rows, &[Action::Toggle(Switch::Adb)]));
     y = widgets::footnote(&mut c, t, f, adb.bottom, l.pick(texts::settings::ADB_NOTE));
+    y = widgets::section(&mut c, t, f, y, "WLAN");
+    let preload = widgets::list(&mut c, t, f, y, &[
+        Row::new(l.pick(texts::settings::PRELOAD_WLAN)).icon(BLUE, Icon::Power).trail(Trail::Switch(s.preheat_wlan)),
+    ]);
+    out.extend(hits(&preload.rows, &[Action::Toggle(Switch::WlanPreheat)]));
+    y = widgets::footnote(&mut c, t, f, preload.bottom, l.pick(texts::settings::PRELOAD_WLAN_NOTE));
+    // An older system starts only on an unlocked bootloader, so the choice
+    // is offered only there.
+    let bootloader_unlocked = cx.info.boot.unlocked.unwrap_or(cx.info.boot.verified.as_deref() == Some("orange"));
+    if bootloader_unlocked {
+        y = widgets::section(&mut c, t, f, y, l.pick(texts::settings::INSTALL));
+        let older = Row::new(l.pick(texts::settings::ALLOW_DOWNGRADE)).icon(ORANGE, Icon::Install).trail(Trail::Switch(s.allow_downgrade));
+        let options = widgets::list(&mut c, t, f, y, &[older]);
+        out.extend(hits(&options.rows, &[Action::Toggle(Switch::AllowDowngrade)]));
+        y = widgets::footnote(&mut c, t, f, options.bottom, l.pick(texts::settings::ALLOW_DOWNGRADE_NOTE));
+    }
     y = widgets::section(&mut c, t, f, y, l.pick(texts::settings::DEBUGGING));
     let debug = widgets::list(&mut c, t, f, y, &[Row::new(l.pick(texts::page::TERMINAL)).icon(SLATE, Icon::Terminal)]);
     out.extend(hits(&debug.rows, &[Action::Open(Screen::Terminal)]));
@@ -978,7 +994,7 @@ fn percent(share: f32) -> u32 {
 /// Where an update stands, and the share of its step done when known.
 fn update_stage(l: Lang, stage: Option<&Stage>) -> (String, Option<f32>) {
     match stage {
-        Some(Stage::Writing { done, total }) => {
+        Some(Stage::Writing { done, total, .. }) => {
             let s = share(*done, *total);
             (texts::installing::update_writing(l, percent(s)), Some(s))
         }
@@ -1052,15 +1068,21 @@ fn reflashed(c: &mut Canvas, cx: &Ctx, y: f32) -> f32 {
 }
 
 /// What the install script showed, where there is any: its heading, and
-/// under it the lines as the page's long list, the last thing on the page.
-fn script_output(c: &mut Canvas, cx: &Ctx, y: f32, rows: &mut Option<Rows>) -> f32 {
+/// under it a box that fills the rest of the screen and scrolls through
+/// the lines inside itself.
+fn script_output(c: &mut Canvas, cx: &Ctx, y: f32, view: &mut Option<ScriptBox>) -> f32 {
     let lines = &cx.state.script_output;
     if lines.is_empty() {
         return y;
     }
+    let m = &cx.t.m;
     let y = widgets::section(c, cx.t, cx.f, y, cx.state.lang.pick(texts::installing::SCRIPT_OUTPUT));
-    *rows = Some(Rows { edges: widgets::output_edges(c, cx.t, cx.f, y, lines), action: None });
-    y
+    let bottom = (m.h as f32 - m.bottom_margin).max(y + m.dp(96.0));
+    let rect = Rect::new(m.margin, y, m.w as f32 - 2.0 * m.margin, bottom - y);
+    let mut fit = cx.state.script_output_fit.borrow_mut();
+    let max_back = widgets::output_box(c, cx.t, cx.f, rect, lines, &mut fit, cx.state.script_output_back);
+    *view = Some(ScriptBox { rect, max_back });
+    bottom
 }
 
 /// The slots an image can be flashed to, each by its letter where the
@@ -1079,22 +1101,21 @@ fn pick_title(l: Lang, pick: Pick, current: Option<Slot>) -> String {
 /// with `adb sideload`, or reading the file chosen, then installing it.
 pub fn installing(cx: &Ctx) -> Frame {
     let (t, s) = (cx.t, cx.state);
-    // Three screens hold every step but one: an image that tells nothing of
-    // where it goes lists every partition of the phone, and is drawn again
-    // on a canvas as tall as the page came to.
-    let (mut c, mut out, mut rows, mut bottom) = installing_on(cx, long_page(cx));
+    // A page fits the screen first; one longer is drawn again on a sheet as
+    // tall as it came to.
+    let (mut c, mut out, mut script_box, mut bottom) = installing_on(cx, page(cx));
     if fitted(t, bottom) > c.h {
-        (c, out, rows, bottom) = installing_on(cx, sheet(cx, fitted(t, bottom), t.pal.bg));
+        (c, out, script_box, bottom) = installing_on(cx, sheet(cx, fitted(t, bottom), t.pal.bg));
     }
-    Frame { rows, ..Frame::new(t, fit(c, t, bottom), out, install_title(s.lang, s.source), t.m.content_top) }
+    Frame { script_box, ..Frame::new(t, fit(c, t, bottom), out, install_title(s.lang, s.source), t.m.content_top) }
 }
 
 /// The installing page drawn on `c`, which is given back with what the page
-/// answers to, its long list where it has one, and where its content ends:
-/// past the end of `c`, where `c` is too short for it.
-fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f32) {
+/// answers to, its script output box where it has one, and where its content
+/// ends: past the end of `c`, where `c` is too short for it.
+fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<ScriptBox>, f32) {
     let (t, f, s, i, l) = (cx.t, cx.f, cx.state, cx.info, cx.state.lang);
-    let (mut out, mut rows) = (Vec::new(), None);
+    let (mut out, mut script_box) = (Vec::new(), None);
     let top = t.m.content_top;
     let computer = s.source == Source::Computer;
     let bottom = match &s.install {
@@ -1349,7 +1370,7 @@ fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f3
             let (detail, done) = script_stage(l, stage.as_ref(), &s.script_output);
             let y = widgets::progress_card(&mut c, t, f, top, l.pick(texts::installing::SCRIPT), detail, done);
             let y = widgets::footnote(&mut c, t, f, y, until_installed(l, s.source));
-            script_output(&mut c, cx, y, &mut rows)
+            script_output(&mut c, cx, y, &mut script_box)
         }
         Install::Wiping => {
             let y = widgets::progress_card(&mut c, t, f, top, l.pick(texts::wipe::WIPING), factory_reset(s), None);
@@ -1368,14 +1389,14 @@ fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f3
             }
             widgets::footnote(&mut c, t, f, y, l.pick(texts::installing::MORE_COMMANDS))
         }
-        Install::Finished { outcome, damage } => finished(&mut c, cx, top, outcome, damage.as_ref(), &mut out, &mut rows),
+        Install::Finished { outcome, damage } => finished(&mut c, cx, top, outcome, damage.as_ref(), &mut out, &mut script_box),
     };
     // What the system asked for says why, where it said.
     let bottom = match (s.source, &s.asked.reason) {
         (Source::Asked { .. }, Some(reason)) => widgets::info_card(&mut c, t, f, bottom + t.m.dp(12.0), &[(l.pick(texts::installing::REASON), reason.clone())]),
         _ => bottom,
     };
-    (c, out, rows, bottom)
+    (c, out, script_box, bottom)
 }
 
 /// The package the system asked for, by the path it gave, at `y`.
@@ -1402,7 +1423,7 @@ fn finished(
     outcome: &Outcome,
     damage: Option<&Damage>,
     out: &mut Vec<Hit>,
-    rows: &mut Option<Rows>,
+    view: &mut Option<ScriptBox>,
 ) -> f32 {
     let (t, f, source, l) = (cx.t, cx.f, cx.state.source, cx.state.lang);
     let gap = t.m.card_gap;
@@ -1453,7 +1474,7 @@ fn finished(
             out.extend(hits(&next.rows, &[Action::RebootTo(Target::System), another]));
             let y = reflashed(c, cx, next.bottom);
             let y = afterwards_of(c, cx, y, true);
-            script_output(c, cx, y, rows)
+            script_output(c, cx, y, view)
         }
         Outcome::SystemInstalled { name } => {
             let detail = installed::second_system(l, name);
@@ -1504,7 +1525,7 @@ fn finished(
             }
             let y = reflashed(c, cx, y);
             let y = afterwards_of(c, cx, y, false);
-            script_output(c, cx, y, rows)
+            script_output(c, cx, y, view)
         }
     }
 }
@@ -2894,8 +2915,10 @@ pub fn wlan(cx: &Ctx) -> Frame {
     out.extend(hits(&switch.rows, &[Action::Toggle(Switch::Wlan)]));
     let mut y = switch.bottom;
     match &w.power {
+        Power::Off if s.wlan_preparing => y = widgets::footnote(&mut c, t, f, y, l.pick(texts::wlan::PREPARING_READY)),
         Power::Off => y = widgets::footnote(&mut c, t, f, y, l.pick(texts::wlan::TURN_ON_NOTE)),
         Power::Failed(why) => y = widgets::footnote(&mut c, t, f, y, &texts::wlan::cant_turn_on(l, why)),
+        Power::Starting if s.wlan_preparing => y = widgets::footnote(&mut c, t, f, y, l.pick(texts::wlan::PREPARING)),
         Power::Starting => y = widgets::footnote(&mut c, t, f, y, l.pick(texts::wlan::TURNING_ON_WLAN)),
         Power::On => {
             let locked = |s: Security| !matches!(s, Security::Open | Security::Owe);
@@ -3240,7 +3263,6 @@ pub fn row(screen: Screen, cx: &Ctx, i: usize, c: &mut Canvas) {
             let ticked = cx.state.ticked.as_ref().filter(|_| screen == Screen::Files).map(|ticked| ticked.contains(&entries[i].name));
             files::row(c, cx.t, cx.f, cx.state.lang, &entries[i], folder.listed, cx.state.zone(), ticked);
         }
-        Screen::Installing => widgets::output_row(c, cx.t, cx.f, &cx.state.script_output, i),
         Screen::PartWork => {
             let work = cx.state.part_work.as_ref().expect("the page of partition work shows work");
             widgets::output_row(c, cx.t, cx.f, &work.output, i)
@@ -4315,7 +4337,14 @@ mod tests {
         assert_eq!(script_stage(l, Some(&Stage::Script { thousandths: 250 }), &said), ("- Flashing boot", Some(0.25)), "past a blank line");
         assert_eq!(script_stage(l, Some(&Stage::Reflashing { done: 1, total: 4 }), &said), ("正在重新刷入 Skyward", Some(0.25)));
         assert_eq!(update_stage(Lang::En, Some(&Stage::Reflashing { done: 3, total: 4 })), ("Flashing Skyward again".to_string(), Some(0.75)));
-        assert_eq!(update_stage(Lang::Hant, Some(&Stage::Writing { done: 1, total: 4 })).0, "第 1 步，共 3 步：寫入新系統 25%");
+        assert_eq!(
+            update_stage(
+                Lang::Hant,
+                Some(&Stage::Writing { done: 1, total: 4 })
+            )
+            .0,
+            "第 1 步，共 3 步：寫入新系統 25%"
+        );
     }
 
     #[test]

@@ -414,6 +414,8 @@ changed_read = "Plik zmienił się podczas odczytu. Wybierz go ponownie."
 
 [wlan]
 turn_on_note = "Gdy włączone, aktualizacje systemu i nowe wersje Skyward można pobierać przez Wi-Fi."
+preparing = "Przygotowywanie Wi-Fi (pierwsza kalibracja, około 10 sekund)"
+preparing_ready = "Przygotowywanie Wi-Fi (pierwsza kalibracja, około 10 sekund); potem będzie gotowe do włączenia."
 cant_turn_on = "Nie udało się włączyć Wi-Fi: {why}"
 turning_on_wlan = "Włączanie Wi-Fi"
 nearby = "Wybierz sieć w pobliżu"
@@ -501,6 +503,8 @@ stopped = "Przesyłanie plików zatrzymane: {why}"
 
 [update]
 merge_failed = "Nie udało się scalić aktualizacji: {why}"
+cache_cleared = "Wyczyszczono pamięć podręczną pozostałą po aktualizacji: {n}"
+cache_clear_failed = "Nie udało się wyczyścić pamięci podręcznej pozostałej po aktualizacji: {why}"
 new_version = "Nowa wersja"
 new_version_named = "Nowa wersja {version}"
 up_to_date = "Najnowsza wersja"
@@ -670,6 +674,11 @@ file_transfer_note = "Gdy włączone, komputer może zarządzać plikami w pami�
 adb = "Debugowanie adb"
 adb_note = "Gdy włączone, komputer uzyskuje przez adb powłokę roota na tym telefonie bez blokady ekranu. adb sideload działa także, gdy jest wyłączone."
 debugging = "Debugowanie"
+preload_wlan = "Wstępne ładowanie Wi-Fi"
+preload_wlan_note = "Po włączeniu recovery przy starcie ładuje sterownik Wi-Fi i wykonuje pierwszą kalibrację układu, dzięki czemu pierwsze włączenie jest szybsze; układ pozostaje w tym czasie zasilany."
+install = "Zainstaluj"
+allow_downgrade = "Zezwalaj na instalację starszego systemu"
+allow_downgrade_note = "Po włączeniu można zainstalować także pełną aktualizację OTA starszą od zainstalowanego systemu, co usuwa wszystkie dane użytkownika."
 about = "Informacje"
 
 [reboot]

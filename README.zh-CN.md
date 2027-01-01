@@ -12,6 +12,96 @@ Skyward 是使用 Rust 编写的 recovery，从零开始编写。
   <img src="assets/time-zone.png" width="30%" alt="时区">
 </p>
 
+## 本分支：Redmi Note 12 Turbo（`marble`）
+
+本仓库是 [kirklin/skyward](https://github.com/kirklin/skyward) 的分支，默认分支
+`marble` 加入 Redmi Note 12 Turbo（第二代骁龙 7+ 移动平台）的支持，按照国行
+OS3.0.5.0.VMRCNXM 完整包（Android 15）构建。上游的 `main` 在这里仍为 `main`。
+本分支的发布在 [Releases](https://github.com/lingdiansr/skyward-marble/releases)，
+标签形如 `v0.<上游次版本>.<本分支版本>`（可在版本号后加 `-rc.<n>` 之类的预发布
+后缀，例如 `v0.7.0-rc.1`）：第二级版本号跟随上游，第三级版本号由本分支维护；
+镜像自身的更新检查指向本 fork 的 Releases。镜像也可以按[构建](#构建)中的步骤
+构建，再刷入 recovery 分区。从 `v0.7.0-rc.1` 起，本分支同步上游 Skyward `0.7.0` 的更改，并
+基于江南的 HyperOS 4.0.100.5 移植 18 Pro Max Beta 版系统包
+（`OS4.0.100.5.XEOCNXM`，Android 17）适配这台手机；recovery 本身仍基于原厂
+OS3.0.5.0.VMRCNXM 构建。
+
+这台手机的原厂 recovery 比上游构建所基于的 recovery 少了很多东西：没有
+servicemanager，也不挂载 binder 文件系统；自身用户空间是 Android 12L，已安装的
+系统更新；原厂 supplicant 需要的平台库也一个都没有。本分支因此既改动了设备配置，
+也在原厂 recovery 没有可配置之处时改动了 recovery 本身。
+
+**触摸。** 面板是 Goodix 9916r，走 SPI，由 `goodix_core.ko` 里的 `gtx8_spi`
+驱动；手机自己的 `modules.load` 里列的其余面板驱动属于同型号其他供应商的机器，
+在这里不能启动任何设备。recovery 的 init 在 `goodix_core` 注册所依赖的
+`xiaomi_touch` 之前就加载了它，所以 Skyward 先把它卸载，再在 `xiaomi_touch`
+之后重新加载。owner 列表只保留这块面板真正会创建的节点：`hand_over` 以前会在
+面板不会创建的节点上失败，导致 `bring_up` 在服务和 WLAN 启动之前就结束。
+
+**解密 data。** 原厂 recovery 没有 servicemanager，也不挂载 binder 文件系统，
+因此没有程序回应密钥请求，data 一直处于锁定状态。现在 ramdisk 在 early-init
+挂载 binderfs；recovery 没有自己的服务目录时，Skyward 启动已安装系统的目录，
+使用它的 AIDL 线格式（`SYST`，而不是 recovery 的 `RECO`）和方法号，这些服务
+也链接已安装系统的库。这台手机的凭据服务是 HIDL 的，通过已安装系统的
+`hwservicemanager` 运行；Skyward 把它放到标准路径
+`/system/bin/hwservicemanager`。安全世界回调用的 `qseecomd` 不使用已安装系统的
+库，因为它的 `libxml2` 需要 i18n apex 里的 `libandroidicu.so`。
+
+**启动槽位。** 启动槽位服务调用
+`android::base::Basename(std::string const&)`，已安装系统的 `libbase` 不再导出
+这个签名，服务一启动就退出，槽位页因此报它没有运行。它的库改为先从 vendor 的
+构建取、已安装系统的库放在最后，服务就能注册。
+
+**WLAN。** 芯片是 PCIe 上的 `qca6490`，由 `cnss2` 上的 `qca_cld3_qca6490`
+驱动；固件和 MAC 地址来自 modem 和 persist 分区。设备配置已经把 persist 以可写
+方式挂载，Skyward 直接复用这个挂载点取固件，不再对忙着的设备做只读挂载。原厂
+supplicant 是 Android 12L 构建，运行在 recovery 自己的 12L 链接器和 libc 上；
+原厂 recovery 没有的 15.0 平台库放在 `/system/lib64/a15`，由
+`--extra devices/marble-extra` 加进 ramdisk，来源记录在
+`devices/marble-extra.README.md`。supplicant 的 HIDL manifest 按名称和实例两个
+元素描述，硬件服务目录因此能找到它。
+
+**MTP。** MTP 事件不需要回应命令；现在都以事务号 0 发送，主机不会再忽略指向
+上一个命令事务的事件，会话打开期间新增的存储也会直接出现，不用重新绑定。
+
+**命令行。** init 按路径启动 recovery 服务时不带参数，但同一个程序也带着命令行。
+安装为 recovery 之后，只有不带参数时才运行服务，所以 `skyward recovery slot`、
+`bcb`、`info` 等命令仍然可以解析。
+
+### 来源
+
+移植以原厂上游的 `devices/nuwa.toml` 为起点，并参考了
+[pubglite55/skyward-for-nuwa](https://github.com/pubglite55/skyward-for-nuwa)
+这个单机型 fork 的做法。以下部分来自上游或其他工作：
+
+| 措施 | 来源 |
+| --- | --- |
+| 密钥服务链：`qseecomd`、KeyMint、HIDL 凭据服务和 `hwservicemanager`，连同用户与组 | 上游 [`devices/ishtar.toml`](https://github.com/kirklin/skyward/blob/main/devices/ishtar.toml)（小米 13 Ultra），本分支做了调整：库路径，以及不再等待 `vendor.sys.listeners.registered` |
+| 备份的 `efs` 和要跳过的数据、KeyMint 注册的接口，以及清除数据时清掉的日志目录 | 上游 [`devices/nezha.toml`](https://github.com/kirklin/skyward/blob/main/devices/nezha.toml)（小米 17 Ultra）；这些列表与本机一致 |
+| early-init 挂载 binderfs、启动已安装系统的 AIDL servicemanager、`SYST` parcel 头与方法号、把 `goodix_core` 放到 `xiaomi_touch` 之后重载的 `modules.reload` | [上游 PR #26](https://github.com/kirklin/skyward/pull/26)，Memories-white 的 Redmi K60（`mondrian`）适配，cherry-pick 自 `feat/mondrian-recovery` 的 `a84f5f67`；该 PR 仍未合并 |
+| 启动槽位服务的库顺序 | 由本机缺失的 `Basename` 符号定位，再按 PR #26 的同环境配置核对（同一移植系统 + 原厂 A15 recovery，`IBootControl` 能注册） |
+| 从已挂载的 persist 读 WLAN MAC 地址 | [CLF184/skyward `47c6eb6f`](https://github.com/CLF184/skyward/commit/47c6eb6ff6ff9c019293b6a8af898b64e8d1faec)（`piano`，小米平板 8 Pro）与 [mengguizzz/skyward](https://github.com/mengguizzz/skyward) 的 `pipa` 分支，做法相同；两处都只在 fork 里 |
+
+其余部分——Goodix 面板及其 owner 列表、WLAN 的运行时、MTP 事件和 recovery
+命令行——是本分支在真机和代码上做的。VINTF manifest 匹配同样是本分支写的，
+覆盖了仍未合并的上游 PR #27 提出的内容，并支持 HIDL 名。
+
+### 发布
+
+发布版本形如 `0.<上游次版本>.<本分支版本>`，可在版本号后加 `-rc.<n>` 之类的
+预发布后缀。只有第二级版本号跟随上游：同步上游 `0.y.z` 后本分支进入 `0.y`
+系列；第三级版本号是本分支自己的维护版本，按本分支的修复和发布递增，不照抄上游
+的第三级版本号。工作区 `Cargo.toml` 的版本写成与标签 `v<版本>` 相同的字符串，
+所以二进制内的版本与更新检查一致。打标签时构建流程只构建这台手机，带预发布后缀
+的标签会把 Release 标为预发布。
+
+### 限制
+
+- 双系统：这台手机没有 `init_boot` 分区，官方 Android 15 包里也没有，上游的设计
+  ——内核写在 `boot`、第二系统的第一个程序写在 `init_boot`——在这里没有落点。
+  入口保持隐藏，也没有把程序写进 `boot` 的 ramdisk 的变体。
+- 镜像按照原厂 Android 15 完整包构建；真机上的已安装系统是移植的 HyperOS。
+
 ## 功能
 
 ### 双系统
@@ -33,6 +123,8 @@ Skyward 是使用 Rust 编写的 recovery，从零开始编写。
 刷机包的安装脚本可以使用 `7za` 和 `zstd`，支持刷入 super 镜像使用 zstd 压缩的第三方 ROM；`unzip -p` 边解压边输出镜像。安装脚本还可以使用 `avbctl` 关闭验证启动的校验，使用 `resetprop` 读取和设置属性。
 
 分区镜像按内容识别：boot、init_boot、vendor_boot、recovery、dtbo、vbmeta 和整个 super 的镜像各自刷入对应的分区；包含 erofs、ext4 或 f2fs 文件系统的镜像可以刷入当前槽位在 super 中的任何一个逻辑分区，刷入前这个逻辑分区会调整为镜像的大小，和 fastbootd 的做法相同。内容无法识别的镜像按文件名刷入同名的分区，例如 `modem.img` 刷入 modem，这个分区必须在两个槽位各有一份，或者是 super 中的逻辑分区。文件名取第一个点之前的部分，并去掉槽位后缀，所以 `system_a.sparse.img` 对应 system。adb sideload 发送的镜像没有文件名：内容无法确定分区的时候，选择分区的页面会列出所有可以刷入的分区，由你选择之后再刷入。选择分区的页面显示每个分区的容量，容纳不下镜像的分区不能选择。sparse 格式的镜像在刷入时展开。系统更新尚未合并的时候，暂不刷入 super 和其中的逻辑分区。
+
+解锁 Bootloader 后，设置页会多出一个选项：**允许安装更旧的系统**。开启后，比当前系统更旧的完整更新包也可以安装，安装完成后会清除 data 分区；Bootloader 已锁定时 Skyward 仍会拒绝旧包。该选项默认关闭。
 
 ### 在线更新
 
@@ -120,15 +212,15 @@ Skyward 是使用 Rust 编写的 recovery，从零开始编写。
 
 ## 安装 Skyward
 
-Skyward 需要已解锁的 bootloader。从 [Releases](https://github.com/kirklin/skyward/releases) 下载对应机型的 zip，每个文件都标有机型和代号，例如 Xiaomi 17 Ultra (nezha)。使用 `SHA256SUMS` 核对并解压之后，在手机处于 fastboot 模式的时候，把其中的镜像刷入当前运行槽位的 recovery 分区：
+Skyward 需要已解锁的 bootloader。从本 fork 的 [Releases](https://github.com/lingdiansr/skyward-marble/releases) 下载对应机型的 zip，或者按[构建](#构建)中的步骤构建镜像。每个 zip 以版本和机型代号命名，例如 `skyward-v0.7.2-marble.zip`；版本为 `0.<上游次版本>.<本分支版本>`，可加 `-rc.1` 之类的预发布后缀：第二级版本号跟随上游，第三级版本号由本分支维护，发布页上同时标出机型。使用 `SHA256SUMS` 核对并解压之后，在手机处于 fastboot 模式的时候，把其中的镜像刷入当前运行槽位的 recovery 分区：
 
 ```sh
-unzip skyward-v0.7.0-nezha-OS4.0.4.0.XPACNXM.zip
-fastboot flash recovery skyward-v0.7.0-nezha-OS4.0.4.0.XPACNXM.img
+unzip skyward-v0.7.2-marble.zip
+fastboot flash recovery skyward-v0.7.2-marble.img
 fastboot reboot recovery
 ```
 
-之后连接 WLAN，就可以在“设置”的“Skyward 更新”页面更新到最新版本，也可以在 Skyward 自己的“安装”页面安装解压出来的新版镜像。打开 **自动重新刷入 Skyward** 之后，系统更新或者刷机包覆盖 recovery 分区的时候，Skyward 会重新刷回这些分区。
+之后连接 WLAN，就可以在“设置”的“Skyward 更新”页面更新到本 fork 的最新版本，也可以在 Skyward 自己的“安装”页面安装解压出来的新版镜像。打开 **自动重新刷入 Skyward** 之后，系统更新或者刷机包覆盖 recovery 分区的时候，Skyward 会重新刷回这些分区。
 
 Skyward 中的 adb 是 root shell，手机上无需授权：手机处于 recovery 的时候，任何人拿到手机和数据线都能访问其中的存储。在“设置”中关闭 **adb 调试** 之后，adb 不再开启，重新启动后仍然保持关闭，直到再次开启；`adb sideload`、文件传输和 fastboot 在关闭之后照常使用。
 
@@ -185,6 +277,33 @@ target/release/skyward-pack recovery \
   --mono resources/fonts/KirkMono-Regular.ttf \
   --mono-license resources/fonts/KirkMono-OFL.txt \
   --out target/skyward-nezha.img
+```
+
+### 本分支的镜像（`marble`）
+
+原厂 recovery 没有 WLAN 需要的平台库，所以打包 marble 的镜像时用
+`devices/marble-extra` 把它们加进 ramdisk，其余步骤与上面相同。
+
+```sh
+target/release/skyward-pack stock --config devices/marble.toml --out target/stock/marble/recovery.img
+target/release/skyward-pack recovery \
+  --stock target/stock/marble/recovery.img \
+  --binary target/aarch64-linux-android/release/skyward \
+  --system-init target/system-init/aarch64-linux-android/release/system-init \
+  --icu target/aarch64-linux-android/release/libicu.so \
+  --config devices/marble.toml \
+  --font resources/fonts/MiSansVF.ttf \
+  --mono resources/fonts/KirkMono-Regular.ttf \
+  --mono-license resources/fonts/KirkMono-OFL.txt \
+  --extra devices/marble-extra \
+  --out target/skyward-marble.img
+```
+
+刷入手机启动槽位的 recovery 分区：
+
+```sh
+fastboot flash recovery_a target/skyward-marble.img
+fastboot reboot recovery
 ```
 
 测试和代码检查在电脑上运行；只在手机上运行的代码按照手机目标检查：

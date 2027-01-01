@@ -10,8 +10,10 @@ use android_sparse_image::{ChunkHeader, ChunkType, FileHeader, CHUNK_HEADER_BYTE
 use anyhow::{bail, ensure, Context, Result};
 use sha2::{Digest, Sha256};
 use skyward_vab::Slot;
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
 
 const BOOT_MAGIC: &[u8] = b"ANDROID!";
@@ -354,7 +356,13 @@ fn holds(packed: impl Read, wanted: impl Fn(&str) -> bool) -> Result<bool> {
 fn find<T>(packed: impl Read, wanted: impl Fn(&str) -> bool, take: impl FnOnce(&mut dyn Read) -> Result<T>) -> Result<Option<T>> {
     let mut packed = BufReader::new(packed);
     let start = packed.fill_buf().context("read the ramdisk's first bytes")?;
-    let mut rest: Box<dyn Read + '_> = if start.starts_with(LZ4_LEGACY) || start.starts_with(LZ4_FRAME) {
+    // A legacy stream's blocks are the packer's to size, and are larger
+    // than the frame decoder takes them to be; unpack it whole instead.
+    let mut rest: Box<dyn Read + '_> = if start.starts_with(LZ4_LEGACY) {
+        let mut all = Vec::new();
+        packed.read_to_end(&mut all).context("read the ramdisk")?;
+        Box::new(Cursor::new(skyward_bootimg::unlz4_legacy(&all).context("unpack the ramdisk")?))
+    } else if start.starts_with(LZ4_FRAME) {
         Box::new(lz4_flex::frame::FrameDecoder::new(packed))
     } else if start.starts_with(GZIP) {
         Box::new(flate2::bufread::MultiGzDecoder::new(packed))
@@ -373,6 +381,22 @@ fn find<T>(packed: impl Read, wanted: impl Fn(&str) -> bool, take: impl FnOnce(&
         }
         rest = entry.finish().context("read past a ramdisk entry")?;
     }
+}
+
+/// The kernel may have marked a partition read-only while the update it
+/// belongs to was applied; a write then fails with `EPERM`. Clearing
+/// `BLKROSET` turns the device writable again. Regular files, which the
+/// tests write, are not block devices and are left alone.
+fn make_writable(f: &File, path: &Path) -> Result<()> {
+    if !f.metadata().with_context(|| format!("look at {}", path.display()))?.file_type().is_block_device() {
+        return Ok(());
+    }
+    // `_IO(0x12, 93)`, `BLKROSET`: the flag is written through the argument.
+    let writable: libc::c_int = 0;
+    if unsafe { libc::ioctl(f.as_raw_fd(), 0x125d, &writable) } != 0 {
+        return Err(io::Error::last_os_error()).with_context(|| format!("make {} writable", path.display()));
+    }
+    Ok(())
 }
 
 /// Whether `file` is a Skyward recovery: a boot image whose ramdisk carries
@@ -605,6 +629,7 @@ pub fn write<R: Read + Seek>(image: &mut R, layout: &Layout, devices: &[PathBuf]
     let mut outs = Vec::with_capacity(devices.len());
     for path in devices {
         let mut f = OpenOptions::new().read(true).write(true).open(path).with_context(|| format!("open {}", path.display()))?;
+        make_writable(&f, path)?;
         let size = f.seek(SeekFrom::End(0)).with_context(|| format!("find the size of {}", path.display()))?;
         outs.push((path, f, size));
     }

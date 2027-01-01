@@ -470,6 +470,8 @@ changed_read = "The file changed while it was read. Choose it again."
 
 [wlan]
 turn_on_note = "When on, system updates and new versions of Skyward can download over Wi-Fi."
+preparing = "Preparing Wi-Fi (first calibration, about 10 seconds)"
+preparing_ready = "Preparing Wi-Fi (first calibration, about 10 seconds); it will be ready to turn on."
 cant_turn_on = "Couldn't turn on Wi-Fi: {why}"
 turning_on_wlan = "Turning on Wi-Fi"
 nearby = "Choose a nearby network"
@@ -578,6 +580,8 @@ stopped = "File transfer stopped: {why}"
 
 [update]
 merge_failed = "Couldn't merge the update: {why}"
+cache_cleared = "Cleared the cache an update left: {n}"
+cache_clear_failed = "Couldn't clear the cache an update left: {why}"
 # Beside an entry whose page has found a newer version.
 new_version = "New version"
 new_version_named = "New version {version}"
@@ -754,6 +758,11 @@ file_transfer_note = "When on, a computer can manage the files in internal stora
 adb = "adb debugging"
 adb_note = "When on, a computer gets a root shell on this phone over adb, without the screen lock. adb sideload works either way."
 debugging = "Debugging"
+preload_wlan = "Preload Wi-Fi"
+preload_wlan_note = "When on, the recovery loads the Wi-Fi driver and runs the chip's first calibration as it starts, so the first opening is faster; the chip stays powered meanwhile."
+install = "Install"
+allow_downgrade = "Allow installing an older system"
+allow_downgrade_note = "When on, a full OTA older than the installed system installs too, erasing all user data."
 about = "About"
 
 # Where the phone can restart to.

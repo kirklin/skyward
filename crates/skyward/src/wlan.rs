@@ -748,6 +748,7 @@ impl Station {
 /// Load the driver where its interface is not there yet, and bring the
 /// interface up.
 fn bring_up(cfg: &Config, modules: &[PathBuf]) -> Result<()> {
+    let _one_at_a_time = BRING_UP.lock().unwrap_or_else(|e| e.into_inner());
     let net = Path::new("/sys/class/net").join(&cfg.interface);
     if !net.exists() {
         for file in &cfg.firmware {
@@ -788,6 +789,35 @@ fn still_coming_up(e: &anyhow::Error) -> bool {
     e.chain().filter_map(|c| c.downcast_ref::<std::io::Error>()).any(|io| matches!(io.raw_os_error(), Some(libc::EBUSY | libc::ENODEV)))
 }
 
+/// One bring-up at a time: the early one the preheat makes and the one the
+/// pages ask for can both find the interface missing, and each would load
+/// the driver and start a calibration of its own.
+static BRING_UP: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Whether the WLAN is being brought up before the pages ask for it.
+static PREHEATING: AtomicBool = AtomicBool::new(false);
+
+/// Bring the driver up and power the chip before the WLAN is asked for:
+/// the chip's cold boot calibration then happens while the pages are used,
+/// rather than when the WLAN is first turned on.
+pub fn preheat(cfg: Config, modules: Vec<PathBuf>) {
+    PREHEATING.store(true, Ordering::Relaxed);
+    let spawned = thread::Builder::new().name("wlan-preheat".into()).spawn(move || {
+        if let Err(e) = bring_up(&cfg, &modules) {
+            let _ = skyward_sys::kmsg(&format!("the WLAN was not brought up early: {e:#}"));
+        }
+        PREHEATING.store(false, Ordering::Relaxed);
+    });
+    if spawned.is_err() {
+        PREHEATING.store(false, Ordering::Relaxed);
+    }
+}
+
+/// Whether the WLAN is being brought up before the pages ask for it.
+pub fn preheating() -> bool {
+    PREHEATING.load(Ordering::Relaxed)
+}
+
 /// Put a file the driver asks for where the firmware loader looks. One the
 /// phone may be without is passed over where the phone has none, and the
 /// loader then tells the driver so, as it does in the phone's own system.
@@ -803,11 +833,25 @@ fn place(file: &Firmware) -> Result<()> {
     let bytes = match &file.partition {
         None => held(Path::new(&file.path)).with_context(|| format!("read {}", file.path))?,
         Some(partition) => {
-            let at = Path::new(PARTITIONS).join(partition);
-            fs::create_dir_all(&at).with_context(|| format!("make {}", at.display()))?;
-            skyward_block::mount::mount_ro(&Path::new(skyward_block::BY_NAME).join(partition), &at)?;
-            let read = held(&at.join(&file.path)).with_context(|| format!("read {} on {partition}", file.path));
-            skyward_block::mount::umount(&at)?;
+            let device = Path::new(skyward_block::BY_NAME).join(partition);
+            // A partition the phone's own table already mounts, writable,
+            // cannot be mounted read-only besides: read the file where it
+            // is mounted instead.
+            let mounted = skyward_block::devnum(&device)
+                .ok()
+                .and_then(|device| skyward_block::mount::points_of(device).ok())
+                .and_then(|points| points.into_iter().find(|at| at.join(&file.path).exists()));
+            let read = match mounted {
+                Some(at) => held(&at.join(&file.path)).with_context(|| format!("read {} on {partition}", file.path)),
+                None => {
+                    let at = Path::new(PARTITIONS).join(partition);
+                    fs::create_dir_all(&at).with_context(|| format!("make {}", at.display()))?;
+                    skyward_block::mount::mount_ro(&device, &at)?;
+                    let read = held(&at.join(&file.path)).with_context(|| format!("read {} on {partition}", file.path));
+                    skyward_block::mount::umount(&at)?;
+                    read
+                }
+            };
             read?
         }
     };

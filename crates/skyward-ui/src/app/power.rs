@@ -8,6 +8,15 @@ impl App {
         self.display_on
     }
 
+    /// Hold the panel on while work the user watches runs: the time the
+    /// screen stays on counts from now, as a touch makes it count. A panel
+    /// the user put out with the power key stays out, and none is lit.
+    pub fn hold_on(&mut self, now: u64) {
+        if self.display_on {
+            self.active = Some(now);
+        }
+    }
+
     /// The backlight at `now`: off, or this share of the brightness at the
     /// slider's top, which holds as the content goes dark after the panel
     /// is told to go off.

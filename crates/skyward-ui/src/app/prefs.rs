@@ -18,6 +18,8 @@ pub enum Switch {
     Vibrate,
     /// Offer internal storage to a computer over USB.
     FileTransfer,
+    /// Load the WLAN driver and bring the chip up as the recovery starts.
+    WlanPreheat,
     /// Give a computer a root shell over adb.
     Adb,
     /// Compress a backup.
@@ -30,6 +32,9 @@ pub enum Switch {
     /// Write Skyward back into the recovery partitions an install writes
     /// over.
     KeepRecovery,
+    /// Install an update older than the installed system too, erasing the
+    /// data partition with it.
+    AllowDowngrade,
     Wlan,
     /// Show the password typed rather than a dot for each character.
     ShowPassword,

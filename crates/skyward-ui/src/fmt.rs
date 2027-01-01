@@ -1150,6 +1150,16 @@ pub fn transfer_stopped(l: Lang, why: &str) -> String {
     texts::transfer::stopped(l, why)
 }
 
+/// What an update that stopped left is taken away, and how much of it.
+pub fn cache_cleared(l: Lang, freed: u64) -> String {
+    texts::update::cache_cleared(l, bytes(freed))
+}
+
+/// What an update that stopped left stays, as the system says why.
+pub fn cache_clear_failed(l: Lang, why: &str) -> String {
+    texts::update::cache_clear_failed(l, why)
+}
+
 /// Merging the update failed, as the system says why.
 pub fn merge_failed(l: Lang, why: &str) -> String {
     texts::update::merge_failed(l, why)

@@ -152,13 +152,13 @@ impl Worker {
                 Task::CheckSkyward { probe, codename } => {
                     let a = http::agent(servers.clone());
                     *using.lock().expect("the agent is not held by a thread that panicked") = Some(a.clone());
-                    let answer = github::ask(&a, &codename, skyward_info::VERSION).map_err(|e| unanswered(&e, github::LATEST, &probe, &servers));
+                    let answer = github::ask(&a, &codename, skyward_info::VERSION).map_err(|e| unanswered(&e, github::RELEASES, &probe, &servers));
                     tell(Event::SkywardChecked(answer));
                 }
-                // GitHub's API hands the zip out at a short-lived address
-                // of the file itself, which it gives again once one has
-                // run out and is turned down; the release's link on
-                // github.com is tried after it.
+                // The release's link through the accelerator is tried
+                // first, then the file's short-lived address, then the
+                // release's link on github.com; a refusal moves on to the
+                // next source.
                 Task::UpdateSkyward { build, probe, codename, path } => {
                     // A build that would not be written is not downloaded.
                     if let Some(end) = short_of_charge() {

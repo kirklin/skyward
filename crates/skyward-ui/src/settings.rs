@@ -70,6 +70,9 @@ pub struct Settings {
     /// The WLAN's switch is on, and the WLAN comes on again with the
     /// recovery.
     pub wlan: bool,
+    /// Load the driver and bring the chip up as the recovery starts, so
+    /// its first calibration happens before the WLAN is asked for.
+    pub preheat_wlan: bool,
     pub install: Install,
     pub backup: Backup,
     pub logs: Logs,
@@ -85,6 +88,10 @@ pub struct Install {
     /// Skyward goes back into the recovery partitions an install writes
     /// over.
     pub keep_recovery: bool,
+    /// An update older than the installed system installs too, erasing the
+    /// data partition with it. Offered only while the bootloader is
+    /// unlocked.
+    pub allow_downgrade: bool,
 }
 
 /// How the editor shows a text.
@@ -194,7 +201,8 @@ impl Settings {
             file_transfer: state.file_transfer,
             adb: state.adb,
             wlan: state.wlan_on,
-            install: Install { check_signature: state.check_signature, keep_recovery: state.keep_recovery },
+            preheat_wlan: state.preheat_wlan,
+            install: Install { check_signature: state.check_signature, keep_recovery: state.keep_recovery, allow_downgrade: state.allow_downgrade },
             backup: Backup {
                 parts: names(&state.backup, &PARTS),
                 to: match state.backup_to {
@@ -269,8 +277,10 @@ impl Settings {
         state.file_transfer = self.file_transfer;
         state.adb = self.adb;
         state.wlan_on = self.wlan;
+        state.preheat_wlan = self.preheat_wlan;
         state.check_signature = self.install.check_signature;
         state.keep_recovery = self.install.keep_recovery;
+        state.allow_downgrade = self.install.allow_downgrade;
         state.backup = picked(&self.backup.parts, &PARTS);
         match self.backup.to.as_str() {
             STORAGE => state.backup_to = Place::Storage,
@@ -427,6 +437,7 @@ mod tests {
             wlan_on: true,
             check_signature: true,
             keep_recovery: false,
+            allow_downgrade: true,
             backup: [false, true, true, true, false],
             backup_to: Place::UsbDrive,
             compress: true,

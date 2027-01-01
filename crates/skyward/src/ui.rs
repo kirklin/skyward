@@ -583,11 +583,11 @@ fn find_backups(app: &mut App, storage: bool, usb: bool, now: u64) {
 fn change_backups(place: Place, change: impl FnOnce() -> Result<()>) -> Result<()> {
     let drive = Path::new(USB_DRIVE);
     if place == Place::UsbDrive {
-        skyward_block::mount::remount_writable(drive, true)?;
+        skyward_block::usb::set_writable(drive, true)?;
     }
     let changed = change();
     if place == Place::UsbDrive {
-        let read_only = skyward_block::mount::remount_writable(drive, false);
+        let read_only = skyward_block::usb::set_writable(drive, false);
         changed?;
         return read_only;
     }
@@ -678,6 +678,14 @@ fn look_for_drive(plugged: &mut Option<Plugged>, seen: &mut Option<String>) -> R
     }
     let Some(drive) = found else {
         *seen = None;
+        // A mount left at the place with no drive behind it reads as a
+        // drive that is not there: nothing the kernel lists now hangs on
+        // it, so what shows there is nothing the pages may take.
+        if skyward_block::mount::visible(Path::new(USB_DRIVE))?.is_some() {
+            skyward_block::mount::umount_detach(Path::new(USB_DRIVE))?;
+            skyward_sys::kmsg("a mount left at the USB drive's place is taken away")?;
+            return Ok(Some(None));
+        }
         return Ok(None);
     };
     if seen.as_deref() != Some(drive.disk.as_str()) {
@@ -945,7 +953,13 @@ fn part_stop(stop: partwork::Stop) -> PartStop {
 fn read_filesystems() -> Result<Vec<FsRow>> {
     let mut rows = Vec::new();
     for (name, point) in [(DATA_PARTITION, "/data"), ("metadata", "/metadata"), ("cache", "/cache")] {
-        let entries = fstab::read(point)?;
+        // The cache partition is the phone's own table's to name: the
+        // recovery's copy names this phone's rescue partition after one,
+        // and that is not offered to be made afresh.
+        let entries = match name {
+            "cache" => fstab::installed(point)?,
+            _ => fstab::read(point)?,
+        };
         let Some(entry) = entries.first() else { continue };
         let device = fstab::device(entry)?;
         let size = skyward_block::size_bytes(&device)?;
@@ -1198,12 +1212,33 @@ fn detach(services: Vec<Service>) -> Detach {
     })
 }
 
-/// What an install does besides installing, as the install page's switches
-/// are set: puts Skyward back into the recovery partitions it writes over,
-/// on a phone that has them, and checks a zip's signature before its
-/// install script runs.
+/// What an install does besides installing, as the install and settings
+/// pages' switches are set: puts Skyward back into the recovery partitions
+/// it writes over, on a phone that has them; checks a zip's signature
+/// before its install script runs; and lets a package older than the
+/// installed system install, on an unlocked bootloader, erasing the data
+/// partition with it.
 fn install_options(app: &App) -> Options {
-    Options { keep: app.state.keep_recovery && app.state.recovery_partitions, signed: app.state.check_signature }
+    Options {
+        keep: app.state.keep_recovery && app.state.recovery_partitions,
+        signed: app.state.check_signature,
+        // Only an unlocked bootloader starts the older system, and a locked
+        // one must not be asked to.
+        downgrade: app.state.allow_downgrade && unlocked(),
+    }
+}
+
+/// Whether the bootloader starts what is not signed: an older system
+/// installs only where it does.
+fn unlocked() -> bool {
+    let param = |name: &str| skyward_block::boot_param(name).ok().flatten();
+    match param("androidboot.flash.locked").as_deref() {
+        Some(locked) => locked == "0",
+        None => {
+            param("androidboot.vbmeta.device_state").as_deref() == Some("unlocked")
+                || param("androidboot.verifiedbootstate").as_deref() == Some("orange")
+        }
+    }
 }
 
 /// How often the WLAN page scans while it shows.
@@ -1410,6 +1445,11 @@ struct Pages<'a> {
     servers: Servers,
     /// The WLAN, on a phone whose driver the recovery brings up.
     wlan: Option<wlan::Worker>,
+    /// What an update that stopped left, being taken away.
+    cleaner: Option<skyward_block::cache::Cleaner>,
+    /// What brings the WLAN up before the pages ask for it: the
+    /// configuration and the folders its driver's modules are in.
+    preheat: Option<(skyward_config::Wlan, Vec<std::path::PathBuf>)>,
     /// The networks the WLAN was last told to ask for by name in its
     /// scans: those kept that hide their names.
     named: Vec<Vec<u8>>,
@@ -1688,6 +1728,8 @@ impl<'a> Pages<'a> {
             switched: false,
             servers: Arc::new(Mutex::new(Vec::new())),
             wlan: None,
+            cleaner: None,
+            preheat: None,
             named: Vec::new(),
             scanned_at: Instant::now(),
             checker: None,
@@ -1833,6 +1875,7 @@ impl<'a> Pages<'a> {
                 let _ = skyward_sys::kmsg(&format!("the vendor interface's libraries are not open: {e:#}"));
                 None
             });
+            self.preheat = Some((w.clone(), modules.clone()));
             self.wlan = Some(wlan::Worker::start(w.clone(), modules, libraries, self.servers.clone())?);
             if !self.fastboot && !self.request.work.lasts() {
                 self.resume_wlan()?;
@@ -1850,6 +1893,14 @@ impl<'a> Pages<'a> {
     /// stands.
     fn turn(&mut self, sleeper: &Sleeper, uevents: &uevent::Listener) -> Result<()> {
         let now = monotonic_ms();
+        // The install the user started is watched to its end: the panel
+        // stays lit while it runs, so that a screen the time set for it put
+        // out cannot be taken for the phone having gone off, and no key
+        // held in that belief cuts the package short. One the user put out
+        // with the power key stays out.
+        if self.installer.is_some() {
+            self.app.hold_on(now);
+        }
         if self.leave_at.is_some_and(|at| now >= at) {
             self.leave_at = None;
             power(self.leave)?;
@@ -1869,6 +1920,7 @@ impl<'a> Pages<'a> {
             self.app.set_fastboot(running, link);
             self.port_at = Instant::now();
         }
+        self.app.set_wlan_preparing(crate::wlan::preheating());
         let (lit, shown) = self.show(now)?;
         self.wait(sleeper, uevents, now, lit, shown)?;
         let now = monotonic_ms();
@@ -1896,6 +1948,7 @@ impl<'a> Pages<'a> {
         }
         self.installer_told(now)?;
         self.eraser_told(now)?;
+        self.cleaner_told(now)?;
         self.measurer_told();
         self.inspector_told(now);
         self.files_told(now)?;
@@ -2102,6 +2155,9 @@ impl<'a> Pages<'a> {
         if let Some(d) = &self.decryptor {
             fds.push(d.fd());
         }
+        if let Some(c) = &self.cleaner {
+            fds.push(c.fd());
+        }
         if let Some(p) = &self.part_worker {
             fds.push(p.fd());
         }
@@ -2141,6 +2197,7 @@ impl<'a> Pages<'a> {
             || self.backuper.is_some()
             || self.merger.is_some()
             || self.decryptor.is_some()
+            || self.cleaner.is_some()
             || self.part_worker.is_some()
             || self.checker.is_some()
             || self.downloader.is_some()
@@ -2187,6 +2244,27 @@ impl<'a> Pages<'a> {
 impl Pages<'_> {
     /// What the installer told: its page follows it, and its end starts
     /// what the package, the request or rescue asked for after it.
+    fn cleaner_told(&mut self, now: u64) -> Result<()> {
+        let Some(ended) = self.cleaner.as_ref().and_then(skyward_block::cache::Cleaner::ended) else { return Ok(()) };
+        self.cleaner = None;
+        match ended {
+            Ok((freed, open)) => {
+                skyward_sys::kmsg(&format!(
+                    "an update that stopped left {freed} bytes, now taken away{}",
+                    if open { "" } else { "; the images on the data partition stay while it is closed" }
+                ))?;
+                if freed > 0 {
+                    self.app.report(&skyward_ui::fmt::cache_cleared(self.app.state.lang, freed), now);
+                }
+            }
+            Err(why) => {
+                skyward_sys::kmsg(&format!("what an update that stopped left is still there: {why}"))?;
+                self.app.report(&skyward_ui::fmt::cache_clear_failed(self.app.state.lang, &why), now);
+            }
+        }
+        Ok(())
+    }
+
     fn installer_told(&mut self, now: u64) -> Result<()> {
         use skyward_install::{Event as Told, Outcome};
         let told = self.installer.as_ref().map(Installer::events).unwrap_or_default();
@@ -2216,10 +2294,22 @@ impl Pages<'_> {
                 Told::Reboot(target) => self.rescue_leaves = Some(rescue_target(target)),
                 _ => {}
             }
+            let failed = matches!(ev, Told::Finished(Outcome::Failed(_)));
             self.app.install(ev, now);
             if finished {
                 self.installer = None;
                 self.sideloading = false;
+                // An update that stopped leaves its images and the state of
+                // the attempt on the data partition; they are taken away, so
+                // the next attempt does not find gigabytes it cannot use.
+                // What it left on the metadata partition keeps the next
+                // update from starting, so it goes even where internal
+                // storage is closed; the images on that partition stay until
+                // it opens.
+                if failed && self.cleaner.is_none() {
+                    skyward_sys::kmsg("an update stopped; what it left is taken away")?;
+                    self.cleaner = Some(skyward_block::cache::Cleaner::start()?);
+                }
                 // A sideload or an update the system asked for is done
                 // with however it went, and so is rescue, once its page
                 // is left or the computer asks the phone to leave. A
@@ -3083,6 +3173,11 @@ impl Pages<'_> {
                 let slot = self.info.slot.context("only an A/B phone merges an update")?;
                 skyward_sys::kmsg("merging the update, as the update page asked")?;
                 self.merger = Some(merge::Merger::start(slot, true)?);
+            }
+            Effect::WlanPreheat => {
+                if let Some((cfg, modules)) = &self.preheat {
+                    wlan::preheat(cfg.clone(), modules.clone());
+                }
             }
             Effect::Wlan(on) => wlan_worker(&self.wlan)?.send(if on { wlan::Command::On } else { wlan::Command::Off }),
             Effect::ScanWlan => {

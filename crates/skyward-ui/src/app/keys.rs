@@ -574,13 +574,18 @@ mod tests {
     #[test]
     fn past_the_last_control_the_keys_scroll_on_half_a_screen_a_press() {
         let (f, i) = (fonts(), info());
-        let mut app = App::new(Screen::Installing, W, H, PPD);
-        app.state.install = Install::Finished { outcome: Outcome::Ran { wipe_cache: false }, damage: None };
-        app.state.script_output = (0..300).map(|k| format!("- line {k}")).collect();
+        let mut app = App::new(Screen::PartWork, W, H, PPD);
+        app.state.part_work = Some(crate::app::PartWork {
+            kind: crate::app::PartKind::Repair,
+            asked: false,
+            items: Vec::new(),
+            output: (0..300).map(|k| format!("- line {k}")).collect(),
+            outcome: Some(Ok(())),
+        });
         app.frame(&f, &i);
         let (max, (top, bottom)) = (app.max_scroll(), app.band(0.0));
         let half = (bottom - top) / 2.0;
-        assert!(max > half * 4.0, "the script's output runs on below the controls: {max}");
+        assert!(max > half * 4.0, "the partition program's output runs on below the controls: {max}");
         let last = *app.spots().expect("drawn").last().expect("controls on the page");
         light_on(&mut app, &f, &i, last.stop);
         let mut at = app.resting();

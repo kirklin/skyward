@@ -120,6 +120,7 @@ impl Manifest {
             path.display(),
             manifest.format
         );
+        ensure!(!manifest.items.is_empty(), "{} lists no backup items", path.display());
         Ok(manifest)
     }
 

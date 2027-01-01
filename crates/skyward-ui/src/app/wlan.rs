@@ -166,6 +166,14 @@ impl App {
         self.state.layer = Layer::Letters;
         self.open(Screen::WlanPassword);
     }
+
+    /// Say whether the WLAN is being brought up before it is asked for.
+    pub fn set_wlan_preparing(&mut self, on: bool) {
+        if self.state.wlan_preparing != on {
+            self.state.wlan_preparing = on;
+            self.refresh();
+        }
+    }
 }
 
 #[cfg(test)]

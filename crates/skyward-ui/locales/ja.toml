@@ -405,6 +405,8 @@ changed_read = "読み取り中にファイルが変更されました。もう�
 
 [wlan]
 turn_on_note = "オンにすると、システムアップデートと Skyward の新しいバージョンを Wi-Fi でダウンロードできます。"
+preparing = "Wi-Fi を準備しています（初回キャリブレーション、約 10 秒）"
+preparing_ready = "Wi-Fi を準備しています（初回キャリブレーション、約 10 秒）。完了後すぐにオンにできます。"
 cant_turn_on = "Wi-Fi をオンにできませんでした：{why}"
 turning_on_wlan = "Wi-Fi をオンにしています"
 nearby = "近くのネットワークを選択"
@@ -492,6 +494,8 @@ stopped = "ファイル転送が停止しました：{why}"
 
 [update]
 merge_failed = "アップデートをマージできませんでした：{why}"
+cache_cleared = "更新が残したキャッシュを消去しました：{n}"
+cache_clear_failed = "更新が残したキャッシュを消去できませんでした：{why}"
 new_version = "新バージョンあり"
 new_version_named = "新バージョン {version}"
 up_to_date = "最新の状態"
@@ -655,6 +659,11 @@ file_transfer_note = "オンにすると、内部ストレージの復号後に�
 adb = "adb デバッグ"
 adb_note = "オンにすると、画面ロックを入力しなくても、パソコンから adb でこのデバイスの root シェルを使えます。オフでも adb sideload は使えます。"
 debugging = "デバッグ"
+preload_wlan = "Wi-Fi を先読み"
+preload_wlan_note = "オンにすると、recovery の起動時に Wi-Fi ドライバーを読み込み、チップの初回キャリブレーションを実行するため、最初のオンが速くなります。その間チップには通電したままです。"
+install = "インストール"
+allow_downgrade = "より古いシステムのインストールを許可"
+allow_downgrade_note = "オンにすると、インストール済みのシステムより古い完全な OTA もインストールでき、その際にすべてのユーザーデータが消去されます。"
 about = "情報"
 
 [reboot]

@@ -411,6 +411,8 @@ changed_read = "El archivo cambió mientras se leía. Elígelo de nuevo."
 
 [wlan]
 turn_on_note = "Si está activado, las actualizaciones del sistema y las nuevas versiones de Skyward se pueden descargar por Wi-Fi."
+preparing = "Preparando Wi-Fi (primera calibración, unos 10 segundos)"
+preparing_ready = "Preparando Wi-Fi (primera calibración, unos 10 segundos); después se podrá activar."
 cant_turn_on = "No se pudo activar el Wi-Fi: {why}"
 turning_on_wlan = "Activando el Wi-Fi"
 nearby = "Elige una red cercana"
@@ -498,6 +500,8 @@ stopped = "Se detuvo la transferencia de archivos: {why}"
 
 [update]
 merge_failed = "No se pudo fusionar la actualización: {why}"
+cache_cleared = "Se borró la caché que dejó una actualización: {n}"
+cache_clear_failed = "No se pudo borrar la caché que dejó una actualización: {why}"
 new_version = "Nueva versión"
 new_version_named = "Nueva versión {version}"
 up_to_date = "Al día"
@@ -665,6 +669,11 @@ file_transfer_note = "Si está activada, una computadora puede gestionar los arc
 adb = "Depuración adb"
 adb_note = "Si está activada, una computadora obtiene por adb una shell de root en este teléfono, sin el bloqueo de pantalla. adb sideload funciona también si está desactivada."
 debugging = "Depuración"
+preload_wlan = "Precargar Wi-Fi"
+preload_wlan_note = "Si está activado, la recuperación carga el controlador de Wi-Fi y realiza la primera calibración del chip al arrancar, así la primera conexión es más rápida; el chip permanece encendido mientras tanto."
+install = "Instalar"
+allow_downgrade = "Permitir instalar un sistema anterior"
+allow_downgrade_note = "Si está activado, también se instala una OTA completa anterior al sistema instalado, borrando todos los datos del usuario."
 about = "Acerca de"
 
 [reboot]

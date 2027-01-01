@@ -411,6 +411,8 @@ changed_read = "Le fichier a changé pendant la lecture. Choisissez-le à nouvea
 
 [wlan]
 turn_on_note = "Si cette option est activée, les mises à jour du système et les nouvelles versions de Skyward peuvent être téléchargées en Wi-Fi."
+preparing = "Préparation du Wi-Fi (premier étalonnage, environ 10 secondes)"
+preparing_ready = "Préparation du Wi-Fi (premier étalonnage, environ 10 secondes) ; il pourra ensuite être activé."
 cant_turn_on = "Impossible d’activer le Wi-Fi\u00A0: {why}"
 turning_on_wlan = "Activation du Wi-Fi"
 nearby = "Choisir un réseau à proximité"
@@ -498,6 +500,8 @@ stopped = "Transfert de fichiers arrêté\u00A0: {why}"
 
 [update]
 merge_failed = "Impossible de fusionner la mise à jour\u00A0: {why}"
+cache_cleared = "Le cache laissé par une mise à jour a été vidé : {n}"
+cache_clear_failed = "Impossible de vider le cache laissé par une mise à jour : {why}"
 new_version = "Nouvelle version"
 new_version_named = "Nouvelle version {version}"
 up_to_date = "À jour"
@@ -665,6 +669,11 @@ file_transfer_note = "Si cette option est activée, un ordinateur peut gérer le
 adb = "Débogage adb"
 adb_note = "Si cette option est activée, un ordinateur obtient par adb un shell root sur ce téléphone, sans le code de verrouillage. adb sideload fonctionne aussi quand elle est désactivée."
 debugging = "Débogage"
+preload_wlan = "Précharger le Wi-Fi"
+preload_wlan_note = "Lorsque cette option est activée, la recovery charge le pilote Wi-Fi et effectue le premier étalonnage de la puce au démarrage, ce qui accélère la première activation ; la puce reste alimentée entre-temps."
+install = "Installer"
+allow_downgrade = "Autoriser l'installation d'un système plus ancien"
+allow_downgrade_note = "Lorsque cette option est activée, une OTA complète plus ancienne que le système installé peut aussi être installée, en effaçant toutes les données utilisateur."
 about = "À propos"
 
 [reboot]

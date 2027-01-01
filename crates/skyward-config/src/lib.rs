@@ -226,9 +226,7 @@ fn from_the_top(path: &Path) -> bool {
 }
 
 /// The vibration motor, played through the kernel's force-feedback events:
-/// its click, a waveform its driver keeps or one made from samples at the
-/// motor's resonant frequency, which the driver plays as they are given,
-/// and the ticks of the screen going off by the power key, made too.
+/// its click and the ticks of the screen going off by the power key.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Haptics {
     /// The driver's number for a click waveform it keeps, on phones whose
@@ -370,11 +368,16 @@ pub struct Modules {
     /// source's modules.dep and load first.
     #[serde(default)]
     pub load: Vec<String>,
+    /// Modules the stock recovery's own init loads too early, before the
+    /// module they register with: they bind to nothing. Skyward unloads them
+    /// and loads them again, after what they depend on.
+    #[serde(default)]
+    pub reload: Vec<String>,
 }
 
 impl Default for Modules {
     fn default() -> Self {
-        Self { sources: default_module_sources(), load: Vec::new() }
+        Self { sources: default_module_sources(), load: Vec::new(), reload: Vec::new() }
     }
 }
 
@@ -962,6 +965,7 @@ mod tests {
             (include_str!("../../../devices/miro.toml"), "OS3.0.305.0.WOMCNXM"),
             (include_str!("../../../devices/annibale.toml"), "OS3.0.307.0.WPKCNXM"),
             (include_str!("../../../devices/warsaw.toml"), "OS3.0.309.0.WHPCNXM"),
+            (include_str!("../../../devices/marble.toml"), "OS3.0.5.0.VMRCNXM"),
         ] {
             let stock = DeviceConfig::parse(text).unwrap().stock.expect("a stock build to build on");
             assert_eq!(stock.version, version);

@@ -509,3 +509,26 @@ fn device_properties_are_described_read_and_set() {
     assert_eq!(r.answer(&set_battery, Some(&[50])).code, response::DEVICE_PROP_NOT_SUPPORTED);
     assert_eq!(r.answer(&cmd(op::GET_DEVICE_PROP_DESC, &[0x5011]), None).code, response::DEVICE_PROP_NOT_SUPPORTED);
 }
+
+#[test]
+fn a_phone_told_its_name_later_goes_by_it_unless_the_computer_named_it() {
+    let friendly = u32::from(device::DEVICE_FRIENDLY_NAME);
+    let name = |r: &mut Responder| Reader::new(&dataset(r.answer(&cmd(op::GET_DEVICE_PROP_VALUE, &[friendly]), None))).string().unwrap();
+    let mut r = Responder::new(device(), TimeZone::UTC, Arc::default());
+    assert_eq!(r.set_model("Model 1 Pro".into()), None, "no session to tell");
+    assert_eq!(name(&mut r), "Model 1 Pro");
+    let about = dataset(r.answer(&cmd(op::GET_DEVICE_INFO, &[]), None));
+    let model: Vec<u8> = "Model 1 Pro".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    assert!(about.windows(model.len()).any(|w| w == model), "the device goes by it too");
+    assert_eq!(r.answer(&cmd(op::OPEN_SESSION, &[1]), None).code, response::OK);
+    assert_eq!(r.set_model("Model 1 Ultra".into()), Some(Event { code: event::DEVICE_PROP_CHANGED, param: friendly }));
+    assert_eq!(r.set_model("Model 1 Ultra".into()), None, "called what it is called already");
+
+    let mut w = Writer::new();
+    w.string("Kirk 的手机");
+    assert_eq!(r.answer(&cmd(op::SET_DEVICE_PROP_VALUE, &[friendly]), Some(&w.into_bytes())).code, response::OK);
+    assert_eq!(r.set_model("Model 1 Max".into()), None);
+    assert_eq!(name(&mut r), "Kirk 的手机", "a name the computer gave stays");
+    assert_eq!(r.answer(&cmd(op::RESET_DEVICE_PROP_VALUE, &[friendly]), None).code, response::OK);
+    assert_eq!(name(&mut r), "Model 1 Max", "and gives way to the phone's own once taken back");
+}

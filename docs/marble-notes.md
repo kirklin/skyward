@@ -272,13 +272,14 @@ wifi manifest 而退出（退出码 255），**不再出现 SIGSEGV**。端到�
 ```bash
 export ANDROID_NDK_HOME=$HOME/android-sdk/ndk/29.0.14206865
 cargo ndk -t arm64-v8a --platform 30 clippy --locked -p skyward -- -D warnings
-cargo ndk -t arm64-v8a --platform 30 build --locked --release -p skyward
+cargo ndk -t arm64-v8a --platform 30 build --locked --release -p skyward -p skyward-icu
 cargo build --release -p skyward-pack
 
 ./target/release/skyward-pack recovery \
   --stock target/stock/marble/recovery.img \
   --binary target/aarch64-linux-android/release/skyward \
   --system-init target/system-init/aarch64-linux-android/release/system-init \
+  --icu target/aarch64-linux-android/release/libicu.so \
   --config devices/marble.toml \
   --font resources/fonts/MiSansVF.ttf --mono resources/fonts/KirkMono-Regular.ttf \
   --mono-license resources/fonts/KirkMono-OFL.txt \

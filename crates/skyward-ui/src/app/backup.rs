@@ -33,6 +33,9 @@ pub struct BackupEntry {
 pub struct Held {
     /// When it was made, in Unix seconds.
     pub made: i64,
+    /// What its user calls it, and what its user noted of it.
+    pub name: Option<String>,
+    pub note: Option<String>,
     /// The bytes its files take.
     pub size: u64,
     /// Which of [`BACKUP_PARTS`] it holds.
@@ -42,6 +45,69 @@ pub struct Held {
     pub device: String,
     pub system: Option<String>,
     pub slot: Option<Slot>,
+    /// What of the phone's files did not read as it was made, and so is
+    /// not in it.
+    pub left_out: Vec<LeftOut>,
+}
+
+/// The texts a backup's user gives it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BackupField {
+    Name,
+    Note,
+}
+
+/// A backup's name and note as they are typed on their page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Naming {
+    /// The backup found that they are typed for, by its place and its
+    /// folder's name; none for the backup about to be made.
+    pub of: Option<(Place, String)>,
+    pub name: Line,
+    pub note: Line,
+    /// What the keyboard types into.
+    pub field: BackupField,
+}
+
+/// A backup's name or note as it is kept: what was typed, on one line with
+/// its words a space apart and none around it; none if that leaves nothing.
+pub fn label(typed: &str) -> Option<String> {
+    let kept = typed.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!kept.is_empty()).then_some(kept)
+}
+
+/// Something of the phone's files that did not read as a backup was made,
+/// and so is not in it: where it is on the phone, and why it did not.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LeftOut {
+    pub path: String,
+    pub why: LeftOutWhy,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LeftOutWhy {
+    /// The key it is encrypted with is not in the kernel: the system
+    /// encrypts it anew each time it starts.
+    NoKey,
+    /// It changed while the backup was made.
+    Changed,
+    /// The system could not read it: what it said.
+    Failed(String),
+}
+
+/// The reasons files are left out of a backup, in the order the pages
+/// tell of them.
+pub const LEFT_OUT_KINDS: usize = 3;
+
+impl LeftOutWhy {
+    /// Its place among the reasons, in the order the pages tell of them.
+    pub fn kind(&self) -> usize {
+        match self {
+            LeftOutWhy::NoKey => 0,
+            LeftOutWhy::Changed => 1,
+            LeftOutWhy::Failed(_) => 2,
+        }
+    }
 }
 
 /// Backing up or restoring, as its page shows it.
@@ -77,8 +143,9 @@ pub struct BackupAt {
 /// How backing up or restoring ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BackupEnd {
-    /// A backup made, in the folder of this name.
-    Saved(String),
+    /// A backup made, in the folder of this name, without what of the
+    /// phone's files did not read.
+    Saved { name: String, left_out: Vec<LeftOut> },
     /// A backup restored, but for what it held in the folders of users gone
     /// since, which only the system makes: where those were.
     Restored { unmade: Vec<String> },
@@ -108,6 +175,9 @@ pub enum BackupRefusal {
     /// runs, which does not read its files: the release the backup was
     /// made on, and the phone's.
     OlderAndroid { was: String, now: String },
+    /// The battery is too low to write the phone's partitions on: its
+    /// level, and whether it charges.
+    LowCharge { level: u8, charging: bool },
 }
 
 impl App {
@@ -150,13 +220,80 @@ impl App {
     }
 
     /// Backing up or restoring has ended: its page says how, lit for the
-    /// user to read.
+    /// user to read. A backup made has taken the name and note typed for
+    /// it, and the next is named afresh.
     pub fn backup_ended(&mut self, end: BackupEnd, now: u64) {
+        if matches!(end, BackupEnd::Saved { .. }) {
+            self.state.backup_name = None;
+            self.state.backup_note = None;
+        }
         let job = self.state.backup_job.as_mut().expect("only work under way ends");
         job.stopping = false;
         job.outcome = Some(end);
         self.wake(now);
         self.refresh();
+    }
+
+    /// Open the page a backup's name and note are typed on, from those it
+    /// has, the keyboard typing into `field`: for the backup the restore
+    /// page shows, from that page, and for the one about to be made, from
+    /// the backup page.
+    pub(super) fn name_backup(&mut self, field: BackupField) {
+        let (of, name, note) = match (self.screen(), &self.state.restore) {
+            (Screen::RestoreBackup, Some((entry, _))) => {
+                let held = entry.held.as_ref().expect("only a backup that reads is named");
+                (Some((entry.place, entry.name.clone())), held.name.clone(), held.note.clone())
+            }
+            _ => (None, self.state.backup_name.clone(), self.state.backup_note.clone()),
+        };
+        self.state.naming = Some(Naming { of, name: name.unwrap_or_default().into(), note: note.unwrap_or_default().into(), field });
+        self.state.layer = Layer::Letters;
+        self.open(Screen::BackupName);
+    }
+
+    /// The name and note typed are done with. Those of the backup about to
+    /// be made are kept for it, and the page goes. Those of a backup found
+    /// are written into it, the page staying until it hears how that went;
+    /// as the backup has them already, the page goes at once.
+    pub(super) fn backup_name_typed(&mut self, now: u64) -> Vec<Effect> {
+        let naming = self.state.naming.as_ref().expect("the page names a backup");
+        let (name, note) = (label(&naming.name), label(&naming.note));
+        let Some((place, folder)) = naming.of.clone() else {
+            self.state.backup_name = name;
+            self.state.backup_note = note;
+            return self.back(now);
+        };
+        let held = self.state.restore.as_ref().and_then(|(entry, _)| entry.held.as_ref().ok()).expect("the backup named is the one the restore page shows");
+        if held.name == name && held.note == note {
+            return self.back(now);
+        }
+        vec![Effect::NameBackup { place, folder, name, note }]
+    }
+
+    /// How writing the name and note typed into the backup the restore
+    /// page shows went: written, that page comes back showing them, as
+    /// does the list it was opened from; not, why.
+    pub fn backup_named(&mut self, outcome: Result<(), String>, now: u64) {
+        if let Err(why) = outcome {
+            return self.report(&texts::toast::save_failed(self.state.lang, why), now);
+        }
+        let naming = self.state.naming.take().expect("a backup is named from its page");
+        let (place, folder) = naming.of.expect("only a backup found is written into");
+        let (name, note) = (label(&naming.name), label(&naming.note));
+        let shown = self.state.restore.as_mut().map(|(entry, _)| entry);
+        for entry in self.state.backups.iter_mut().chain(shown).filter(|e| e.place == place && e.name == folder) {
+            if let Ok(held) = &mut entry.held {
+                held.name = name.clone();
+                held.note = note.clone();
+            }
+        }
+        self.leave(true);
+        while self.screen() == Screen::BackupName {
+            self.stack.pop();
+        }
+        self.settle_page();
+        self.refresh();
+        self.say(self.state.lang.pick(texts::toast::SAVED), now);
     }
 
     /// How deleting the backup the restore page shows went: deleted, the
@@ -197,7 +334,7 @@ mod tests {
         assert_eq!(app.deadline(0), Some(TOAST_MS), "and says so");
         // The owner's files open first; another user's still wait.
         app.data_waiting(Some((10, Keys::Digits)));
-        let first = Effect::Backup { parts: [true, true, false, false, true], place: Place::Storage, compress: false, verify: true };
+        let first = Effect::Backup { parts: [true, true, false, false, true], place: Place::Storage, compress: false, verify: true, name: None, note: None };
         assert_eq!(swipe(&mut app, &f, &i, Confirm::Backup), vec![first]);
         tap(&mut app, &f, &i, Action::BackupPart(MEDIA_PART));
         assert!(swipe(&mut app, &f, &i, Confirm::Backup).is_empty(), "the users' own files are backed up only with every user's files open");
@@ -213,7 +350,7 @@ mod tests {
         assert!(swipe(&mut app, &f, &i, Confirm::Backup).is_empty(), "no drive is plugged in");
         app.set_usb_drive(Some(UsbDrive::Shown));
         tap(&mut app, &f, &i, Action::BackupPart(MEDIA_PART));
-        let second = Effect::Backup { parts: [false, true, true, true, true], place: Place::UsbDrive, compress: true, verify: false };
+        let second = Effect::Backup { parts: [false, true, true, true, true], place: Place::UsbDrive, compress: true, verify: false, name: None, note: None };
         assert_eq!(swipe(&mut app, &f, &i, Confirm::Backup), vec![second]);
         for k in 1..5 {
             tap(&mut app, &f, &i, Action::BackupPart(k));
@@ -225,11 +362,14 @@ mod tests {
     fn found(place: Place, made: i64, parts: [bool; 5]) -> BackupEntry {
         let held = Held {
             made,
+            name: None,
+            note: None,
             size: 6_200_000_000,
             parts,
             device: "ishtar".into(),
             system: Some("OS3.0.305.0.WMACNXM".into()),
             slot: Some(Slot::B),
+            left_out: Vec::new(),
         };
         BackupEntry { place, name: fmt::stamp(made, State::default().zone()), held: Ok(held) }
     }
@@ -352,6 +492,115 @@ mod tests {
         assert_eq!(app.set_usb_drive(None), vec![Effect::FindBackups { storage: false, usb: false }]);
         assert_eq!((app.screen(), app.state.restore.clone()), (Screen::Restore, None));
         assert_eq!(app.set_usb_drive(Some(UsbDrive::Shown)), vec![Effect::FindBackups { storage: false, usb: true }], "one plugged in is looked in");
+    }
+
+    #[test]
+    fn a_backup_takes_the_name_and_note_typed_for_it_and_the_next_is_named_afresh() {
+        let (f, i) = (fonts(), info());
+        let mut app = opened(Screen::Backup, &f, &i);
+        app.data_waiting(None);
+        tap(&mut app, &f, &i, Action::NameBackup(BackupField::Name));
+        assert_eq!(app.screen(), Screen::BackupName);
+        type_text(&mut app, &f, &i, "stock");
+        tap(&mut app, &f, &i, Action::Type(Cap::Space));
+        tap(&mut app, &f, &i, Action::TypeIntoBackup(BackupField::Note));
+        type_text(&mut app, &f, &i, "rooted");
+        assert!(tap(&mut app, &f, &i, Action::Type(Cap::Enter)).is_empty());
+        assert_eq!((app.screen(), &app.state.naming), (Screen::Backup, &None));
+        assert_eq!((app.state.backup_name.as_deref(), app.state.backup_note.as_deref()), (Some("stock"), Some("rooted")), "without the space after it");
+        // The page opens again from what was typed, on the field touched,
+        // and going back from it gives up what was typed since.
+        tap(&mut app, &f, &i, Action::NameBackup(BackupField::Note));
+        let typed = Naming { of: None, name: "stock".into(), note: "rooted".into(), field: BackupField::Note };
+        assert_eq!(app.state.naming, Some(typed));
+        tap(&mut app, &f, &i, Action::Type(Cap::Backspace));
+        app.key(Key::Back, 0);
+        assert_eq!((app.screen(), app.state.backup_note.as_deref()), (Screen::Backup, Some("rooted")));
+        let named = |fx: &[Effect]| match fx {
+            [Effect::Backup { name, note, .. }] => (name.clone(), note.clone()),
+            other => panic!("no backup was asked for: {other:?}"),
+        };
+        assert_eq!(named(&swipe(&mut app, &f, &i, Confirm::Backup)), (Some("stock".into()), Some("rooted".into())));
+        // A backup that was not made leaves them for the next try.
+        app.backup_started(false, Place::Storage, true);
+        app.backup_ended(BackupEnd::Stopped, 0);
+        tap_at(&mut app, &f, &i, Action::Back, 1000);
+        assert_eq!(named(&swipe_at(&mut app, &f, &i, Confirm::Backup, 2000)), (Some("stock".into()), Some("rooted".into())));
+        app.backup_started(false, Place::Storage, true);
+        app.backup_ended(BackupEnd::Saved { name: "20261021-200110".into(), left_out: Vec::new() }, 3000);
+        tap_at(&mut app, &f, &i, Action::Back, 4000);
+        assert_eq!(named(&swipe_at(&mut app, &f, &i, Confirm::Backup, 5000)), (None, None), "one made has taken them");
+    }
+
+    #[test]
+    fn a_backup_found_is_called_anew_where_it_is() {
+        let (f, i) = (fonts(), info());
+        let mut app = opened(Screen::Restore, &f, &i);
+        app.set_usb_drive(Some(UsbDrive::Shown));
+        let entry = found(Place::Storage, 1_792_348_260, [true, true, false, false, true]);
+        app.set_backups(vec![entry.clone(), found(Place::UsbDrive, 1_792_000_000, [true; 5])]);
+        tap(&mut app, &f, &i, Action::OpenBackup(0));
+        tap(&mut app, &f, &i, Action::NameBackup(BackupField::Name));
+        let untyped = Naming { of: Some((Place::Storage, entry.name.clone())), name: Line::default(), note: Line::default(), field: BackupField::Name };
+        assert_eq!(app.state.naming, Some(untyped));
+        assert!(tap(&mut app, &f, &i, Action::Type(Cap::Enter)).is_empty(), "as the backup has them, nothing is written");
+        assert_eq!(app.screen(), Screen::RestoreBackup);
+        tap(&mut app, &f, &i, Action::NameBackup(BackupField::Name));
+        type_text(&mut app, &f, &i, "daily");
+        let call = Effect::NameBackup { place: Place::Storage, folder: entry.name.clone(), name: Some("daily".into()), note: None };
+        assert_eq!(tap(&mut app, &f, &i, Action::Type(Cap::Enter)), vec![call.clone()]);
+        assert_eq!(app.screen(), Screen::BackupName, "the page stays until it hears how that went");
+        app.backup_named(Err("put .backup.toml.0.saving in place of backup.toml: Read-only file system (os error 30)".into()), 0);
+        assert!(toast(&app).is_some_and(|t| t.starts_with("保存失败：put .backup.toml.0.saving")), "{:?}", app.toast);
+        assert_eq!(app.screen(), Screen::BackupName, "not written, the name can be sent again");
+        assert_eq!(tap(&mut app, &f, &i, Action::Type(Cap::Enter)), vec![call]);
+        app.backup_named(Ok(()), 0);
+        assert_eq!((app.screen(), toast(&app), &app.state.naming), (Screen::RestoreBackup, Some("已保存"), &None));
+        let name = |e: &BackupEntry| e.held.as_ref().unwrap().name.clone();
+        assert_eq!(app.state.restore.as_ref().map(|(e, _)| name(e)), Some(Some("daily".into())), "the page shows it");
+        assert_eq!(app.state.backups.iter().map(name).collect::<Vec<_>>(), [Some("daily".into()), None], "and so does the list, for that backup alone");
+        // Its folder is the one it was begun in, where a restore finds it.
+        let restore = Effect::Restore { place: Place::Storage, name: entry.name.clone(), parts: [true, true, false, false, true] };
+        assert_eq!(swipe(&mut app, &f, &i, Confirm::Restore), vec![restore]);
+        // A name erased is taken away, and a note is typed in its own field.
+        tap(&mut app, &f, &i, Action::NameBackup(BackupField::Name));
+        for _ in 0..5 {
+            tap(&mut app, &f, &i, Action::Type(Cap::Backspace));
+        }
+        tap(&mut app, &f, &i, Action::TypeIntoBackup(BackupField::Note));
+        type_text(&mut app, &f, &i, "rooted");
+        let call = Effect::NameBackup { place: Place::Storage, folder: entry.name, name: None, note: Some("rooted".into()) };
+        assert_eq!(tap(&mut app, &f, &i, Action::Type(Cap::Enter)), vec![call]);
+    }
+
+    #[test]
+    fn a_backup_that_cannot_be_read_takes_no_name() {
+        let (f, i) = (fonts(), info());
+        let mut app = opened(Screen::Restore, &f, &i);
+        let unread = BackupEntry { place: Place::Storage, name: "20261021-150000".into(), held: Err("read backup.toml: not found".into()) };
+        let mut other = found(Place::Storage, 1_792_348_260, [true; 5]);
+        other.held.as_mut().unwrap().device = "aurora".into();
+        app.set_backups(vec![other, unread]);
+        let names = |app: &mut App| app.frame(&f, &i).hits.iter().any(|h| matches!(h.action, Action::NameBackup(_)));
+        tap(&mut app, &f, &i, Action::OpenBackup(0));
+        assert!(names(&mut app), "one made on another phone reads, and is named as any other");
+        app.key(Key::Back, 0);
+        tap(&mut app, &f, &i, Action::OpenBackup(1));
+        assert!(!names(&mut app), "one with no manifest has nowhere to keep a name");
+    }
+
+    #[test]
+    fn a_backup_on_a_drive_pulled_out_while_it_is_named_leaves_both_pages() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.set_usb_drive(Some(UsbDrive::Shown));
+        tap(&mut app, &f, &i, Action::Open(Screen::Restore));
+        app.set_backups(vec![found(Place::UsbDrive, 1_792_348_260, [true; 5])]);
+        tap(&mut app, &f, &i, Action::OpenBackup(0));
+        tap(&mut app, &f, &i, Action::NameBackup(BackupField::Note));
+        type_text(&mut app, &f, &i, "x");
+        assert_eq!(app.set_usb_drive(None), vec![Effect::FindBackups { storage: false, usb: false }]);
+        assert_eq!((app.screen(), app.state.restore.clone(), app.state.naming.clone()), (Screen::Restore, None, None));
     }
 
     #[test]

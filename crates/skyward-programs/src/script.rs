@@ -132,7 +132,8 @@ pub fn read(text: &str) -> Result<Script> {
 /// The lines of a script that hold words, each with the number of the line
 /// it begins on and its words, split as init splits them: at blanks; with
 /// what is between double quotes kept as it is; with a `#` where a word
-/// would begin leaving the rest of the line out; and with a backslash
+/// would begin leaving the rest of the line out, as a `//` does where a
+/// line begins; and with a backslash
 /// taking the character after it as it is, or, before `n`, `r` or `t`, as
 /// the character C writes so, or, before the end of the line, carrying the
 /// line on in the next past the blanks that one begins with.
@@ -155,6 +156,32 @@ fn lines(text: &str) -> Result<Vec<(usize, Vec<String>)>> {
             ' ' | '\t' | '\r' => words.extend(word.take()),
             '#' if word.is_none() => {
                 while chars.next_if(|&c| c != '\n').is_some() {}
+            }
+            // A line some makers leave out whole, each of its lines begun
+            // with `//`, as the OnePlus Pad 2 Pro's contexthub script is.
+            // Taken as a comment only where a line begins, so that a path
+            // holding two slashes stays a path.
+            '/' if word.is_none() && words.is_empty() && chars.peek() == Some(&'/') => {
+                while chars.next_if(|&c| c != '\n').is_some() {}
+            }
+            // A block some makers head a script with, as the same tablet's
+            // occe_create script is; it runs to the first `*/`.
+            '/' if word.is_none() && words.is_empty() && chars.peek() == Some(&'*') => {
+                chars.next();
+                loop {
+                    match chars.next() {
+                        Some('*') if chars.peek() == Some(&'/') => {
+                            chars.next();
+                            break;
+                        }
+                        Some('\n') => {
+                            number += 1;
+                            began = number;
+                        }
+                        Some(_) => {}
+                        None => bail!("line {began}: a block comment is not closed"),
+                    }
+                }
             }
             '"' => {
                 let quoted = word.get_or_insert_with(String::new);
@@ -402,3 +429,62 @@ mod tests {
         assert!(read("service a /a\n    setenv \"A\n").is_err(), "a quote left open");
     }
 }
+
+    #[test]
+    fn a_line_some_makers_leave_out_whole_is_read_as_a_comment() {
+        // The OnePlus Pad 2 Pro's contexthub script is commented out this
+        // way, every line of it, and a single line init cannot read stops
+        // the whole script.
+        let script = read(
+            "//move to odm to control project\n\
+             //service vendor.contexthub-default /vendor/bin/hw/android.hardware.contexthub-service.qmi\n\
+             //    class hal\n\
+             service a /a\n\
+             \x20   user system\n",
+        )
+        .unwrap();
+        assert_eq!(script.programs.len(), 1, "the commented-out service is not one");
+        assert_eq!(script.programs[0].path.as_str(), "/a");
+        assert_eq!(script.programs[0].user.as_deref(), Some("system"));
+    }
+
+    #[test]
+    fn two_slashes_are_a_comment_only_where_a_line_begins() {
+        let script = read(
+            "service a /vendor/bin//hw/a\n\
+             \x20   //user nobody\n\
+             \x20   user system\n",
+        )
+        .unwrap();
+        let program = &script.programs[0];
+        assert_eq!(program.path.as_str(), "/vendor/bin//hw/a", "inside a word two slashes are characters like any other");
+        assert_eq!(program.user.as_deref(), Some("system"), "a line begun with them is left out");
+    }
+
+    #[test]
+    fn a_block_some_makers_head_a_script_with_is_read_as_a_comment() {
+        // The OnePlus Pad 2 Pro's occe_create script opens with one.
+        let script = read(
+            "/***************************************************************\n\
+             ** Copyright (C), 2020-2030, OPLUS Mobile Comm Corp., Ltd.\n\
+             ** File: - occe_create\n\
+             ***************************************************************/\n\
+             service a /a\n\
+             \x20   oneshot\n",
+        )
+        .unwrap();
+        assert_eq!(script.programs.len(), 1);
+        assert_eq!(script.programs[0].path.as_str(), "/a");
+        assert!(script.programs[0].oneshot);
+    }
+
+    #[test]
+    fn a_block_comment_that_is_not_closed_is_refused() {
+        assert!(read("/* forever\nservice a /a\n").is_err());
+    }
+
+    #[test]
+    fn a_slash_and_a_star_inside_a_word_are_characters_like_any_other() {
+        let script = read("service a /vendor/lib/*/a\n").unwrap();
+        assert_eq!(script.programs[0].path.as_str(), "/vendor/lib/*/a");
+    }

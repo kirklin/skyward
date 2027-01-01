@@ -57,11 +57,21 @@ pub fn set_from_rtc() -> Result<u64> {
     let rtc = fs::read_to_string(RTC).with_context(|| format!("read {RTC}"))?;
     let rtc_s: u64 = rtc.trim().parse().with_context(|| format!("{RTC} holds {rtc:?}"))?;
     let now = wall(rtc_s, offset_ms);
-    let ts = libc::timespec { tv_sec: (now / 1000) as libc::time_t, tv_nsec: ((now % 1000) * 1_000_000) as libc::c_long };
+    set(std::time::Duration::from_millis(now))?;
+    Ok(now)
+}
+
+/// Set the system clock to `unix`, the time since 1970 began. The system
+/// clock alone is set: the RTC goes on counting as it did, and persist
+/// keeps what Android's time daemon left there.
+#[cfg(target_os = "android")]
+pub fn set(unix: std::time::Duration) -> Result<()> {
+    use anyhow::Context;
+    let ts = libc::timespec { tv_sec: unix.as_secs() as libc::time_t, tv_nsec: unix.subsec_nanos() as libc::c_long };
     if unsafe { libc::clock_settime(libc::CLOCK_REALTIME, &ts) } != 0 {
         return Err(std::io::Error::last_os_error()).context("set the system clock");
     }
-    Ok(now)
+    Ok(())
 }
 
 #[cfg(test)]

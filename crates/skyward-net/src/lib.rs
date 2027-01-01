@@ -7,6 +7,8 @@ pub mod http;
 pub mod iface;
 pub mod reach;
 pub mod release;
+pub mod saved;
+pub mod sntp;
 pub mod supplicant;
 pub mod wlan;
 

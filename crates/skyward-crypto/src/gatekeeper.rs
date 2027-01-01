@@ -13,6 +13,7 @@
 // The calls and answers serve the phone's own driver and the host tests.
 #![cfg_attr(not(target_os = "android"), allow(dead_code))]
 
+use crate::refused::Refused;
 use crate::token::Token;
 use anyhow::{bail, Context, Result};
 use skyward_binder::hidl::{Answer, Message};
@@ -36,8 +37,8 @@ const RIGHT: i32 = 0;
 const RIGHT_BUT_RENEW: i32 = 1;
 const HOLDING_OFF: i32 = -2;
 
-/// The newer kind's own error for a try made while it holds off further
-/// ones. It does not say for how long.
+/// How the newer kind says it holds off further tries: in its answer,
+/// which then tells how long, or as its own error, which does not.
 const RETRY_TIMEOUT: i32 = -2;
 
 /// How long the older kind's answer itself is: what it says, how long the
@@ -59,20 +60,27 @@ fn ask(slot: u32, enrolled: &[u8], password: &[u8]) -> Parcel {
     call
 }
 
-/// What the newer kind answered: the note it wrote for a right answer.
+/// What the newer kind answered: the note it wrote for a right answer. A
+/// credential it turned down fails as the [`Refused`] it is.
 fn note(read: &mut Reader) -> Result<Token> {
     if let Err(e) = status::ok(read) {
         return Err(match status::refused_with(&e) {
-            Some(RETRY_TIMEOUT) => e.context("the phone is holding off further tries"),
-            Some(_) => e.context("the secure world does not recognise that credential"),
+            Some(RETRY_TIMEOUT) => e.context(Refused::HoldingOff(None)),
+            Some(_) => e.context(Refused::Wrong),
             None => e.context("have the secure world check the credential"),
         });
     }
     let end = read.structure().context("read what the secure world said about the credential")?;
-    // Whether the credential is to be enrolled again, and how long to wait,
-    // which a right answer leaves at nothing.
-    read.i32().context("read how the secure world took the credential")?;
-    read.i32().context("read how long the secure world asks to wait")?;
+    // How it took the credential: right, where nothing is below zero, with
+    // whether it is to be enrolled again; then how long to wait, which a
+    // right answer leaves at nothing.
+    let said = read.i32().context("read how the secure world took the credential")?;
+    let wait = read.i32().context("read how long the secure world asks to wait")?;
+    match said {
+        0.. => {}
+        RETRY_TIMEOUT => bail!(Refused::holding_off(wait.into())),
+        _ => bail!(Refused::Wrong),
+    }
     let note = written(read).context("read the note the secure world wrote")?;
     read.go(end)?;
     Ok(note)
@@ -110,7 +118,14 @@ fn ask_hardware(slot: u32, enrolled: &[u8], password: &[u8]) -> Message {
 /// What the older kind answered: the note it wrote for a right answer.
 fn hardware_note(read: &mut Answer) -> Result<Token> {
     read.status().context("have the secure world check the credential")?;
-    let answer = read.pointed().context("read what the secure world said about the credential")?;
+    took(read.pointed().context("read what the secure world said about the credential")?)?;
+    let note = read.pointed().context("read the note the secure world wrote")?;
+    Token::of(note)
+}
+
+/// Whether the older kind's answer took the credential and wrote a note
+/// for it. A credential it turned down fails as the [`Refused`] it is.
+fn took(answer: &[u8]) -> Result<()> {
     if answer.len() < ANSWER_BYTES {
         bail!("the secure world answered {} bytes about the credential", answer.len());
     }
@@ -119,14 +134,13 @@ fn hardware_note(read: &mut Answer) -> Result<Token> {
     let length = u32::from_le_bytes(answer[NOTE_LENGTH].try_into().expect("four bytes"));
     match said {
         RIGHT | RIGHT_BUT_RENEW => {}
-        HOLDING_OFF => bail!("the phone is holding off further tries for another {} seconds", (wait + 999) / 1000),
-        _ => bail!("the secure world does not recognise that credential"),
+        HOLDING_OFF => bail!(Refused::holding_off(wait.into())),
+        _ => bail!(Refused::Wrong),
     }
     if length == 0 {
         bail!("the secure world took the credential but wrote no note for the key service");
     }
-    let note = read.pointed().context("read the note the secure world wrote")?;
-    Token::of(note)
+    Ok(())
 }
 
 /// The phone's credential service, as this program talks to it.
@@ -198,6 +212,7 @@ impl<'a> Gatekeeper<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     /// A structure as the other side writes it: that it is there, how long
     /// it is, then its fields.
@@ -212,11 +227,17 @@ mod tests {
 
     /// A note as the newer kind writes it, in a reply that went through.
     fn answered(mac: &[u8]) -> Vec<u8> {
+        said(0, 0, mac)
+    }
+
+    /// A reply of the newer kind that went through: how it took the
+    /// credential, how long it asks to wait, and the note it wrote.
+    fn said(how: i32, wait: i32, mac: &[u8]) -> Vec<u8> {
         let mut p = Parcel::default();
         p.i32(0);
         structure(&mut p, |p| {
-            p.i32(0);
-            p.i32(0);
+            p.i32(how);
+            p.i32(wait);
             structure(p, |p| {
                 p.i64(0);
                 p.i64(0x253c_22c3_acbb_a741);
@@ -264,11 +285,34 @@ mod tests {
     }
 
     #[test]
-    fn the_newer_kinds_refusals_say_what_they_mean() {
-        let wrong = note(&mut Reader::new(&refused(-1))).unwrap_err();
-        assert!(format!("{wrong:#}").starts_with("the secure world does not recognise that credential"));
-        let waiting = note(&mut Reader::new(&refused(RETRY_TIMEOUT))).unwrap_err();
-        assert!(format!("{waiting:#}").starts_with("the phone is holding off further tries"));
-        assert!(note(&mut Reader::new(&answered(&[]))).is_err(), "a right answer with no note");
+    fn the_newer_kinds_refusals_are_told_apart() {
+        let told = |reply: &[u8]| Refused::told_by(&note(&mut Reader::new(reply)).unwrap_err());
+        assert_eq!(told(&refused(-1)), Some(Refused::Wrong));
+        assert_eq!(told(&refused(RETRY_TIMEOUT)), Some(Refused::HoldingOff(None)), "its own error tells no length of time");
+        assert_eq!(told(&said(RETRY_TIMEOUT, 30_000, &[])), Some(Refused::HoldingOff(Some(Duration::from_secs(30)))), "its answer does");
+        assert_eq!(told(&said(-1, 0, &[])), Some(Refused::Wrong));
+        assert_eq!(told(&answered(&[])), None, "a right answer with no note is no refusal");
+        assert!(note(&mut Reader::new(&said(1, 0, &[0xAB; 32]))).is_ok(), "right, and to be enrolled again");
+    }
+
+    /// What the older kind says about a credential: how it took it, how
+    /// long it asks to wait, and how long the note it wrote is.
+    fn hardware_said(how: i32, wait: i32, note: u32) -> Vec<u8> {
+        let mut answer = vec![0; ANSWER_BYTES];
+        answer[0..4].copy_from_slice(&how.to_le_bytes());
+        answer[4..8].copy_from_slice(&wait.to_le_bytes());
+        answer[NOTE_LENGTH].copy_from_slice(&note.to_le_bytes());
+        answer
+    }
+
+    #[test]
+    fn the_older_kinds_refusals_are_told_apart() {
+        let told = |answer: &[u8]| Refused::told_by(&took(answer).unwrap_err());
+        assert!(took(&hardware_said(RIGHT, 0, 69)).is_ok());
+        assert!(took(&hardware_said(RIGHT_BUT_RENEW, 0, 69)).is_ok());
+        assert_eq!(told(&hardware_said(HOLDING_OFF, 29_001, 0)), Some(Refused::HoldingOff(Some(Duration::from_millis(29_001)))));
+        assert_eq!(told(&hardware_said(-1, 0, 0)), Some(Refused::Wrong));
+        assert_eq!(told(&hardware_said(RIGHT, 0, 0)), None, "a right answer with no note is no refusal");
+        assert_eq!(told(&[0; 8]), None, "nor is an answer cut short");
     }
 }

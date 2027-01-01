@@ -1,0 +1,17 @@
+[package]
+name = "skyward-icu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+# The phone's C library loads it by this name.
+[lib]
+name = "icu"
+crate-type = ["cdylib"]
+
+[dependencies]
+unicode-width = "0.2.2"

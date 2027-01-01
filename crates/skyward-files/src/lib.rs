@@ -5,6 +5,8 @@
 //! come told as it goes.
 
 use anyhow::{bail, ensure, Context, Result};
+use md5::{Digest, Md5};
+use sha2::Sha256;
 use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
@@ -20,8 +22,15 @@ const CHUNK: usize = 1 << 20;
 pub enum Clash {
     /// Write nothing, and say which name is taken.
     Refuse,
-    /// Put the new entry in place of the old one, which goes first.
+    /// Put the new entry in place of the old one, which goes only once the
+    /// new one is whole beside it.
     Replace,
+    /// A folder going where a folder is goes into it: the folder there
+    /// stays with what it alone holds, and each entry of the new one goes
+    /// into it the same way, a folder into a folder of its name, anything
+    /// else in place of what has its name. Any other entry is put in place
+    /// of the old one, as when replacing.
+    Merge,
     /// Leave the old entry, and leave out the new one.
     Skip,
     /// Give the new entry a name of its own, as "name (1).txt".
@@ -35,6 +44,9 @@ pub struct Progress {
     pub total_bytes: u64,
     pub entries: u64,
     pub total_entries: u64,
+    /// How many of the entries the work was given it is through with, each
+    /// copied, moved or deleted whole.
+    pub finished: u64,
 }
 
 /// The work was stopped, as asked, before it was done.
@@ -175,6 +187,65 @@ fn measure(paths: &[PathBuf], one_filesystem: bool) -> Result<(u64, u64)> {
     Ok(sum)
 }
 
+/// The bytes the files of `paths` hold, folders whole, for telling how much
+/// room they take: a path that is not there holds none. Stopped once
+/// `cancel` is set, the walk ends as [`Cancelled`].
+pub fn size(paths: &[PathBuf], cancel: &AtomicBool) -> Result<u64> {
+    fn walk(path: &Path, cancel: &AtomicBool, sum: &mut u64) -> Result<()> {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Cancelled.into());
+        }
+        let Some(meta) = looked_at(path)? else { return Ok(()) };
+        if meta.is_file() {
+            *sum += meta.len();
+        } else if meta.is_dir() {
+            for entry in fs::read_dir(path).with_context(|| format!("read {}", path.display()))? {
+                let entry = entry.with_context(|| format!("read {}", path.display()))?;
+                walk(&entry.path(), cancel, sum)?;
+            }
+        }
+        Ok(())
+    }
+    let mut sum = 0;
+    for path in paths {
+        walk(path, cancel, &mut sum)?;
+    }
+    Ok(sum)
+}
+
+/// The checksums a file is told by where it is published.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sums {
+    pub md5: String,
+    pub sha256: String,
+}
+
+/// Work out the checksums of the file at `path`, a link's of the file it
+/// leads to, with how many of its bytes are read told as they are, and out
+/// of how many. Stopped once `cancel` is set, it ends as [`Cancelled`].
+pub fn sums(path: &Path, cancel: &AtomicBool, progress: &mut dyn FnMut(u64, u64)) -> Result<Sums> {
+    let mut file = File::open(path).with_context(|| format!("open {}", path.display()))?;
+    let total = file.metadata().with_context(|| format!("look at {}", path.display()))?.len();
+    let (mut md5, mut sha256) = (Md5::new(), Sha256::new());
+    let (mut chunk, mut done) = (vec![0; CHUNK], 0);
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Cancelled.into());
+        }
+        let n = match file.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e).with_context(|| format!("read {}", path.display())),
+        };
+        md5.update(&chunk[..n]);
+        sha256.update(&chunk[..n]);
+        done += n as u64;
+        progress(done, total);
+    }
+    Ok(Sums { md5: format!("{:x}", md5.finalize()), sha256: format!("{:x}", sha256.finalize()) })
+}
+
 /// The names that are taken: where entries of `sources` would go in the
 /// folder `into` and an entry of that name is already there.
 pub fn clashes(sources: &[PathBuf], into: &Path) -> Result<Vec<PathBuf>> {
@@ -228,7 +299,7 @@ fn plan(sources: &[PathBuf], into: &Path, clash: Clash, moving: bool) -> Result<
         } else if exists(&target)? {
             match clash {
                 Clash::Refuse => return Err(Taken(target).into()),
-                Clash::Replace => {}
+                Clash::Replace | Clash::Merge => {}
                 Clash::Skip => continue,
                 Clash::KeepBoth => target = free_name(into, name(source)?)?,
             }
@@ -290,6 +361,25 @@ fn label(into: &Path) -> Result<Option<Vec<u8>>> {
     Ok(Some(value))
 }
 
+/// The SELinux label of the entry at `path` itself, a link's its own, as
+/// it is written; none where its filesystem keeps none.
+#[cfg(target_os = "android")]
+pub fn own_label(path: &Path) -> Result<Option<String>> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).with_context(|| format!("{} holds a NUL", path.display()))?;
+    let mut value = vec![0u8; 256];
+    let len = unsafe { libc::lgetxattr(c.as_ptr(), c"security.selinux".as_ptr(), value.as_mut_ptr().cast(), value.len()) };
+    if len < 0 {
+        let e = std::io::Error::last_os_error();
+        return match e.raw_os_error() {
+            Some(libc::ENODATA | libc::EOPNOTSUPP) => Ok(None),
+            _ => Err(e).with_context(|| format!("read the label of {}", path.display())),
+        };
+    }
+    value.truncate(len as usize);
+    Ok(Some(String::from_utf8_lossy(&value).trim_end_matches('\0').to_string()))
+}
+
 /// A computer the tests run on labels nothing.
 #[cfg(not(target_os = "android"))]
 fn label(_into: &Path) -> Result<Option<Vec<u8>>> {
@@ -313,12 +403,140 @@ pub fn copy(
     progress(p);
     let give = give(into, ownership)?;
     for (from, to) in plan {
-        if exists(&to)? {
-            remove(&to, cancel, &mut Progress::default(), &mut |_| {})?;
-        }
-        copy_entry(&from, &to, &give, cancel, &mut p, progress)?;
+        copy_to(&from, &to, clash == Clash::Merge, &give, cancel, &mut p, progress)?;
+        p.finished += 1;
+        progress(p);
     }
     Ok(())
+}
+
+/// What is at `path`, a link itself, if anything is.
+fn looked_at(path: &Path) -> Result<Option<fs::Metadata>> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => Ok(Some(meta)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).with_context(|| format!("look at {}", path.display())),
+    }
+}
+
+/// What the folder at `folder` holds, in the order of the names.
+fn held(folder: &Path) -> Result<Vec<PathBuf>> {
+    let mut entries: Vec<PathBuf> = fs::read_dir(folder)
+        .with_context(|| format!("read {}", folder.display()))?
+        .map(|e| e.map(|e| e.path()))
+        .collect::<std::io::Result<_>>()
+        .with_context(|| format!("read {}", folder.display()))?;
+    entries.sort();
+    Ok(entries)
+}
+
+/// A name beside the entry at `path` that is not taken, hidden and named
+/// after it: where an entry that takes its place is made whole first.
+fn aside(path: &Path) -> Result<PathBuf> {
+    let folder = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    for n in 0.. {
+        let mut temp = std::ffi::OsString::from(".");
+        temp.push(name(path)?);
+        temp.push(format!(".{n}.replacing"));
+        let temp = folder.join(temp);
+        if !exists(&temp)? {
+            return Ok(temp);
+        }
+    }
+    unreachable!("some number gives a name that is not taken")
+}
+
+/// Take away whatever is at `path`, a folder whole, to the end.
+fn clear(path: &Path) -> Result<()> {
+    remove(path, &AtomicBool::new(false), &mut Progress::default(), &mut |_| {})
+}
+
+/// Put the entry at `new`, which is whole, in place of the one at `to`. A
+/// file gives way to a file at once, and nothing is ever seen missing. A
+/// folder that holds anything, or an entry of another kind than the new
+/// one, does not give way: it goes first, and the new one then takes its
+/// name.
+fn put_in_place(new: &Path, to: &Path) -> Result<()> {
+    let renamed = match fs::rename(new, to) {
+        Err(e) if matches!(e.raw_os_error(), Some(libc::ENOTEMPTY | libc::EEXIST | libc::EISDIR | libc::ENOTDIR)) => {
+            clear(to)?;
+            fs::rename(new, to)
+        }
+        other => other,
+    };
+    renamed.with_context(|| format!("put {} in place of {}", new.display(), to.display()))
+}
+
+/// Whether what failed is a move to another filesystem, which a rename
+/// does not do.
+fn crosses(e: &anyhow::Error) -> bool {
+    e.chain().any(|cause| cause.downcast_ref::<std::io::Error>().is_some_and(|io| io.raw_os_error() == Some(libc::EXDEV)))
+}
+
+/// Copy the entry at `from` to `to`. Where nothing is, it is made there.
+/// Where an entry is, and with `merge` a folder goes where a folder is,
+/// that folder stays and each entry of the new one goes into it in turn,
+/// the same way. Any other entry is made whole beside the old one and then
+/// takes its place, so that a copy cut short leaves the old one as it was.
+fn copy_to(from: &Path, to: &Path, merge: bool, give: &Give, cancel: &AtomicBool, p: &mut Progress, progress: &mut dyn FnMut(Progress)) -> Result<()> {
+    let Some(there) = looked_at(to)? else { return copy_entry(from, to, give, cancel, p, progress) };
+    let meta = fs::symlink_metadata(from).with_context(|| format!("look at {}", from.display()))?;
+    if merge && meta.is_dir() && there.is_dir() {
+        going(cancel)?;
+        for entry in held(from)? {
+            copy_to(&entry, &to.join(name(&entry)?), merge, give, cancel, p, progress)?;
+        }
+        p.entries += 1;
+        progress(*p);
+        return Ok(());
+    }
+    let temp = aside(to)?;
+    if let Err(e) = copy_entry(from, &temp, give, cancel, p, progress) {
+        // A file cut short is gone already; a folder is there with what
+        // was copied into it.
+        if exists(&temp)? {
+            clear(&temp).with_context(|| format!("take away the part of {} written", to.display()))?;
+        }
+        return Err(e);
+    }
+    put_in_place(&temp, to)
+}
+
+/// Move the entry at `from` to `to`, as [`copy_to`] copies it: into a
+/// folder there with `merge`, in place of what is there otherwise. Within
+/// one filesystem it is moved at once, keeping all it has; to another, it
+/// is copied and then deleted.
+fn move_to(from: &Path, to: &Path, merge: bool, give: &Give, cancel: &AtomicBool, p: &mut Progress, progress: &mut dyn FnMut(Progress)) -> Result<()> {
+    going(cancel)?;
+    let meta = fs::symlink_metadata(from).with_context(|| format!("look at {}", from.display()))?;
+    let there = looked_at(to)?;
+    if merge && meta.is_dir() && there.as_ref().is_some_and(fs::Metadata::is_dir) {
+        for entry in held(from)? {
+            move_to(&entry, &to.join(name(&entry)?), merge, give, cancel, p, progress)?;
+        }
+        fs::remove_dir(from).with_context(|| format!("delete {}", from.display()))?;
+        p.entries += 1;
+        progress(*p);
+        return Ok(());
+    }
+    let (bytes, entries) = measure(&[from.to_path_buf()], true)?;
+    let moved = match there {
+        Some(_) => put_in_place(from, to),
+        None => fs::rename(from, to).with_context(|| format!("move {} to {}", from.display(), to.display())),
+    };
+    match moved {
+        Ok(()) => {
+            p.bytes += bytes;
+            p.entries += entries;
+            progress(*p);
+            Ok(())
+        }
+        Err(e) if crosses(&e) => {
+            copy_to(from, to, false, give, cancel, p, progress)?;
+            clear(from)
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// Move each of `sources` into the folder `into`. Within one filesystem an
@@ -339,23 +557,9 @@ pub fn move_into(
     progress(p);
     let give = give(into, ownership)?;
     for (from, to) in plan {
-        going(cancel)?;
-        if exists(&to)? {
-            remove(&to, cancel, &mut Progress::default(), &mut |_| {})?;
-        }
-        let (bytes, entries) = measure(std::slice::from_ref(&from), true)?;
-        match fs::rename(&from, &to) {
-            Ok(()) => {
-                p.bytes += bytes;
-                p.entries += entries;
-                progress(p);
-            }
-            Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {
-                copy_entry(&from, &to, &give, cancel, &mut p, progress)?;
-                remove(&from, cancel, &mut Progress::default(), &mut |_| {})?;
-            }
-            Err(e) => return Err(e).with_context(|| format!("move {} to {}", from.display(), to.display())),
-        }
+        move_to(&from, &to, clash == Clash::Merge, &give, cancel, &mut p, progress)?;
+        p.finished += 1;
+        progress(p);
     }
     Ok(())
 }
@@ -372,6 +576,52 @@ pub fn make_folders(path: &Path, ownership: Ownership) -> Result<()> {
     let give = give(into, ownership)?;
     fs::create_dir(path).with_context(|| format!("make {}", path.display()))?;
     given(path, &give, true)
+}
+
+/// Make a folder named `name` in the folder `into`, given what `ownership`
+/// says as a copy into `into` would be, and say where it is. A name that
+/// is another entry's there already is [`Taken`], as the folder compares
+/// names: one that takes names in any case counts one that differs only
+/// in case. Where `ownership` gives it no permissions, every user can look
+/// into it, as into one made in the system, whatever the recovery's umask
+/// keeps from others.
+pub fn make_folder(into: &Path, name: &str, ownership: Ownership) -> Result<PathBuf> {
+    nameable(name)?;
+    let path = into.join(name);
+    let give = give(into, ownership)?;
+    match fs::create_dir(&path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => return Err(Taken(path).into()),
+        Err(e) => return Err(e).with_context(|| format!("make {}", path.display())),
+    }
+    given(&path, &give, true)?;
+    opened(&path, &give, 0o755)?;
+    Ok(path)
+}
+
+/// Make an empty file named `name` in the folder `into`, given what
+/// `ownership` says as a copy into `into` would be, and say where it is. A
+/// name that is another entry's there already is [`Taken`], as the folder
+/// compares names. Where `ownership` gives it no permissions, every user can
+/// read it, as with [`make_folder`].
+pub fn new_file(into: &Path, name: &str, ownership: Ownership) -> Result<PathBuf> {
+    nameable(name)?;
+    let path = into.join(name);
+    let give = give(into, ownership)?;
+    match OpenOptions::new().write(true).create_new(true).open(&path) {
+        Ok(_) => {}
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => return Err(Taken(path).into()),
+        Err(e) => return Err(e).with_context(|| format!("make {}", path.display())),
+    }
+    given(&path, &give, false)?;
+    opened(&path, &give, 0o644)?;
+    Ok(path)
+}
+
+/// Whether `failed` says the filesystem it wrote to is shown read only, as
+/// a partition mounted to be read is.
+pub fn read_only(failed: &anyhow::Error) -> bool {
+    failed.chain().filter_map(|cause| cause.downcast_ref::<std::io::Error>()).any(|io| io.kind() == ErrorKind::ReadOnlyFilesystem)
 }
 
 /// Make the file `path`, which is not there yet, given what `ownership`
@@ -401,16 +651,38 @@ fn given(path: &Path, give: &Give, folder: bool) -> Result<()> {
     Ok(())
 }
 
+/// Give the entry just made at `path` the permissions `mode`, where `give`
+/// says none and its filesystem keeps them. A folder keeps the group
+/// inheritance its own folder handed it.
+fn opened(path: &Path, give: &Give, mode: u32) -> Result<()> {
+    let says_none = match give {
+        Give::Original(keeps) => keeps.mode,
+        Give::Folder(like) => like.mode.is_none(),
+    };
+    if says_none {
+        let handed = fs::metadata(path).with_context(|| format!("look at {}", path.display()))?.mode() & 0o7000;
+        fs::set_permissions(path, fs::Permissions::from_mode(handed | mode)).with_context(|| format!("give {} its permissions", path.display()))?;
+    }
+    Ok(())
+}
+
+/// Whether `name` can be the name of an entry: one path component, which
+/// is neither the folder itself nor the one above it.
+fn nameable(name: &str) -> Result<()> {
+    ensure!(
+        !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\0']),
+        "{name:?} cannot be the name of a file or folder"
+    );
+    Ok(())
+}
+
 /// Give the entry at `path` the name `new`, in the folder it is in, and
 /// say where it now is. A folder that takes names in any case finds the
 /// entry itself under a name that differs from its own only in case; the
 /// entry then goes through a free name to its new one, as the kernel
 /// leaves an entry renamed to itself as it is.
 pub fn rename(path: &Path, new: &str) -> Result<PathBuf> {
-    ensure!(
-        !new.is_empty() && new != "." && new != ".." && !new.contains(['/', '\0']),
-        "{new:?} cannot be the name of a file or folder"
-    );
+    nameable(new)?;
     let folder = path.parent().with_context(|| format!("{} is in no folder", path.display()))?;
     let to = folder.join(new);
     if to == path {
@@ -461,8 +733,10 @@ pub fn read_up_to(path: &Path, most: u64) -> Result<Option<Vec<u8>>> {
 /// them, as far as its filesystem keeps them. The new contents are written
 /// whole beside the file and then take its place at once, so that a write
 /// cut short leaves it as it was; a file with other names sharing its
-/// contents, or one mounted over, is written where it is.
+/// contents, or one mounted over, is written where it is. Through a link,
+/// the file it leads to is written, and the link stays.
 pub fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
+    let path = &fs::canonicalize(path).with_context(|| format!("look at {}", path.display()))?;
     let meta = fs::symlink_metadata(path).with_context(|| format!("look at {}", path.display()))?;
     ensure!(meta.is_file(), "{} is not a file", path.display());
     if meta.nlink() > 1 || mounted_at(path, &meta)? {
@@ -608,6 +882,29 @@ fn walk_labeled(
     Ok(())
 }
 
+/// What `folder` holds, each entry by its full path, but for the folder at
+/// `kept` from it and the folders on the way there, of which what else
+/// they hold is given in their place: what deleting all of `folder` but
+/// `kept` deletes. All it holds where no folder is at `kept`.
+pub fn all_but(folder: &Path, kept: &Path) -> Result<Vec<PathBuf>> {
+    let mut names = kept.components();
+    let first = names.next().context("the folder kept has no name")?;
+    if !looked_at(&folder.join(kept))?.is_some_and(|meta| meta.is_dir()) {
+        return held(folder);
+    }
+    let on_the_way = folder.join(first);
+    let rest = names.as_path();
+    let mut out = Vec::new();
+    for entry in held(folder)? {
+        match (entry == on_the_way, rest.as_os_str().is_empty()) {
+            (true, true) => {}
+            (true, false) => out.extend(all_but(&entry, rest)?),
+            (false, _) => out.push(entry),
+        }
+    }
+    Ok(out)
+}
+
 /// Delete each of `paths`, folders with all they hold. A folder that has a
 /// filesystem mounted on or inside it is refused before anything goes.
 pub fn delete(paths: &[PathBuf], cancel: &AtomicBool, progress: &mut dyn FnMut(Progress)) -> Result<()> {
@@ -616,6 +913,8 @@ pub fn delete(paths: &[PathBuf], cancel: &AtomicBool, progress: &mut dyn FnMut(P
     progress(p);
     for path in paths {
         remove(path, cancel, &mut p, progress)?;
+        p.finished += 1;
+        progress(p);
     }
     Ok(())
 }
@@ -694,13 +993,7 @@ fn copy_entry(from: &Path, to: &Path, give: &Give, cancel: &AtomicBool, p: &mut 
         std::os::unix::fs::symlink(&target, to).with_context(|| format!("make the link {}", to.display()))?;
     } else if kind.is_dir() {
         fs::create_dir(to).with_context(|| format!("make {}", to.display()))?;
-        let mut entries: Vec<PathBuf> = fs::read_dir(from)
-            .with_context(|| format!("read {}", from.display()))?
-            .map(|e| e.map(|e| e.path()))
-            .collect::<std::io::Result<_>>()
-            .with_context(|| format!("read {}", from.display()))?;
-        entries.sort();
-        for entry in entries {
+        for entry in held(from)? {
             copy_entry(&entry, &to.join(name(&entry)?), give, cancel, p, progress)?;
         }
     } else if kind.is_file() {
@@ -910,7 +1203,8 @@ mod tests {
         assert_eq!(fs::metadata(copied.join("2026/b.txt")).unwrap().mode() & 0o777, 0o640, "permissions are kept");
         let (before, after) = (fs::metadata(root.join("a.jpg")).unwrap(), fs::metadata(copied.join("a.jpg")).unwrap());
         assert_eq!((after.mtime(), after.mtime_nsec()), (before.mtime(), before.mtime_nsec()), "times are kept");
-        assert_eq!(last, Progress { bytes: 3 * CHUNK as u64 + 10, total_bytes: 3 * CHUNK as u64 + 10, entries: 5, total_entries: 5 });
+        let bytes = 3 * CHUNK as u64 + 10;
+        assert_eq!(last, Progress { bytes, total_bytes: bytes, entries: 5, total_entries: 5, finished: 1 });
         assert!(root.join("a.jpg").exists(), "the original stays");
         fs::remove_dir_all(&at).unwrap();
     }
@@ -933,6 +1227,117 @@ mod tests {
         assert_eq!(fs::read(at.join("into/note (2).txt")).unwrap(), b"new");
         copy(&sources, &at.join("into"), Clash::Replace, Ownership::Kept, &cancel, &mut quiet()).unwrap();
         assert_eq!(fs::read(at.join("into/note.txt")).unwrap(), b"new");
+        fs::remove_dir_all(&at).unwrap();
+    }
+
+    /// The names in the folder at `folder`, in their order.
+    fn names_in(folder: &Path) -> Vec<String> {
+        held(folder).unwrap().iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect()
+    }
+
+    /// Two folders of one name: the one that comes, and the one that is
+    /// there, which holds a file the other does not.
+    fn two_albums(at: &Path) -> (PathBuf, PathBuf) {
+        let (new, old) = (at.join("album"), at.join("into/album"));
+        fs::create_dir_all(new.join("2026")).unwrap();
+        fs::write(new.join("cover.jpg"), vec![2u8; 2 * CHUNK]).unwrap();
+        fs::write(new.join("2026/a.jpg"), b"new a").unwrap();
+        fs::write(new.join("2026/c.jpg"), b"new c").unwrap();
+        fs::create_dir_all(old.join("2026")).unwrap();
+        fs::write(old.join("cover.jpg"), b"old cover").unwrap();
+        fs::write(old.join("2026/a.jpg"), b"old a").unwrap();
+        fs::write(old.join("2026/b.jpg"), b"old b").unwrap();
+        fs::write(old.join("notes.txt"), b"only here").unwrap();
+        (new, old)
+    }
+
+    #[test]
+    fn what_is_replaced_stays_whole_until_the_new_one_is() {
+        let at = scratch("in-place");
+        let (new, old) = two_albums(&at);
+        // Stopped once the first bytes of the new folder are written.
+        let stop = AtomicBool::new(false);
+        let stopped = copy(std::slice::from_ref(&new), &at.join("into"), Clash::Replace, Ownership::Kept, &stop, &mut |p| {
+            stop.store(p.bytes > 0, Ordering::Relaxed)
+        });
+        assert!(stopped.unwrap_err().is::<Cancelled>());
+        assert_eq!(names_in(&at.join("into")), ["album"], "nothing of the new one is left beside it");
+        assert_eq!(fs::read(old.join("cover.jpg")).unwrap(), b"old cover");
+        assert_eq!(names_in(&old.join("2026")), ["a.jpg", "b.jpg"]);
+        let mut last = Progress::default();
+        copy(std::slice::from_ref(&new), &at.join("into"), Clash::Replace, Ownership::Kept, &AtomicBool::new(false), &mut |p| last = p).unwrap();
+        assert_eq!(names_in(&at.join("into")), ["album"]);
+        assert_eq!(names_in(&old), ["2026", "cover.jpg"], "the folder is the new one, with nothing of the old");
+        assert_eq!(names_in(&old.join("2026")), ["a.jpg", "c.jpg"]);
+        assert_eq!(fs::read(old.join("2026/a.jpg")).unwrap(), b"new a");
+        assert_eq!((last.entries, last.total_entries), (5, 5));
+        // A file in place of a folder, and a folder in place of a file.
+        fs::write(at.join("2026"), b"a file of the folder's name").unwrap();
+        copy(&[at.join("2026")], &old, Clash::Replace, Ownership::Kept, &AtomicBool::new(false), &mut quiet()).unwrap();
+        assert_eq!(fs::read(old.join("2026")).unwrap(), b"a file of the folder's name");
+        fs::create_dir(at.join("cover.jpg")).unwrap();
+        move_into(&[at.join("cover.jpg")], &old, Clash::Replace, Ownership::Kept, &AtomicBool::new(false), &mut quiet()).unwrap();
+        assert!(old.join("cover.jpg").is_dir() && !at.join("cover.jpg").exists());
+        fs::remove_dir_all(&at).unwrap();
+    }
+
+    #[test]
+    fn a_folder_merged_into_one_of_its_name_leaves_what_only_that_one_holds() {
+        let at = scratch("merge");
+        let (new, old) = two_albums(&at);
+        let mut last = Progress::default();
+        copy(std::slice::from_ref(&new), &at.join("into"), Clash::Merge, Ownership::Kept, &AtomicBool::new(false), &mut |p| last = p).unwrap();
+        assert_eq!(names_in(&old), ["2026", "cover.jpg", "notes.txt"]);
+        assert_eq!(names_in(&old.join("2026")), ["a.jpg", "b.jpg", "c.jpg"]);
+        assert_eq!(fs::read(old.join("cover.jpg")).unwrap(), vec![2u8; 2 * CHUNK], "a file of the same name is the new one");
+        assert_eq!(fs::read(old.join("2026/a.jpg")).unwrap(), b"new a");
+        assert_eq!(fs::read(old.join("2026/b.jpg")).unwrap(), b"old b", "what only the old folder holds stays");
+        assert_eq!(fs::read(old.join("notes.txt")).unwrap(), b"only here");
+        assert_eq!(last, Progress { bytes: 2 * CHUNK as u64 + 10, total_bytes: 2 * CHUNK as u64 + 10, entries: 5, total_entries: 5, finished: 1 });
+        assert!(new.join("2026/c.jpg").exists(), "the original stays");
+
+        // Moved, the folder that came is gone once all it held is in.
+        fs::write(new.join("2026/a.jpg"), b"newer a").unwrap();
+        fs::write(new.join("later.txt"), b"later").unwrap();
+        let mut last = Progress::default();
+        move_into(std::slice::from_ref(&new), &at.join("into"), Clash::Merge, Ownership::Kept, &AtomicBool::new(false), &mut |p| last = p).unwrap();
+        assert!(!new.exists());
+        assert_eq!(names_in(&old), ["2026", "cover.jpg", "later.txt", "notes.txt"]);
+        assert_eq!(fs::read(old.join("2026/a.jpg")).unwrap(), b"newer a");
+        assert_eq!(fs::read(old.join("2026/b.jpg")).unwrap(), b"old b");
+        assert_eq!((last.entries, last.total_entries), (6, 6));
+
+        // A file has no folder to go into: it takes the place of the one
+        // of its name.
+        fs::write(at.join("notes.txt"), b"rewritten").unwrap();
+        copy(&[at.join("notes.txt")], &old, Clash::Merge, Ownership::Kept, &AtomicBool::new(false), &mut quiet()).unwrap();
+        assert_eq!(fs::read(old.join("notes.txt")).unwrap(), b"rewritten");
+        fs::remove_dir_all(&at).unwrap();
+    }
+
+    #[test]
+    fn all_but_a_folder_kept_is_what_is_beside_it_and_beside_the_folders_on_the_way() {
+        let at = scratch("all-but");
+        let kept = Path::new("Skyward/backups");
+        fs::create_dir_all(at.join("DCIM/Camera")).unwrap();
+        fs::write(at.join("DCIM/Camera/IMG_0001.jpg"), b"a photo").unwrap();
+        fs::write(at.join("notes.txt"), b"a note").unwrap();
+        assert_eq!(all_but(&at, kept).unwrap(), [at.join("DCIM"), at.join("notes.txt")], "with no folder kept, all of it");
+        // A file where the folder would be is not one to keep.
+        fs::create_dir_all(at.join("Skyward")).unwrap();
+        fs::write(at.join("Skyward/backups"), b"not a folder").unwrap();
+        assert_eq!(all_but(&at, kept).unwrap(), [at.join("DCIM"), at.join("Skyward"), at.join("notes.txt")]);
+        fs::remove_file(at.join("Skyward/backups")).unwrap();
+        fs::create_dir_all(at.join("Skyward/backups/20261021-200110")).unwrap();
+        fs::write(at.join("Skyward/backups/20261021-200110/backup.toml"), b"format = 2").unwrap();
+        fs::create_dir_all(at.join("Skyward/screenshots")).unwrap();
+        fs::write(at.join("Skyward/screenshots/1.png"), b"png").unwrap();
+        let rest = all_but(&at, kept).unwrap();
+        assert_eq!(rest, [at.join("DCIM"), at.join("Skyward/screenshots"), at.join("notes.txt")]);
+        delete(&rest, &AtomicBool::new(false), &mut quiet()).unwrap();
+        assert_eq!(names_in(&at), ["Skyward"]);
+        assert_eq!(names_in(&at.join("Skyward")), ["backups"]);
+        assert_eq!(fs::read(at.join("Skyward/backups/20261021-200110/backup.toml")).unwrap(), b"format = 2", "the backups stay whole");
         fs::remove_dir_all(&at).unwrap();
     }
 
@@ -962,6 +1367,136 @@ mod tests {
         log.write_all(b"x").unwrap();
         assert_eq!(fs::read(deep.join("kernel.log")).unwrap(), b"x");
         assert!(make_file(&deep.join("kernel.log"), Ownership::Kept).is_err(), "a file there already is not made over");
+        fs::remove_dir_all(&at).unwrap();
+    }
+
+    #[test]
+    fn a_new_folder_takes_a_name_that_can_be_and_is_not_taken() {
+        let at = scratch("new-folder");
+        fs::write(at.join("notes"), b"x").unwrap();
+        assert_eq!(make_folder(&at, "Photos 2026", Ownership::Kept).unwrap(), at.join("Photos 2026"));
+        assert!(at.join("Photos 2026").is_dir());
+        assert_eq!(fs::read_dir(at.join("Photos 2026")).unwrap().count(), 0, "it starts empty");
+        let again = make_folder(&at, "Photos 2026", Ownership::Kept).unwrap_err();
+        assert_eq!(again.downcast_ref::<Taken>().map(|taken| taken.0.clone()), Some(at.join("Photos 2026")), "a folder's name is taken");
+        assert!(make_folder(&at, "notes", Ownership::Kept).unwrap_err().is::<Taken>(), "and so is a file's");
+        assert_eq!(fs::read(at.join("notes")).unwrap(), b"x", "which stays as it was");
+        for bad in ["", ".", "..", "x/y", "/x"] {
+            let refused = make_folder(&at, bad, Ownership::Kept).unwrap_err();
+            assert!(!refused.is::<Taken>(), "{bad:?} is no name, taken or not");
+        }
+        assert_eq!(fs::read_dir(&at).unwrap().count(), 2, "nothing else was made");
+        fs::remove_dir_all(&at).unwrap();
+    }
+
+    #[test]
+    fn a_new_file_starts_empty_under_a_name_that_is_not_taken() {
+        let at = scratch("new-file");
+        fs::create_dir(at.join("scripts")).unwrap();
+        assert_eq!(new_file(&at, "run.sh", Ownership::Kept).unwrap(), at.join("run.sh"));
+        assert_eq!(fs::read(at.join("run.sh")).unwrap(), b"", "it starts empty");
+        fs::write(at.join("run.sh"), b"echo hi\n").unwrap();
+        let again = new_file(&at, "run.sh", Ownership::Kept).unwrap_err();
+        assert_eq!(again.downcast_ref::<Taken>().map(|taken| taken.0.clone()), Some(at.join("run.sh")), "a file's name is taken");
+        assert_eq!(fs::read(at.join("run.sh")).unwrap(), b"echo hi\n", "and the file stays as it was");
+        assert!(new_file(&at, "scripts", Ownership::Kept).unwrap_err().is::<Taken>(), "and so is a folder's");
+        for bad in ["", ".", "..", "x/y", "/x"] {
+            let refused = new_file(&at, bad, Ownership::Kept).unwrap_err();
+            assert!(!refused.is::<Taken>(), "{bad:?} is no name, taken or not");
+        }
+        assert_eq!(fs::read_dir(&at).unwrap().count(), 2, "nothing else was made");
+        let nowhere = new_file(&at.join("gone"), "x", Ownership::Kept).unwrap_err();
+        assert!(!nowhere.is::<Taken>() && !read_only(&nowhere), "a folder that is not there takes no file: {nowhere:#}");
+        fs::remove_dir_all(&at).unwrap();
+    }
+
+    #[test]
+    fn a_new_folder_is_made_only_in_a_folder_that_is_there() {
+        let at = scratch("new-folder-nowhere");
+        let failed = make_folder(&at.join("gone"), "x", Ownership::Kept).unwrap_err();
+        assert!(!failed.is::<Taken>());
+        let kind = failed.chain().find_map(|cause| cause.downcast_ref::<std::io::Error>()).map(std::io::Error::kind);
+        assert_eq!(kind, Some(ErrorKind::NotFound), "the system's own reason comes with the failure: {failed:#}");
+        assert!(!at.join("gone").exists(), "the folders on the way are not made");
+        assert!(!read_only(&failed), "and it is not a filesystem shown read only");
+        fs::remove_dir_all(&at).unwrap();
+    }
+
+    #[test]
+    fn a_failure_on_a_filesystem_shown_read_only_is_told_from_any_other() {
+        let said = |errno: i32| anyhow::Error::from(std::io::Error::from_raw_os_error(errno)).context("make /mnt/usb/Backups");
+        assert!(read_only(&said(libc::EROFS)), "under what was being done when it failed");
+        assert!(!read_only(&said(libc::ENOSPC)) && !read_only(&said(libc::EACCES)));
+        assert!(!read_only(&Taken(PathBuf::from("/mnt/usb/Backups")).into()));
+    }
+
+    #[test]
+    fn a_new_folder_in_a_folder_that_gives_its_own_takes_its_owner_and_permissions() {
+        let at = scratch("new-folder-given");
+        fs::set_permissions(&at, fs::Permissions::from_mode(0o750)).unwrap();
+        let here = fs::metadata(&at).unwrap();
+        let made = make_folder(&at, "shared", Ownership::Shared).unwrap();
+        let shared = fs::metadata(&made).unwrap();
+        assert_eq!((shared.uid(), shared.gid()), (here.uid(), here.gid()));
+        assert_eq!(shared.mode() & 0o7777, 0o750, "shared storage gives its folders its permissions");
+        let made = make_folder(&at, "owned", Ownership::Folder).unwrap();
+        let owned = fs::metadata(&made).unwrap();
+        assert_eq!((owned.uid(), owned.gid()), (here.uid(), here.gid()));
+        fs::remove_dir_all(&at).unwrap();
+    }
+
+    #[test]
+    fn what_is_made_new_is_open_to_all_whatever_the_umask() {
+        let at = scratch("new-open");
+        // As tight as the umask init starts the recovery with leaves them;
+        // the umask is the whole process's, so other tests' too.
+        let tight = |path: &Path, mode: u32| fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+        for ownership in [Ownership::Folder, Ownership::Kept] {
+            let give = give(&at, ownership).unwrap();
+            let (folder, file) = (at.join("folder"), at.join("file"));
+            fs::create_dir(&folder).unwrap();
+            fs::write(&file, "").unwrap();
+            tight(&folder, 0o700);
+            tight(&file, 0o600);
+            opened(&folder, &give, 0o755).unwrap();
+            opened(&file, &give, 0o644).unwrap();
+            let mode = |path: &Path| fs::metadata(path).unwrap().mode() & 0o777;
+            assert_eq!((mode(&folder), mode(&file)), (0o755, 0o644));
+            fs::remove_dir(&folder).unwrap();
+            fs::remove_file(&file).unwrap();
+            assert_eq!(mode(&make_folder(&at, "folder", ownership).unwrap()), 0o755);
+            assert_eq!(mode(&new_file(&at, "file", ownership).unwrap()), 0o644);
+            fs::remove_dir(&folder).unwrap();
+            fs::remove_file(&file).unwrap();
+        }
+        // Shared storage says what its own are given.
+        tight(&at, 0o770);
+        let made = make_folder(&at, "shared", Ownership::Shared).unwrap();
+        assert_eq!(fs::metadata(&made).unwrap().mode() & 0o777, 0o770);
+        fs::remove_dir_all(&at).unwrap();
+    }
+
+    /// On the phone, as root: a folder made where folders give their own
+    /// takes the owner, group and label of the folder it is made in.
+    #[cfg(target_os = "android")]
+    #[test]
+    fn on_the_phone_a_new_folder_takes_its_folders_owner_group_and_label() {
+        use std::os::unix::ffi::OsStrExt;
+        let at = scratch("phone-new-folder");
+        let (p, n, v) = (std::ffi::CString::new(at.as_os_str().as_bytes()).unwrap(), c"security.selinux", b"u:object_r:system_file:s0\0");
+        assert_eq!(unsafe { libc::lsetxattr(p.as_ptr(), n.as_ptr(), v.as_ptr().cast(), v.len(), 0) }, 0, "{}", std::io::Error::last_os_error());
+        std::os::unix::fs::lchown(&at, Some(1023), Some(9997)).unwrap();
+        fs::set_permissions(&at, fs::Permissions::from_mode(0o2770)).unwrap();
+        let made = make_folder(&at, "DCIM", Ownership::Folder).unwrap();
+        let folder = fs::metadata(&made).unwrap();
+        assert_eq!((folder.uid(), folder.gid()), (1023, 9997));
+        assert_eq!(label(&made), "u:object_r:system_file:s0");
+        let made = make_folder(&at, "Pictures", Ownership::Shared).unwrap();
+        let folder = fs::metadata(&made).unwrap();
+        assert_eq!((folder.uid(), folder.gid(), folder.mode() & 0o7777), (1023, 9997, 0o2770), "in shared storage, its permissions too");
+        assert_eq!(label(&made), "u:object_r:system_file:s0");
+        let kept = make_folder(&at, "kept", Ownership::Kept).unwrap();
+        assert_eq!(fs::metadata(&kept).unwrap().uid(), 0, "elsewhere a folder is the one who made it's");
         fs::remove_dir_all(&at).unwrap();
     }
 
@@ -1198,9 +1733,45 @@ mod tests {
         let root = tree(&at);
         fs::write(at.join("loose.txt"), b"x").unwrap();
         let mut seen = Vec::new();
-        delete(&[root.clone(), at.join("loose.txt")], &AtomicBool::new(false), &mut |p| seen.push(p.entries)).unwrap();
+        delete(&[root.clone(), at.join("loose.txt")], &AtomicBool::new(false), &mut |p| seen.push((p.entries, p.finished))).unwrap();
         assert!(!root.exists() && !at.join("loose.txt").exists());
-        assert_eq!(seen, [0, 1, 2, 3, 4, 5, 6], "every entry is told as it goes");
+        let told = [(0, 0), (1, 0), (2, 0), (3, 0), (4, 0), (5, 0), (5, 1), (6, 1), (6, 2)];
+        assert_eq!(seen, told, "every entry is told as it goes, and each of the two given once it is gone whole");
+        fs::remove_dir_all(&at).unwrap();
+    }
+
+    #[test]
+    fn a_file_saved_through_a_link_is_written_where_it_is_and_the_link_stays() {
+        let at = scratch("through");
+        let (real, link) = (at.join("real.conf"), at.join("link.conf"));
+        fs::write(&real, b"old").unwrap();
+        symlink("real.conf", &link).unwrap();
+        replace(&link, b"new").unwrap();
+        assert_eq!(fs::read(&real).unwrap(), b"new");
+        assert_eq!(fs::read_link(&link).unwrap(), Path::new("real.conf"));
+        symlink("gone", at.join("dangling")).unwrap();
+        assert!(replace(&at.join("dangling"), b"x").is_err(), "a link to nothing leads to no file");
+        fs::remove_dir_all(&at).unwrap();
+    }
+
+    #[test]
+    fn a_files_checksums_are_those_other_programs_work_out() {
+        let at = scratch("sums");
+        let path = at.join("rom.zip");
+        fs::write(&path, b"abc").unwrap();
+        let go = AtomicBool::new(false);
+        let known = Sums {
+            md5: "900150983cd24fb0d6963f7d28e17f72".into(),
+            sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".into(),
+        };
+        assert_eq!(sums(&path, &go, &mut |_, _| {}).unwrap(), known);
+        fs::write(&path, vec![7u8; CHUNK + 5]).unwrap();
+        let mut told = Vec::new();
+        sums(&path, &go, &mut |done, total| told.push((done, total))).unwrap();
+        assert_eq!(told.last(), Some(&(CHUNK as u64 + 5, CHUNK as u64 + 5)));
+        let stopped = sums(&path, &AtomicBool::new(true), &mut |_, _| {}).unwrap_err();
+        assert!(stopped.is::<Cancelled>());
+        assert!(sums(&at, &go, &mut |_, _| {}).is_err(), "a folder has none");
         fs::remove_dir_all(&at).unwrap();
     }
 
@@ -1219,7 +1790,7 @@ mod tests {
         assert!(fs::symlink_metadata(root.join("latest")).unwrap().file_type().is_symlink(), "the link stays");
         assert!(fs::symlink_metadata(root.join("2026/pipe")).unwrap().file_type().is_fifo(), "the pipe stays");
         let bytes = 3 * CHUNK as u64 + 5 + 5;
-        assert_eq!(last, Progress { bytes, total_bytes: bytes, entries: 2, total_entries: 2 }, "only files are counted");
+        assert_eq!(last, Progress { bytes, total_bytes: bytes, entries: 2, total_entries: 2, finished: 0 }, "only files are counted");
         fs::remove_dir_all(&at).unwrap();
     }
 
@@ -1336,6 +1907,49 @@ mod tests {
         });
         assert!(stopped.unwrap_err().is::<Cancelled>());
         assert!(!at.join("into/a.jpg").exists());
+        fs::remove_dir_all(&at).unwrap();
+    }
+
+    #[test]
+    fn each_entry_given_is_told_once_it_is_through() {
+        let at = scratch("several");
+        let root = tree(&at);
+        fs::write(at.join("loose.txt"), b"x").unwrap();
+        fs::write(at.join("other.txt"), b"new").unwrap();
+        fs::create_dir(at.join("into")).unwrap();
+        fs::write(at.join("into/other.txt"), b"old").unwrap();
+        let cancel = AtomicBool::new(false);
+        let sources = [root.clone(), at.join("loose.txt"), at.join("other.txt")];
+        assert_eq!(clashes(&sources, &at.join("into")).unwrap(), [at.join("into/other.txt")]);
+        let mut seen = Vec::new();
+        copy(&sources, &at.join("into"), Clash::Skip, Ownership::Kept, &cancel, &mut |p| seen.push(p.finished)).unwrap();
+        seen.dedup();
+        assert_eq!(seen, [0, 1, 2], "the one left out is not among those copied");
+        assert_eq!(fs::read(at.join("into/other.txt")).unwrap(), b"old");
+        let mut last = Progress::default();
+        move_into(&sources, &at.join("into"), Clash::Replace, Ownership::Kept, &cancel, &mut |p| last = p).unwrap();
+        assert_eq!(last.finished, 3);
+        assert_eq!(fs::read(at.join("into/other.txt")).unwrap(), b"new");
+        assert!(sources.iter().all(|s| !s.exists()), "all three are moved");
+        fs::remove_dir_all(&at).unwrap();
+    }
+
+    #[test]
+    fn work_stopped_between_entries_tells_how_many_it_finished() {
+        let at = scratch("stop-between");
+        let root = tree(&at);
+        fs::write(at.join("loose.txt"), b"x").unwrap();
+        let stop = AtomicBool::new(false);
+        let mut last = Progress::default();
+        let stopped = delete(&[at.join("loose.txt"), root.clone()], &stop, &mut |p| {
+            last = p;
+            if p.finished == 1 {
+                stop.store(true, Ordering::Relaxed);
+            }
+        });
+        assert!(stopped.unwrap_err().is::<Cancelled>());
+        assert_eq!((last.finished, last.entries, last.total_entries), (1, 1, 6));
+        assert!(!at.join("loose.txt").exists() && root.join("a.jpg").exists(), "the second stays whole");
         fs::remove_dir_all(&at).unwrap();
     }
 }

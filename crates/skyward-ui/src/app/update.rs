@@ -34,6 +34,9 @@ pub struct DownloadJob {
     pub progress: Option<Progress>,
     /// Bytes a second.
     pub rate: u64,
+    /// The network joined does not reach the internet, or none is joined:
+    /// the download waits for one that does, and goes on by itself then.
+    pub waiting: bool,
     pub outcome: Option<DownloadEnd>,
     /// Stopping was asked for and is under way.
     pub stopping: bool,
@@ -70,8 +73,21 @@ impl App {
         let job = self.state.download.as_mut().expect("only a download under way moves on");
         job.progress = Some(progress);
         job.rate = rate;
+        job.waiting = false;
         if self.screen() == Screen::Update {
             self.refresh();
+        }
+    }
+
+    /// Whether the download waits for a network that reaches the internet,
+    /// which the update page says, and the advanced page beside its entry.
+    pub fn download_waiting(&mut self, waiting: bool) {
+        let job = self.state.download.as_mut().expect("only a download under way waits");
+        if job.waiting != waiting {
+            job.waiting = waiting;
+            if matches!(self.screen(), Screen::Advanced | Screen::Update) {
+                self.refresh();
+            }
         }
     }
 
@@ -115,7 +131,7 @@ mod tests {
         assert!(tap(&mut app, &f, &i, Action::CheckUpdate).is_empty());
         assert_eq!(app.screen(), Screen::Wlan, "asking takes a network, which the WLAN page joins");
         app.key(Key::Back, 0);
-        app.set_wlan(connected("Skyward"));
+        app.set_wlan(connected("Skyward"), 0);
         assert_eq!(tap(&mut app, &f, &i, Action::CheckUpdate), vec![Effect::CheckUpdate]);
         assert_eq!(app.state.check, Check::Asking);
         app.update_checked(Ok(Some(newest())), Have::Nothing);
@@ -130,6 +146,15 @@ mod tests {
         app.download_progress(Progress::Checking { done: 0, total: 7_572_375_802 }, 0);
         app.download_progress(Progress::Downloading { done: 1_000_000_000, total: 7_572_375_802 }, 12_000_000);
         assert!(app.state.downloading());
+        // A network lost is waited for, the download still under way.
+        app.download_waiting(true);
+        assert!(app.state.downloading());
+        let waits = |app: &mut App| app.state.download.as_ref().unwrap().waiting;
+        assert!(waits(&mut app));
+        assert!(app.frame(&f, &i).hits.iter().any(|h| h.action == Action::StopDownload), "a download waiting can be paused as one going");
+        app.download_progress(Progress::Downloading { done: 1_000_000_000, total: 7_572_375_802 }, 0);
+        assert!(!waits(&mut app), "it goes on once the network is back");
+        app.download_waiting(true);
         assert_eq!(tap(&mut app, &f, &i, Action::StopDownload), vec![Effect::StopDownload]);
         assert!(!app.frame(&f, &i).hits.iter().any(|h| h.action == Action::StopDownload), "stopping, it is not asked again");
         // An end lights the panel, and a touch just after only keeps it lit.

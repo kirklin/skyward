@@ -23,6 +23,40 @@ const WIPE_PACKAGE: Range<u64> = 16 * 1024..32 * 1024;
 /// two Android's own recovery formats it as.
 pub const REFORMATS: [&str; 2] = ["ext4", "f2fs"];
 
+/// What a factory reset that keeps the users' files leaves of the owner's
+/// internal storage: all the owner put there, or only the folder Skyward
+/// keeps backups in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Keeps {
+    Storage,
+    Backups,
+}
+
+impl Keeps {
+    /// As the request names it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Keeps::Storage => "storage",
+            Keeps::Backups => "backups",
+        }
+    }
+
+    fn named(word: &str) -> Option<Keeps> {
+        [Keeps::Storage, Keeps::Backups].into_iter().find(|k| k.word() == word)
+    }
+}
+
+/// The message that brings the phone back to a factory reset that keeps
+/// the users' files until it is through: Skyward writes it before the first
+/// file goes, and a start cut off part way comes back to it.
+pub fn reset(keeps: Keeps, systems: bool) -> Bcb {
+    let mut args = vec![format!("--reset_keeping={}", keeps.word())];
+    if systems {
+        args.push("--keep_systems".into());
+    }
+    Bcb { command: "boot-recovery".into(), args }
+}
+
 /// The misc partition, shared by the bootloader, Android and recovery.
 pub fn misc() -> PathBuf {
     Path::new(skyward_block::BY_NAME).join("misc")
@@ -61,9 +95,10 @@ impl Bcb {
 
     /// What the message asks the recovery to do, read the way Android's
     /// own recovery reads it: of several pieces of work it does the first
-    /// in this order, fastboot, switching systems and showing why the
-    /// second system's start stopped, which are Skyward's own, an update
-    /// package, erasing data, asking whether to erase data, erasing the
+    /// in this order, fastboot, switching systems, showing why the second
+    /// system's start stopped and going on with a factory reset that keeps
+    /// the users' files, which are Skyward's own, an update package,
+    /// erasing data, asking whether to erase data, erasing the
     /// cache, erasing by a wipe package, sideload, rescue, unsharing
     /// blocks, leaving at once. A command with no arguments can ask for
     /// fastboot or rescue by itself. An option given twice counts as it
@@ -72,7 +107,7 @@ impl Bcb {
         let mut r = Request::default();
         let (mut fastboot, mut wipe_data, mut prompt, mut wipe_cache, mut wipe_ab) = (false, false, false, false, false);
         let (mut rescue, mut unshare, mut exit, mut security, mut stopped) = (false, false, false, false, false);
-        let (mut sideload, mut switch) = (None, None);
+        let (mut sideload, mut switch, mut keeping, mut keep_systems) = (None, None, None, false);
         let (mut update, mut reformat, mut retry, mut wipe_package) = (None, None, 0, 0);
         for arg in &self.args {
             let Some(option) = arg.strip_prefix("--") else {
@@ -125,6 +160,11 @@ impl Bcb {
                     None => unread(),
                 },
                 "system_stopped" => stopped = true,
+                "reset_keeping" => match value.and_then(Keeps::named) {
+                    Some(keeps) => keeping = Some(keeps),
+                    None => unread(),
+                },
+                "keep_systems" => keep_systems = true,
                 // How Android's own recovery reads a package, and how its
                 // text shows.
                 "install_with_fuse" | "update_wipe" | "export_validate" | "show_text" => {}
@@ -144,6 +184,8 @@ impl Bcb {
             Work::SwitchSystem { to }
         } else if stopped {
             Work::SystemStopped
+        } else if let Some(keeps) = keeping {
+            Work::Reset { keeps, systems: keep_systems }
         } else if let Some(package) = update {
             Work::Update(Update { package, retry, wipe_cache, security })
         } else if wipe_data {
@@ -260,6 +302,11 @@ pub enum Work {
     /// starts it tells: the phone stays in the recovery, and the same
     /// system starts next.
     SystemStopped,
+    /// Go on with a factory reset that keeps the users' files, cut off
+    /// before it was through: `keeps` of the owner's internal storage, and
+    /// with `systems` the second system. The user's screen lock opens their
+    /// files first, so the recovery waits for it on its pages.
+    Reset { keeps: Keeps, systems: bool },
     /// Start the system at once.
     Exit,
     /// Work the recovery does not do, as it was asked.
@@ -444,6 +491,22 @@ mod tests {
         let mut raw = [0u8; SIZE];
         written.lay_over(&mut raw).unwrap();
         assert_eq!(Bcb::parse(&raw).unwrap(), written, "as the system's first program writes it");
+    }
+
+    #[test]
+    fn a_reset_that_keeps_files_comes_back_until_it_is_through() {
+        for (keeps, systems) in [(Keeps::Storage, true), (Keeps::Backups, false)] {
+            let written = reset(keeps, systems);
+            assert!(written.asks_for_recovery());
+            let mut raw = [0u8; SIZE];
+            written.lay_over(&mut raw).unwrap();
+            let read = Bcb::parse(&raw).unwrap().request();
+            assert_eq!(read.work, Work::Reset { keeps, systems });
+            assert!(read.work.lasts() && read.unknown.is_empty());
+        }
+        assert_eq!(asked("boot-recovery", &["--reset_keeping=storage", "--wipe_data"]).work, Work::Reset { keeps: Keeps::Storage, systems: false });
+        assert_eq!(asked("boot-recovery", &["--reset_keeping=photos"]).work, Work::Unsupported("--reset_keeping=photos".into()));
+        assert_eq!(asked("boot-recovery", &["--keep_systems"]).work, Work::Menu, "alone, it shapes nothing");
     }
 
     #[test]

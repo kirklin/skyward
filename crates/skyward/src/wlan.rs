@@ -1,7 +1,9 @@
 //! The phone's WLAN inside the recovery, on a thread of its own: the driver
 //! brought up, the phone's own wpa_supplicant joining networks, and an
 //! address asked for over DHCP and kept. The screen is told how things
-//! stand each time that changes.
+//! stand each time that changes, and what a network was joined with once
+//! it is joined. The first network found to reach the internet is asked
+//! the time, which the system clock is set to.
 
 use anyhow::{bail, ensure, Context, Result};
 use skyward_config::{Firmware, Wlan as Config};
@@ -9,6 +11,8 @@ use skyward_net::dhcp::{self, Kept, Lease};
 use skyward_net::http::Servers;
 use skyward_net::iface;
 use skyward_net::reach::{self, Reach};
+use skyward_net::saved::{Saved, Secret};
+use skyward_net::sntp::{self, Sought, Time};
 use skyward_net::supplicant::{self, Bss, Control, Event as Told, Security};
 use skyward_net::wlan::{self, Joined, Link, Next, Power, Stage, Traffic, Wlan};
 use skyward_sys::worker::{self, Teller};
@@ -21,7 +25,7 @@ use std::process::{Child, Command as Process, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The first folder the firmware loader looks in that a recovery can
 /// write.
@@ -41,6 +45,9 @@ const WIFI: u32 = 1010;
 /// How long the driver may take to make its interface, the chip's firmware
 /// loading meanwhile.
 const INTERFACE_WAIT: Duration = Duration::from_secs(20);
+
+/// How often the interface is looked for, and asked to be taken up.
+const INTERFACE_POLL: Duration = Duration::from_millis(100);
 
 /// How long the supplicant may take to open its control socket.
 const SOCKET_WAIT: Duration = Duration::from_secs(10);
@@ -63,17 +70,24 @@ pub enum Command {
     On,
     Off,
     Scan,
-    Join { ssid: Vec<u8>, name: String, security: Security, password: String },
+    /// The networks every scan from here on asks for by name: those that
+    /// hide their names, which no scan finds otherwise.
+    Named(Vec<Vec<u8>>),
+    /// Join a network, one `hidden` from the scans as it was joined
+    /// before among them.
+    Join { ssid: Vec<u8>, name: String, security: Security, password: String, hidden: bool },
     Leave,
 }
 
 /// What comes to the thread: a command, how asking for an address went,
-/// how far the network joined reaches, or that the screen has let the
+/// how far the network joined reaches, the time the servers on the
+/// internet gave or why they gave none, or that the screen has let the
 /// thread go.
 enum Inbox {
     Command(Command),
     Address(u64, Result<Asked>),
     Reach(u64, Reach),
+    Time(Result<Time>),
     End,
 }
 
@@ -82,11 +96,29 @@ enum Asked {
     Kept(Kept),
 }
 
-/// What the thread tells the screen: how the WLAN stands, or how fast data
-/// went over it in the last second.
+/// What the thread tells the screen: how the WLAN stands, how fast data
+/// went over it in the last second, that the network asked for is joined,
+/// with what it was joined with, or that the system clock was set to the
+/// time a server gave.
 enum Report {
     Wlan(Wlan),
     Traffic(Traffic),
+    Joined(Saved),
+    Clock,
+}
+
+/// What the thread told since it was last asked.
+#[derive(Default)]
+pub struct Said {
+    /// How the WLAN stands now.
+    pub wlan: Option<Wlan>,
+    /// How fast data went over it in the last second.
+    pub traffic: Option<Traffic>,
+    /// The networks joined, in the order they were, each with what it was
+    /// joined with.
+    pub joined: Vec<Saved>,
+    /// Whether the system clock was set.
+    pub clock_set: bool,
 }
 
 pub struct Worker {
@@ -106,7 +138,19 @@ impl Worker {
         let (inbox, asked) = worker::telling().context("make the WLAN thread's inbox")?;
         let back = inbox.clone();
         let worker = worker::Worker::start("wlan", move |tell| {
-            let mut s = Station { cfg, modules, libraries, servers, state: Wlan::default(), running: None, back, tell };
+            let mut s = Station {
+                cfg,
+                modules,
+                libraries,
+                servers,
+                state: Wlan::default(),
+                running: None,
+                sought: Sought::default(),
+                named: Vec::new(),
+                trying: None,
+                back,
+                tell,
+            };
             s.run(&asked);
         })?;
         Ok(Worker { inbox, worker })
@@ -121,17 +165,18 @@ impl Worker {
         self.worker.fd()
     }
 
-    /// How the WLAN stands now, and how fast data went over it in the last
-    /// second, each if told since the last call.
-    pub fn told(&self) -> (Option<Wlan>, Option<Traffic>) {
-        let (mut wlan, mut traffic) = (None, None);
+    /// What the thread told since the last call.
+    pub fn told(&self) -> Said {
+        let mut said = Said::default();
         for report in self.worker.events() {
             match report {
-                Report::Wlan(w) => wlan = Some(w),
-                Report::Traffic(t) => traffic = Some(t),
+                Report::Wlan(w) => said.wlan = Some(w),
+                Report::Traffic(t) => said.traffic = Some(t),
+                Report::Joined(network) => said.joined.push(network),
+                Report::Clock => said.clock_set = true,
             }
         }
-        (wlan, traffic)
+        said
     }
 }
 
@@ -200,8 +245,16 @@ struct Station {
     servers: Servers,
     state: Wlan,
     running: Option<Running>,
-    /// What a thread asking for an address, or looking how far the
-    /// network reaches, answers to: the thread's own inbox.
+    /// Whether the system clock has been set from the network, which a
+    /// WLAN turned off and on again does not undo.
+    sought: Sought,
+    /// The networks each scan asks for by name.
+    named: Vec<Vec<u8>>,
+    /// What the network chosen is being joined with, until it is joined
+    /// and the screen is told so, or it refuses the password.
+    trying: Option<Saved>,
+    /// What a thread asking for an address, looking how far the network
+    /// reaches, or asking the time, answers to: the thread's own inbox.
     back: Teller<Inbox>,
     tell: Teller<Report>,
 }
@@ -224,6 +277,7 @@ impl Station {
                     Inbox::Command(c) => self.command(c),
                     Inbox::Address(n, answer) => self.addressed(n, answer),
                     Inbox::Reach(n, reach) => self.reached(n, reach),
+                    Inbox::Time(answer) => self.timed(answer),
                     Inbox::End => return self.off(),
                 }
             }
@@ -252,18 +306,32 @@ impl Station {
                 if let Some(r) = &self.running {
                     // A scan under way answers FAIL-BUSY, and its results
                     // come all the same.
-                    if let Err(e) = r.control.ask("SCAN") {
-                        self.lost(e);
+                    match r.control.ask(&supplicant::scan_command(&self.named)) {
+                        Ok(answer) if matches!(answer.trim_end(), "OK" | "FAIL-BUSY") => {}
+                        Ok(answer) => {
+                            let _ = skyward_sys::kmsg(&format!("wpa_supplicant did not scan: {}", answer.trim_end()));
+                        }
+                        Err(e) => self.lost(e),
                     }
                 }
             }
-            Command::Join { ssid, name, security, password } => {
+            Command::Named(named) => self.named = named,
+            Command::Join { ssid, name, security, password, hidden } => {
                 self.unaddress();
+                // One the last scan did not see may hide its name, as one
+                // added by hand may; one that hid it before still does,
+                // though a scan that asked for it by name has found it.
+                let seen = self.running.as_ref().is_some_and(|r| r.found.iter().any(|b| b.ssid == ssid));
+                let with = Saved { ssid: ssid.clone(), security, password: Secret(password), hidden: hidden || !seen };
                 let mut joined = Joined { ssid, name, security, stage: Stage::Joining };
-                if let Err(e) = self.join(&joined, &password) {
-                    let _ = skyward_sys::kmsg(&format!("joining {} failed: {e:#}", joined.name));
-                    joined.stage = Stage::Failed;
-                }
+                self.trying = match self.join(&with) {
+                    Ok(()) => Some(with),
+                    Err(e) => {
+                        let _ = skyward_sys::kmsg(&format!("joining {} failed: {e:#}", joined.name));
+                        joined.stage = Stage::Failed;
+                        None
+                    }
+                };
                 self.state.joined = Some(joined);
             }
             Command::Leave => {
@@ -273,6 +341,7 @@ impl Station {
                 {
                     self.lost(e);
                 }
+                self.trying = None;
                 self.state.joined = None;
             }
         }
@@ -340,6 +409,7 @@ impl Station {
         if let Err(e) = iface::set_up(&self.cfg.interface, false) {
             let _ = skyward_sys::kmsg(&format!("{e:#}"));
         }
+        self.trying = None;
         self.state = Wlan::default();
     }
 
@@ -350,14 +420,11 @@ impl Station {
         self.state.power = Power::Failed(format!("{e:#}"));
     }
 
-    fn join(&self, joined: &Joined, password: &str) -> Result<()> {
+    fn join(&self, with: &Saved) -> Result<()> {
         let r = self.running.as_ref().context("the WLAN is off")?;
         r.control.order("REMOVE_NETWORK all")?;
         let id: u32 = r.control.ask("ADD_NETWORK")?.trim().parse().context("wpa_supplicant numbered the network with no number")?;
-        // One the last scan did not see may hide its name, as one added by
-        // hand may.
-        let hidden = !r.found.iter().any(|b| b.ssid == joined.ssid);
-        for c in supplicant::network_commands(id, &joined.ssid, joined.security, password, hidden)? {
+        for c in supplicant::network_commands(id, &with.ssid, with.security, &with.password.0, with.hidden)? {
             r.control.order(&c)?;
         }
         r.control.order(&format!("SELECT_NETWORK {id}"))
@@ -404,9 +471,18 @@ impl Station {
         let Some(j) = &mut self.state.joined else { return };
         match j.on(told) {
             Next::Show => {}
-            Next::Address => self.ask_address(),
+            // The keys are agreed, so the password is the network's: the
+            // screen is told what joined it, once for each time it was
+            // asked for.
+            Next::Address => {
+                if let Some(with) = self.trying.take() {
+                    self.tell.tell(Report::Joined(with));
+                }
+                self.ask_address()
+            }
             Next::Unaddress => self.unaddress(),
             Next::Forget => {
+                self.trying = None;
                 if let Some(r) = &self.running
                     && let Err(e) = r.control.order("REMOVE_NETWORK all")
                 {
@@ -521,7 +597,56 @@ impl Station {
         }
         let Some(Joined { stage: Stage::Connected(link), .. }) = &mut self.state.joined else { return };
         let _ = skyward_sys::kmsg(&format!("the network on {} {reach}", self.cfg.interface));
+        let online = reach == Reach::Online;
         link.reach = Some(reach);
+        if online {
+            self.ask_time();
+        }
+    }
+
+    /// Whether the network joined was found to reach the internet.
+    fn online(&self) -> bool {
+        matches!(&self.state.joined, Some(Joined { stage: Stage::Connected(link), .. }) if link.reach == Some(Reach::Online))
+    }
+
+    /// The network joined reaches the internet: unless the system clock
+    /// was set from it already, or the servers are being asked, ask them
+    /// the time on a thread of its own, their names looked up in the
+    /// network's own DNS servers.
+    fn ask_time(&mut self) {
+        let Some(dns) = self.running.as_ref().and_then(|r| r.lease.as_ref()).map(|h| h.lease.dns.clone()) else { return };
+        if !self.sought.online() {
+            return;
+        }
+        let back = self.back.clone();
+        thread::spawn(move || back.tell(Inbox::Time(sntp::query(&dns))));
+    }
+
+    /// The servers gave the time, which the system clock is set to and
+    /// the screen told of, or gave none: they are asked again when a
+    /// network is next found to reach the internet, and at once where one
+    /// was while they were being asked. A time got is the time whatever
+    /// has become of the network since.
+    fn timed(&mut self, answer: Result<Time>) {
+        let set = answer.and_then(|time| {
+            let stood = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+            let now = time.now();
+            skyward_sys::clock::set(now)?;
+            Ok(format!("clock set to {} ms, as {} at stratum {} gave it; it stood at {} ms", now.as_millis(), time.server, time.stratum, stood.as_millis()))
+        });
+        match set {
+            Ok(done) => {
+                let _ = skyward_sys::kmsg(&done);
+                self.sought.set();
+                self.tell.tell(Report::Clock);
+            }
+            Err(e) => {
+                let _ = skyward_sys::kmsg(&format!("clock not set from the network: {e:#}"));
+                if self.sought.failed() && self.online() {
+                    self.ask_time();
+                }
+            }
+        }
     }
 
     /// Give the address back, and stop asking for one or keeping it.
@@ -635,13 +760,33 @@ fn bring_up(cfg: &Config, modules: &[PathBuf]) -> Result<()> {
         for w in &cfg.writes {
             fs::write(&w.path, &w.value).with_context(|| format!("write {} to {}", w.value, w.path))?;
         }
-        let until = Instant::now() + INTERFACE_WAIT;
-        while !net.exists() {
-            ensure!(Instant::now() < until, "the driver made no {} in {} seconds", cfg.interface, INTERFACE_WAIT.as_secs());
-            thread::sleep(Duration::from_millis(100));
+    }
+    let until = Instant::now() + INTERFACE_WAIT;
+    while !net.exists() {
+        ensure!(Instant::now() < until, "the driver made no {} in {} seconds", cfg.interface, INTERFACE_WAIT.as_secs());
+        thread::sleep(INTERFACE_POLL);
+    }
+    // The driver makes its interface before it will take it up: on a cold
+    // start it is still handing the chip its firmware, and the open answers
+    // busy until that ends, seconds after the interface appears. Waiting
+    // for the interface alone left the first try to fail, and the screen to
+    // say so until the WLAN was asked for a second time. The kernel, too,
+    // shows an interface among its files a moment before it knows it by
+    // name, and answers until then that there is none.
+    loop {
+        match iface::set_up(&cfg.interface, true) {
+            Ok(()) => return Ok(()),
+            Err(e) if !still_coming_up(&e) || Instant::now() >= until => return Err(e),
+            Err(_) => thread::sleep(INTERFACE_POLL),
         }
     }
-    iface::set_up(&cfg.interface, true)
+}
+
+/// Whether what was answered says the interface is there but not ready to
+/// be taken up yet: busy, from the driver, or no such device, from the
+/// kernel that is still putting it on its list.
+fn still_coming_up(e: &anyhow::Error) -> bool {
+    e.chain().filter_map(|c| c.downcast_ref::<std::io::Error>()).any(|io| matches!(io.raw_os_error(), Some(libc::EBUSY | libc::ENODEV)))
 }
 
 /// One bring-up at a time: the early one the preheat makes and the one the
@@ -761,4 +906,22 @@ fn end(child: &mut Child, control: Option<&Control>) {
     }
     let _ = child.kill();
     let _ = child.wait();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_interface_not_ready_yet_is_waited_for_and_any_other_failure_is_told() {
+        let answered = |code: i32| Err::<(), _>(std::io::Error::from_raw_os_error(code)).context("read how wlan0 stands").unwrap_err();
+        assert!(still_coming_up(&answered(libc::EBUSY)), "the driver is still handing the chip its firmware");
+        assert!(still_coming_up(&answered(libc::ENODEV)), "the kernel is still putting the interface on its list");
+        assert!(!still_coming_up(&answered(libc::EPERM)));
+    }
+
+    #[test]
+    fn an_interface_the_kernel_does_not_know_answers_as_one_to_wait_for() {
+        assert!(still_coming_up(&iface::set_up("nosuchif0", true).unwrap_err()));
+    }
 }

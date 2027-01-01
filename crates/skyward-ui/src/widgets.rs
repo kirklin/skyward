@@ -5,6 +5,8 @@ use crate::font::{Face, Fonts};
 use crate::geom::Rect;
 use crate::icons::{self, Icon};
 use crate::lang::Lang;
+use crate::line::{self, Line};
+use crate::select;
 use crate::sprite::Sprite;
 use crate::texts;
 use crate::theme::Theme;
@@ -831,12 +833,15 @@ pub fn big_title(t: &Theme, f: &Fonts, title: &str) -> Sprite {
 const SMALL_TITLE_SIDE: f32 = 60.0;
 
 /// The page title centred in the bar over a scrolled page, as ink that
-/// fades and sharpens in.
-pub fn small_title(t: &Theme, f: &Fonts, title: &str) -> Sprite {
+/// fades and sharpens in. The bar keeps as much clear on each side as its
+/// round `buttons` take at its right end.
+pub fn small_title(t: &Theme, f: &Fonts, title: &str, buttons: usize) -> Sprite {
     let m = &t.m;
     let pad = blur_room(t);
-    // A title that would reach the way back beside it is set smaller.
-    let px = Canvas::new(0, 0).fitting(&f.heading, title, m.account_title_px, m.w as f32 - m.dp(SMALL_TITLE_SIDE) * 2.0);
+    let side = m.dp(SMALL_TITLE_SIDE) + button_pitch(t) * buttons.saturating_sub(1) as f32;
+    // A title that would reach the way back or a button beside it is set
+    // smaller.
+    let px = Canvas::new(0, 0).fitting(&f.heading, title, m.account_title_px, m.w as f32 - side * 2.0);
     let w = Canvas::new(0, 0).text_width(&f.heading, title, px);
     let h = m.account_title_px * 1.5;
     let (x, y) = ((m.w as f32 - w) / 2.0 - pad, m.back_cy - h / 2.0 - pad);
@@ -987,16 +992,26 @@ fn chip(t: &Theme, (cx, cy, r): (f32, f32, f32)) -> (Canvas, i32, i32) {
     (c, x0, y0)
 }
 
+/// How far above a keyboard or a strip at the bottom of the screen a
+/// message over their page ends.
+const TOAST_OVER_DP: f32 = 16.0;
+
 /// A short message in a dark capsule above the bottom edge, on as many
-/// lines as it takes between the screen's margins.
-pub fn toast(c: &mut Canvas, t: &Theme, f: &Fonts, text: &str) {
+/// lines as it takes between the screen's margins. On a page that holds a
+/// keyboard or a strip at the bottom of the screen, whose top is at
+/// `over`, it stands above that.
+pub fn toast(c: &mut Canvas, t: &Theme, f: &Fonts, text: &str, over: Option<f32>) {
     let m = &t.m;
     let px = m.sub_px;
     let (side, line_h) = (m.dp(20.0), m.dp(44.0));
     let lines = wrap(c, &f.heading, text, px, m.w as f32 - m.margin * 2.0 - side * 2.0);
     let widest = lines.iter().map(|line| c.text_width(&f.heading, line, px)).fold(0.0, f32::max);
     let (w, h) = (widest + side * 2.0, line_h + m.sub_pitch * lines.len().saturating_sub(1) as f32);
-    let (x, y) = ((m.w as f32 - w) / 2.0, m.h as f32 - m.dp(120.0));
+    let y = match over {
+        Some(top) => top - m.dp(TOAST_OVER_DP) - h,
+        None => m.h as f32 - m.dp(120.0),
+    };
+    let x = (m.w as f32 - w) / 2.0;
     c.fill_round_rect(x, y, w, h, line_h / 2.0, Rgba::rgb(30, 30, 30).with_alpha(235));
     for (k, line) in lines.iter().enumerate() {
         c.text_center(&f.heading, line, m.w as f32 / 2.0, y + line_h / 2.0 + m.sub_pitch * k as f32, px, Rgba::rgb(255, 255, 255));
@@ -1046,6 +1061,94 @@ pub struct SearchField {
     /// The clear button, while there is text to clear.
     pub clear: Option<Rect>,
     pub caret: Caret,
+    pub text: TextBox,
+}
+
+/// Where a field's text stands on the page, for a finger to put the
+/// cursor between the two characters it is nearest to.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextBox {
+    /// The field, where a finger counts as on it.
+    pub rect: Rect,
+    /// Where the first character shown starts, and how wide the text may
+    /// run from there.
+    pub x: f32,
+    pub room: f32,
+    /// How far along the line the pen stands before each character the
+    /// field holds and after the last, as the field sets them.
+    stops: Vec<f32>,
+}
+
+impl TextBox {
+    /// The text of a field at `rect` holding `line` as it shows it, set in
+    /// `face` at `px` from page width `x` across `room`.
+    pub fn new(rect: Rect, x: f32, room: f32, face: &Face, line: &Line, px: f32) -> TextBox {
+        TextBox { rect, x, room, stops: face.stops(line, px) }
+    }
+
+    /// Whether the field was drawn holding a line as long as `line`.
+    pub fn holds(&self, line: &Line) -> bool {
+        self.stops.len() == line.count() + 1
+    }
+
+    /// The characters of `line` the field shows: from the first to one
+    /// past the last.
+    fn span(&self, line: &Line) -> (usize, usize) {
+        assert!(self.holds(line), "the field was drawn holding this line");
+        line::window(line.count(), line.caret(), line.first(), |from, to| self.stops[to] - self.stops[from] <= self.room)
+    }
+
+    /// How far across the page the field shows the place before character
+    /// `k` of `line`, which is among those it shows.
+    #[cfg(test)]
+    pub fn at(&self, line: &Line, k: usize) -> f32 {
+        let (from, to) = self.span(line);
+        assert!((from..=to).contains(&k), "character {k} shows in the field, which shows {from}..{to}");
+        self.x + self.stops[k] - self.stops[from]
+    }
+
+    /// Put the cursor of `line` between the characters shown nearest to
+    /// page width `x`, the field staying where it shows the line from.
+    pub fn put(&self, line: &mut Line, x: f32) {
+        let (from, to) = self.span(line);
+        let off = |k: usize| (self.x + self.stops[k] - self.stops[from] - x).abs();
+        let nearest = (from..=to).min_by(|&a, &b| off(a).total_cmp(&off(b))).expect("a field shows its line's start at least");
+        line.place(nearest, from);
+    }
+
+    /// Which way `line` has characters out of sight past the end of the
+    /// field a finger at page width `x` is beyond: true for those before
+    /// the first one shown, false for those after the last.
+    pub fn past(&self, line: &Line, x: f32) -> Option<bool> {
+        let (from, to) = self.span(line);
+        if x < self.x && from > 0 {
+            Some(true)
+        } else if x > self.x + self.room && to < line.count() {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
+    /// Move the cursor of `line` over the nearest character out of sight
+    /// that way, which the field then shows at that end.
+    pub fn creep(&self, line: &mut Line, back: bool) {
+        let (from, to) = self.span(line);
+        if back {
+            line.place(from - 1, from - 1);
+        } else {
+            line.place(to + 1, from);
+        }
+    }
+}
+
+/// What a field `room` wide shows of `line`, set in `face` at `px`: the
+/// characters, and how far after their start the cursor stands.
+pub fn field_text<'a>(face: &Face, line: &'a Line, px: f32, room: f32) -> (&'a str, f32) {
+    let stops = face.stops(line, px);
+    let (from, to) = line::window(line.count(), line.caret(), line.first(), |from, to| stops[to] - stops[from] <= room);
+    let shown = line.span(from, to);
+    (shown, face.stops(shown, px)[line.caret() - from])
 }
 
 /// A text field's cursor: the stretch of the field it stands in, drawn
@@ -1075,7 +1178,8 @@ const CANCEL_STROKE_DP: f32 = 1.8;
 pub fn search_layout(t: &Theme) -> (Rect, Rect) {
     let m = &t.m;
     let (top, d) = (m.dp(SEARCH_TOP_DP), m.search_h);
-    let cancel = Rect::new(m.w as f32 - m.dp(CANCEL_RIGHT_DP) - d, top, d, d);
+    let cancel_right = m.margin.max(m.dp(CANCEL_RIGHT_DP));
+    let cancel = Rect::new(m.w as f32 - cancel_right - d, top, d, d);
     (Rect::new(m.margin, top, cancel.x - m.dp(CANCEL_GAP_DP) - m.margin, d), cancel)
 }
 
@@ -1102,66 +1206,96 @@ pub fn back_held(c: &mut Canvas, t: &Theme) {
     arrow.draw(c, 0.0, 0.0, t.pal.text, BACK_HELD_ALPHA as f32 / 255.0);
 }
 
-/// What the round button at the right end of the bar shows.
+/// What a round button at the right end of the bar shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Glyph {
     /// A prompt and a cursor: a terminal.
     Terminal,
-    /// A tick: keep what was done.
-    Done,
+    /// Three dots, one under another: more that can be done here.
+    More,
+    /// Two ticks, one behind the other: tick every entry listed.
+    TickAll,
+    /// A drawing, as a key over the keyboard shows one.
+    Drawn(select::Icon),
 }
 
-/// The centre and radius of the round button at the right end of the bar,
-/// the `<` chip mirrored.
-pub fn button_disc(t: &Theme) -> (f32, f32, f32) {
+/// How far the round buttons at the right end of the bar stand apart, in
+/// whole pixels, so that the chip drawn for one serves the next.
+pub fn button_pitch(t: &Theme) -> f32 {
+    t.m.dp(50.0).round()
+}
+
+/// The centre and radius of the round button at `place` from the right end
+/// of the bar, the first there the `<` chip mirrored.
+pub fn button_disc(t: &Theme, place: usize) -> (f32, f32, f32) {
     let (cx, cy, r) = back_disc(t);
-    (t.m.w as f32 - cx, cy, r)
+    (t.m.w as f32 - cx - button_pitch(t) * place as f32, cy, r)
 }
 
-/// The area that answers a tap on that button, the `<` control's mirrored.
-pub fn button_rect(t: &Theme) -> Rect {
+/// The area that answers a tap on that button: the `<` control's mirrored
+/// for the first, and as wide as the buttons stand apart for the rest.
+pub fn button_rect(t: &Theme, place: usize) -> Rect {
     let b = back_rect(t);
-    Rect::new(t.m.w as f32 - b.x - b.w, b.y, b.w, b.h)
-}
-
-/// The chip behind that button, as the one behind `<`.
-pub fn button_chip(t: &Theme) -> (Canvas, i32, i32) {
-    chip(t, button_disc(t))
-}
-
-/// The button's glyph, in strokes as heavy as the `<`'s.
-pub fn button_glyph(c: &mut Canvas, t: &Theme, glyph: Glyph, color: Rgba) {
-    glyph_at(c, t, glyph, 0.0, 0.0, color);
-}
-
-/// The glyph moved by (`dx`, `dy`), its strokes spanning the same box about
-/// the disc's centre either way.
-fn glyph_at(c: &mut Canvas, t: &Theme, glyph: Glyph, dx: f32, dy: f32, color: Rgba) {
-    let m = &t.m;
-    let (cx, cy, _) = button_disc(t);
-    let (cx, cy, sw) = (cx + dx, cy + dy, m.back_stroke);
-    let at = |x: f32, y: f32| (cx + m.dp(x), cy + m.dp(y));
-    let mut stroke = |(x0, y0): (f32, f32), (x1, y1): (f32, f32)| c.line(x0, y0, x1, y1, sw, color);
-    match glyph {
-        Glyph::Terminal => {
-            stroke(at(-8.0, -6.0), at(-2.0, 0.0));
-            stroke(at(-2.0, 0.0), at(-8.0, 6.0));
-            stroke(at(1.0, 6.0), at(8.0, 6.0));
-        }
-        Glyph::Done => {
-            stroke(at(-8.0, 0.0), at(-2.5, 5.5));
-            stroke(at(-2.5, 5.5), at(8.0, -5.5));
-        }
+    let first = Rect::new(t.m.w as f32 - b.x - b.w, b.y, b.w, b.h);
+    match place {
+        0 => first,
+        _ => Rect::new(first.x - button_pitch(t) * place as f32, b.y, button_pitch(t), b.h),
     }
 }
 
-/// That button held down, as `<` is: its disc darkening what is behind it,
-/// and its glyph lighter on it, inked once where its strokes meet.
-pub fn button_held(c: &mut Canvas, t: &Theme, glyph: Glyph) {
-    let (cx, cy, r) = button_disc(t);
+/// The chip behind the first of those buttons, as the one behind `<`.
+pub fn button_chip(t: &Theme) -> (Canvas, i32, i32) {
+    chip(t, button_disc(t, 0))
+}
+
+/// The glyph of the button at `place`, in strokes as heavy as the `<`'s.
+pub fn button_glyph(c: &mut Canvas, t: &Theme, place: usize, glyph: Glyph, color: Rgba) {
+    glyph_at(c, t, place, glyph, 0.0, 0.0, color);
+}
+
+/// The radius of each dot of [`Glyph::More`] and how far apart their
+/// centres are, in dp.
+const MORE_DOT: f32 = 1.7;
+const MORE_PITCH: f32 = 6.5;
+
+/// How much larger than on a key over the keyboard a drawing is in the bar.
+const ICON_GROWN: f32 = 1.15;
+
+/// The glyph moved by (`dx`, `dy`), its ink spanning the same box about
+/// the disc's centre either way.
+fn glyph_at(c: &mut Canvas, t: &Theme, place: usize, glyph: Glyph, dx: f32, dy: f32, color: Rgba) {
+    let m = &t.m;
+    let (cx, cy, _) = button_disc(t, place);
+    let (cx, cy, sw) = (cx + dx, cy + dy, m.back_stroke);
+    // Each stroke from its first two numbers to its last two, in dp from
+    // the disc's centre.
+    let strokes: &[[f32; 4]] = match glyph {
+        Glyph::Terminal => &[[-8.0, -6.0, -2.0, 0.0], [-2.0, 0.0, -8.0, 6.0], [1.0, 6.0, 8.0, 6.0]],
+        Glyph::TickAll => &[[-9.5, 0.25, -5.0, 4.75], [-5.0, 4.75, 3.5, -4.75], [0.5, 4.25, 1.0, 4.75], [1.0, 4.75, 9.5, -4.75]],
+        Glyph::More => {
+            for dy in [-MORE_PITCH, 0.0, MORE_PITCH] {
+                c.fill_circle(cx, cy + m.dp(dy), m.dp(MORE_DOT), color);
+            }
+            &[]
+        }
+        Glyph::Drawn(icon) => {
+            select::draw_icon_at(c, t, icon, (cx, cy), ICON_GROWN, sw, color);
+            &[]
+        }
+    };
+    for &[x0, y0, x1, y1] in strokes {
+        c.line(cx + m.dp(x0), cy + m.dp(y0), cx + m.dp(x1), cy + m.dp(y1), sw, color);
+    }
+}
+
+/// The button at `place` held down, as `<` is: its disc darkening what is
+/// behind it, and its glyph lighter on it, inked once where its strokes
+/// meet.
+pub fn button_held(c: &mut Canvas, t: &Theme, place: usize, glyph: Glyph) {
+    let (cx, cy, r) = button_disc(t, place);
     c.fill_circle(cx, cy, r, t.pal.button_press);
     let side = (r * 2.0).ceil() as u32 + 2;
-    let art = Sprite::capture(cx - r - 1.0, cy - r - 1.0, side, side, |c, dx, dy| glyph_at(c, t, glyph, dx, dy, Rgba::rgb(0, 0, 0)));
+    let art = Sprite::capture(cx - r - 1.0, cy - r - 1.0, side, side, |c, dx, dy| glyph_at(c, t, place, glyph, dx, dy, Rgba::rgb(0, 0, 0)));
     art.draw(c, 0.0, 0.0, t.pal.text, BACK_HELD_ALPHA as f32 / 255.0);
 }
 
@@ -1179,6 +1313,12 @@ pub fn cancel_held(c: &mut Canvas, t: &Theme, r: Rect) {
 /// icon with it.
 pub fn search_bar_held(c: &mut Canvas, t: &Theme, r: Rect) {
     c.fill_round_rect(r.x, r.y, r.w, r.h, r.h / 2.0, t.pal.button_press);
+}
+
+/// The home page's search bar in `r` while the search it opens is shown
+/// beside the list: tinted as the row of the page shown is.
+pub fn search_bar_active(c: &mut Canvas, t: &Theme, r: Rect) {
+    c.fill_round_rect(r.x, r.y, r.w, r.h, r.h / 2.0, active_tint(t));
 }
 
 fn draw_disc(c: &mut Canvas, r: Rect, color: Rgba) {
@@ -1209,23 +1349,23 @@ pub fn cancel_art(t: &Theme) -> (Sprite, Sprite) {
 /// The search field with nothing typed in it, filling `r`: the home page's
 /// bar as it moves to where the search page has its field.
 pub fn search_capsule(c: &mut Canvas, t: &Theme, f: &Fonts, r: Rect, placeholder: &str) {
-    draw_search_field(c, t, f, r.x, r.w, r.y + r.h / 2.0, "", placeholder, false);
+    draw_search_field(c, t, f, r.x, r.w, r.y + r.h / 2.0, &Line::default(), placeholder, false);
 }
 
 /// The search bar opened for typing, from `x` across `w` and centred on
 /// `cy`: the text typed so far, or the placeholder, a button that clears
 /// the text, and the cursor where the typing goes.
 #[allow(clippy::too_many_arguments)]
-pub fn search_field(c: &mut Canvas, t: &Theme, f: &Fonts, x: f32, w: f32, cy: f32, text: &str, placeholder: &str) -> SearchField {
-    let (field, clear, at) = draw_search_field(c, t, f, x, w, cy, text, placeholder, false);
+pub fn search_field(c: &mut Canvas, t: &Theme, f: &Fonts, x: f32, w: f32, cy: f32, text: &Line, placeholder: &str) -> SearchField {
+    let (field, clear, at, text_box) = draw_search_field(c, t, f, x, w, cy, text, placeholder, false);
     let caret = caret_over(at, |art, dx, dy| {
         draw_search_field(art, t, f, x - dx, w, cy - dy, text, placeholder, true);
     });
-    SearchField { field, clear, caret }
+    SearchField { field, clear, caret, text: text_box }
 }
 
 /// Draw the search field, with its cursor if `caret`; returns where the
-/// field, its clear button and the cursor are.
+/// field, its clear button, the cursor and the text are.
 #[allow(clippy::too_many_arguments)]
 fn draw_search_field(
     c: &mut Canvas,
@@ -1234,10 +1374,10 @@ fn draw_search_field(
     x: f32,
     w: f32,
     cy: f32,
-    text: &str,
+    text: &Line,
     placeholder: &str,
     caret: bool,
-) -> (Rect, Option<Rect>, Rect) {
+) -> (Rect, Option<Rect>, Rect, TextBox) {
     let m = &t.m;
     let h = m.search_h;
     let y = cy - h / 2.0;
@@ -1251,15 +1391,10 @@ fn draw_search_field(
     let clear_d = m.dp(18.0);
     let room = w - m.search_text_inset - clear_d - m.dp(24.0);
     let px = m.row_title_px;
-    // A long query shows its end, where the typing is.
-    let mut shown = text;
-    while c.text_width(&f.heading, shown, px) > room {
-        let mut chars = shown.chars();
-        chars.next();
-        shown = chars.as_str();
-    }
+    // A long query shows the stretch its cursor stands in.
+    let (shown, to_cursor) = field_text(&f.heading, text, px, room);
     // The text goes over the cursor, as the stock field draws them.
-    let at = cursor(t, f, tx + c.text_width(&f.heading, shown, px), cy, px);
+    let at = cursor(t, f, tx + to_cursor, cy, px);
     if caret {
         c.fill_round_rect(at.x, at.y, at.w, at.h, m.dp(CARET_RADIUS_DP), t.pal.accent);
     }
@@ -1276,7 +1411,8 @@ fn draw_search_field(
         c.line(ccx - s, cy + s, ccx + s, cy - s, m.dp(1.6), t.pal.search);
         Rect::new(ccx - h / 2.0, y, h, h)
     });
-    (Rect::new(x, y, w, h), clear, at)
+    let field = Rect::new(x, y, w, h);
+    (field, clear, at, TextBox::new(field, tx, room, &f.heading, text, px))
 }
 
 /// Where a cursor stands, with its left edge on `x`, in text of `px`
@@ -1359,21 +1495,44 @@ pub fn paragraph(c: &mut Canvas, t: &Theme, f: &Fonts, y: f32, text: &str) -> f3
     top
 }
 
+/// How a button of the bar held at the bottom of the screen looks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DockButton {
+    /// Grey, its words in the page's ink.
+    Plain,
+    /// In the accent colour: what the bar is there to do.
+    Accent,
+    /// Grey, its words in the colour of what cannot be undone.
+    Danger,
+    /// Grey, its words faint: there is nothing for it to act on yet.
+    Faint,
+}
+
 /// A bar held at the bottom of the screen on the page colour `bg`, with
-/// buttons side by side, the last in the accent colour, and room under
-/// them for the gesture area. Returns the bar and where each button is on
-/// it.
-pub fn dock_bar(t: &Theme, f: &Fonts, bg: Rgba, labels: &[&str]) -> (Canvas, Vec<Rect>) {
+/// `buttons` side by side, each as it is said to look, and room under
+/// them for the gesture area; a `caption` is a line centred over them.
+/// Returns the bar and where each button is on it.
+pub fn dock_bar(t: &Theme, f: &Fonts, bg: Rgba, caption: Option<&str>, buttons: &[(&str, DockButton)]) -> (Canvas, Vec<Rect>) {
     let m = &t.m;
-    let (h, pad, gap) = (m.dp(48.0), m.dp(12.0), m.dp(12.0));
-    let mut c = Canvas::new(m.w, (pad + h + m.dp(KEYBOARD_BOTTOM_DP)).ceil() as u32);
+    let (h, mut pad, gap) = (m.dp(48.0), m.dp(12.0), m.dp(12.0));
+    let line = if caption.is_some() { m.sub_pitch + m.dp(4.0) } else { 0.0 };
+    let mut c = Canvas::new(m.w, (pad + line + h + m.dp(KEYBOARD_BOTTOM_DP)).ceil() as u32);
     c.clear(bg);
-    let n = labels.len() as f32;
+    if let Some(caption) = caption {
+        c.text_center_in(&f.value, caption, m.w as f32 / 2.0, pad + m.sub_pitch / 2.0, m.sub_px, t.pal.value, m.w as f32 - m.margin * 2.0);
+        pad += line;
+    }
+    let n = buttons.len() as f32;
     let w = (m.w as f32 - m.margin * 2.0 - gap * (n - 1.0)) / n;
     let mut rects = Vec::new();
-    for (k, label) in labels.iter().enumerate() {
+    for (k, (label, look)) in buttons.iter().enumerate() {
         let x = m.margin + k as f32 * (w + gap);
-        let (fill, ink) = if k + 1 == labels.len() { (t.pal.accent, Rgba::rgb(255, 255, 255)) } else { (t.pal.search, t.pal.text) };
+        let (fill, ink) = match look {
+            DockButton::Plain => (t.pal.search, t.pal.text),
+            DockButton::Accent => (t.pal.accent, Rgba::rgb(255, 255, 255)),
+            DockButton::Danger => (t.pal.search, t.pal.danger),
+            DockButton::Faint => (t.pal.search, t.pal.placeholder),
+        };
         c.fill_round_rect(x, pad, w, h, h / 2.0, fill);
         c.text_center_in(&f.heading, label, x + w / 2.0, pad + h / 2.0, m.row_title_px, ink, w - h / 2.0);
         rects.push(Rect::new(x, pad, w, h));
@@ -1381,44 +1540,49 @@ pub fn dock_bar(t: &Theme, f: &Fonts, bg: Rgba, labels: &[&str]) -> (Canvas, Vec
     (c, rects)
 }
 
-/// A card holding text being typed, with the cursor after it; text too long
-/// for the card shows its end, where the cursor is. Returns where the card
-/// ends, and the cursor.
-pub fn text_field(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, text: &str) -> (f32, Caret) {
-    let at = draw_text_field(c, t, f, t.m.margin, top, text, false);
+/// A text field's card and what it holds, drawn.
+pub struct TextField {
+    /// Where the card ends.
+    pub bottom: f32,
+    pub caret: Caret,
+    pub text: TextBox,
+}
+
+/// A card holding text being typed, with the cursor where it stands in
+/// the text, each character a dot if `hidden`; text too long for the card
+/// shows the stretch the cursor stands in.
+pub fn text_field(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, text: &Line, hidden: bool) -> TextField {
+    let seen = if hidden { text.masked() } else { text.clone() };
+    let (at, text) = draw_text_field(c, t, f, t.m.margin, top, &seen, false);
     let caret = caret_over(at, |art, dx, dy| {
-        draw_text_field(art, t, f, t.m.margin - dx, top - dy, text, true);
+        draw_text_field(art, t, f, t.m.margin - dx, top - dy, &seen, true);
     });
-    (top + t.m.dp(56.0), caret)
+    TextField { bottom: top + t.m.dp(56.0), caret, text }
 }
 
 /// Draw the text field's card from `x0`, `top`, with its cursor if
-/// `caret`; returns where the cursor is.
-fn draw_text_field(c: &mut Canvas, t: &Theme, f: &Fonts, x0: f32, top: f32, text: &str, caret: bool) -> Rect {
+/// `caret`; returns where the cursor and the text are.
+fn draw_text_field(c: &mut Canvas, t: &Theme, f: &Fonts, x0: f32, top: f32, text: &Line, caret: bool) -> (Rect, TextBox) {
     let m = &t.m;
     let (w, h) = (m.w as f32 - m.margin * 2.0, m.dp(56.0));
     c.fill_round_rect(x0, top, w, h, m.card_radius, t.pal.card);
     let (x, room) = (x0 + m.inner, w - m.inner * 2.0 - m.dp(4.0));
     let px = m.row_title_px;
-    let mut shown = text;
-    while c.text_width(&f.heading, shown, px) > room {
-        let mut rest = shown.chars();
-        rest.next();
-        shown = rest.as_str();
-    }
-    let at = cursor(t, f, x + c.text_width(&f.heading, shown, px), top + h / 2.0, px);
+    let (shown, to_cursor) = field_text(&f.heading, text, px, room);
+    let at = cursor(t, f, x + to_cursor, top + h / 2.0, px);
     if caret {
         c.fill_round_rect(at.x, at.y, at.w, at.h, m.dp(CARET_RADIUS_DP), t.pal.accent);
     }
     c.text_vc(&f.heading, shown, x, top + h / 2.0, px, t.pal.text, None);
-    at
+    (at, TextBox::new(Rect::new(x0, top, w, h), x, room, &f.heading, text, px))
 }
 
-/// A full-width button in the accent colour, for a page's one action that
-/// destroys nothing. Returns its rect.
+/// A full-width button in the accent colour (capped at 420 dp and centred on
+/// wide screens), for a page's one action that destroys nothing. Returns its rect.
 pub fn button(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, label: &str) -> Rect {
     let m = &t.m;
-    let (x, w, h) = (m.margin, m.w as f32 - m.margin * 2.0, m.dp(48.0));
+    let w = (m.w as f32 - m.margin * 2.0).min(m.dp(420.0));
+    let (x, h) = ((m.w as f32 - w) / 2.0, m.dp(48.0));
     c.fill_round_rect(x, top, w, h, h / 2.0, t.pal.accent);
     c.text_center_in(&f.heading, label, x + w / 2.0, top + h / 2.0, m.row_title_px, Rgba::rgb(255, 255, 255), w - h / 2.0);
     Rect::new(x, top, w, h)
@@ -1434,6 +1598,10 @@ pub enum Trail<'a> {
     Switch(bool),
     Badge(&'a str),
     Check(bool),
+    /// A value in grey, then the check of a choice; its room left empty on
+    /// a row that is not there to choose, whose value stays in line with
+    /// the others.
+    CheckValue(&'a str, Option<bool>),
     /// A WLAN network's padlock, where joining it takes a password, and the
     /// round button that opens its details.
     Network { locked: bool },
@@ -1530,15 +1698,25 @@ fn title_pitch(t: &Theme) -> f32 {
     t.m.row_title_px * t.m.sub_pitch / t.m.sub_px
 }
 
-/// A title, caption or value on the lines it takes in `max_w`. One with a
-/// word wider than that, as a file's name is, stays on one line, which
-/// ends where its room does.
+/// A caption or value on the lines it takes in `max_w`. One with a word
+/// wider than that stays on one line, which ends where its room does.
 fn fitted(c: &Canvas, face: &Face, text: &str, px: f32, max_w: f32) -> Vec<String> {
     let fits = |text: &str| c.text_width(face, text, px) <= max_w;
     if fits(text) || !text.split(|ch: char| !in_word(ch)).all(fits) {
         return vec![text.to_string()];
     }
     wrap(c, face, text, px, max_w)
+}
+
+/// A row's title on the lines it takes in `max_w`. One with a word wider
+/// than that is a name, and set as the file manager sets a file's, so that
+/// two that start alike are told apart by how they end.
+fn titled(c: &Canvas, face: &Face, text: &str, px: f32, max_w: f32) -> Vec<String> {
+    if text.split(|ch: char| !in_word(ch)).all(|word| c.text_width(face, word, px) <= max_w) {
+        fitted(c, face, text, px, max_w)
+    } else {
+        crate::files::name_lines(face, px, text, max_w)
+    }
 }
 
 fn layout(c: &Canvas, t: &Theme, f: &Fonts, r: &Row) -> Layout {
@@ -1558,6 +1736,7 @@ fn layout(c: &Canvas, t: &Theme, f: &Fonts, r: &Row) -> Layout {
         Trail::Switch(_) => m.inner + m.switch_w + m.value_gap,
         Trail::Badge(_) => m.inner + m.badge_w + m.value_gap,
         Trail::Check(_) => m.inner + m.dp(24.0) + m.value_gap,
+        Trail::CheckValue(..) => m.inner + m.dp(24.0) + m.value_gap * 2.0,
         Trail::Network { locked } => {
             m.inner + m.dp(ROUND_D) + m.value_gap + if locked { m.dp(LOCK_GAP + LOCK_W) } else { 0.0 }
         }
@@ -1573,7 +1752,7 @@ fn layout(c: &Canvas, t: &Theme, f: &Fonts, r: &Row) -> Layout {
     // the rest, and no less than half the row, on as many lines as it
     // takes there.
     let (value_lines, value_w, value_max) = match r.trail {
-        Trail::Value(s) | Trail::Text(s) | Trail::Choice(s) => {
+        Trail::Value(s) | Trail::Text(s) | Trail::Choice(s) | Trail::CheckValue(s, _) => {
             let room = card_w - text_x - end;
             let narrowest = if one_line {
                 title_w
@@ -1593,7 +1772,7 @@ fn layout(c: &Canvas, t: &Theme, f: &Fonts, r: &Row) -> Layout {
         _ => (Vec::new(), 0.0, None),
     };
     let text_max = card_w - text_x - (end + value_w);
-    let title_lines = if one_line { vec![r.title.to_string()] } else { fitted(c, &f.heading, r.title, m.row_title_px, text_max) };
+    let title_lines = if one_line { vec![r.title.to_string()] } else { titled(c, &f.heading, r.title, m.row_title_px, text_max) };
     let sub_lines = r.sub.map(|s| wrap(c, &f.body, s, m.sub_px, text_max)).unwrap_or_default();
     let mut lay = Layout { text_x, text_max, title_lines, value_lines, value_w, value_max, sub_lines, h: 0.0 };
     lay.h = if lay.title_lines.len() == 1 && lay.sub_lines.is_empty() {
@@ -1682,6 +1861,12 @@ fn draw_row(c: &mut Canvas, t: &Theme, f: &Fonts, r: &Row, lay: &Layout, top: f3
             c.text_center(&f.badge, s, bx + bw / 2.0, cy, m.badge_px, t.pal.accent);
         }
         Trail::Check(on) => check_circle(c, t, right - m.inner - m.dp(12.0), cy, on),
+        Trail::CheckValue(_, check) => {
+            if let Some(on) = check {
+                check_circle(c, t, right - m.inner - m.dp(12.0), cy, on);
+            }
+            lay.draw_value(c, t, f, right - m.inner - m.dp(24.0) - m.value_gap, cy, tone.value);
+        }
         Trail::Network { locked } => {
             let round = round_button(t, Rect::new(card_x, top, right - card_x, lay.h));
             let (rcx, rcy, rr) = (round.x + round.w / 2.0, round.y + round.h / 2.0, round.w / 2.0);
@@ -1752,10 +1937,91 @@ const CHOICES_SHADOW: f32 = 10.7;
 #[allow(clippy::too_many_arguments)]
 pub fn choices(c: &mut Canvas, t: &Theme, f: &Fonts, row: Rect, names: &[&str], chosen: Option<usize>, held: Option<usize>) -> Vec<Rect> {
     let m = &t.m;
-    let (w, item, pad, r) = (m.dp(CHOICES_W), m.dp(CHOICE_H), m.dp(CHOICES_PAD), m.dp(CHOICES_RADIUS));
-    let (x, y) = (row.x + row.w - m.dp(CHOICES_RIGHT) - w, row.y + m.dp(CHOICES_DROP));
-    let h = pad * 2.0 + item * names.len() as f32;
-    let rects: Vec<Rect> = (0..names.len()).map(|i| Rect::new(x, y + pad + item * i as f32, w, item)).collect();
+    let w = m.dp(CHOICES_W);
+    // A list too long to open there opens as much higher as it takes.
+    let lowest = m.h as f32 - m.margin - choices_height(t, names.len());
+    let (x, y) = (row.x + row.w - m.dp(CHOICES_RIGHT) - w, (row.y + m.dp(CHOICES_DROP)).min(lowest));
+    let choices: Vec<Choice> = names.iter().enumerate().map(|(i, name)| if chosen == Some(i) { Choice::new(name).mark(Mark::Tick) } else { Choice::new(name) }).collect();
+    choice_card(c, t, f, Rect::new(x, y, w, choices_height(t, names.len())), &choices, held)
+}
+
+// A list open under a round button of the bar, in dp: how far under the
+// button's disc it opens, and the narrowest it is.
+const MENU_DROP: f32 = 6.0;
+const MENU_MIN_W: f32 = 168.0;
+/// Room beside its words for a choice's mark.
+const MARK_ROOM: f32 = 32.0;
+
+/// A choice of a list open over a page.
+#[derive(Clone, Copy)]
+pub struct Choice<'a> {
+    name: &'a str,
+    mark: Option<Mark>,
+    /// A hairline parts it from the choices before it, which are of
+    /// another kind.
+    apart: bool,
+}
+
+/// What says that a choice is the one taken, at the end of its row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    Tick,
+    /// An arrow the way what it orders goes: up from the first, or down
+    /// from the last.
+    Up,
+    Down,
+}
+
+impl<'a> Choice<'a> {
+    pub fn new(name: &'a str) -> Choice<'a> {
+        Choice { name, mark: None, apart: false }
+    }
+    pub fn mark(mut self, mark: Mark) -> Self {
+        self.mark = Some(mark);
+        self
+    }
+    pub fn apart(mut self) -> Self {
+        self.apart = true;
+        self
+    }
+}
+
+/// A list of what can be done, open under the bar's round button at
+/// `place` as the stock one opens from a bar's button: a card as wide as
+/// its longest words take, and a mark beside them where one of its choices
+/// has one, its right edge at the page's margin, the choice
+/// `held` darkened while a finger holds it. Returns the card and its shadow
+/// on a canvas see-through round them, where that canvas's top-left corner
+/// goes on screen, and each choice's rect there.
+pub fn button_menu(t: &Theme, f: &Fonts, place: usize, choices: &[Choice], held: Option<usize>) -> (Canvas, (i32, i32), Vec<Rect>) {
+    let m = &t.m;
+    let (_, cy, r) = button_disc(t, place);
+    let measure = Canvas::new(0, 0);
+    let widest = choices.iter().map(|choice| measure.text_width(&f.heading, choice.name, m.dp(CHOICE_PX))).fold(0.0, f32::max);
+    let mark = if choices.iter().any(|choice| choice.mark.is_some()) { m.dp(MARK_ROOM) } else { 0.0 };
+    let w = (widest + mark + m.dp(CHOICE_TEXT_X) * 2.0).max(m.dp(MENU_MIN_W)).min(m.w as f32 - m.margin * 2.0).ceil();
+    let h = choices_height(t, choices.len()).round();
+    let (x, y) = ((m.w as f32 - m.margin - w).round(), (cy + r + m.dp(MENU_DROP)).round());
+    let reach = (m.dp(CHOICES_SHADOW) * crate::canvas::SHADOW_REACH).ceil();
+    let mut c = Canvas::new((w + reach * 2.0) as u32, (h + reach * 2.0) as u32);
+    let rects = choice_card(&mut c, t, f, Rect::new(reach, reach, w, h), choices, held);
+    let (x0, y0) = (x - reach, y - reach);
+    (c, (x0 as i32, y0 as i32), rects.into_iter().map(|at| Rect::new(at.x + x0, at.y + y0, at.w, at.h)).collect())
+}
+
+/// How tall a list of `n` choices is.
+fn choices_height(t: &Theme, n: usize) -> f32 {
+    t.m.dp(CHOICES_PAD) * 2.0 + t.m.dp(CHOICE_H) * n as f32
+}
+
+/// The card of a list of choices in `at`, lifted off what is under it by
+/// its shadow: its choices one under another, one with a mark in the
+/// accent, the one `held` darkened, and words too long for the card cut
+/// short. Returns each choice's rect.
+fn choice_card(c: &mut Canvas, t: &Theme, f: &Fonts, at: Rect, choices: &[Choice], held: Option<usize>) -> Vec<Rect> {
+    let m = &t.m;
+    let (Rect { x, y, w, h }, item, pad, r) = (at, m.dp(CHOICE_H), m.dp(CHOICES_PAD), m.dp(CHOICES_RADIUS));
+    let rects: Vec<Rect> = (0..choices.len()).map(|i| Rect::new(x, y + pad + item * i as f32, w, item)).collect();
     c.shadow_round_rect(x, y, w, h, r, m.dp(CHOICES_SHADOW), t.pal.shadow);
     let (popup, darker) = (t.pal.popup, over(t.pal.row_press, t.pal.popup));
     let held = held.map(|i| rects[i]);
@@ -1763,12 +2029,18 @@ pub fn choices(c: &mut Canvas, t: &Theme, f: &Fonts, row: Rect, names: &[&str], 
         Some(b) if fy >= b.y && fy < b.y + b.h => darker,
         _ => popup,
     });
-    for (i, (name, at)) in names.iter().zip(&rects).enumerate() {
+    for (choice, at) in choices.iter().zip(&rects) {
         let cy = at.y + at.h / 2.0;
-        let ink = if chosen == Some(i) { t.pal.accent } else { t.pal.text };
-        c.text_vc(&f.heading, name, x + m.dp(CHOICE_TEXT_X), cy, m.dp(CHOICE_PX), ink, None);
-        if chosen == Some(i) {
-            tick(c, t, x + w - m.dp(TICK_RIGHT), cy, t.pal.accent);
+        let ink = if choice.mark.is_some() { t.pal.accent } else { t.pal.text };
+        if choice.apart {
+            c.fill_rect(x + m.dp(CHOICE_TEXT_X), at.y, w - m.dp(CHOICE_TEXT_X) * 2.0, m.dp(0.67).round().max(1.0), darker);
+        }
+        c.text_vc(&f.heading, choice.name, x + m.dp(CHOICE_TEXT_X), cy, m.dp(CHOICE_PX), ink, Some(w - m.dp(CHOICE_TEXT_X) * 2.0));
+        let mx = x + w - m.dp(TICK_RIGHT);
+        match choice.mark {
+            Some(Mark::Tick) => tick(c, t, mx, cy, t.pal.accent),
+            Some(way) => order_arrow(c, t, mx, cy, way == Mark::Up, t.pal.accent),
+            None => {}
         }
     }
     rects
@@ -1782,6 +2054,18 @@ fn tick(c: &mut Canvas, t: &Theme, cx: f32, cy: f32, color: Rgba) {
     let sw = m.dp(TICK_STROKE);
     c.line(a.0, a.1, b.0, b.1, sw, color);
     c.line(b.0, b.1, z.0, z.1, sw, color);
+}
+
+/// The arrow beside the order chosen, up or down, its ink centred on
+/// (`cx`, `cy`).
+fn order_arrow(c: &mut Canvas, t: &Theme, cx: f32, cy: f32, up: bool, color: Rgba) {
+    let m = &t.m;
+    let way = if up { -1.0 } else { 1.0 };
+    let (sw, tip, tail) = (m.dp(TICK_STROKE), cy + m.dp(5.6) * way, cy - m.dp(5.6) * way);
+    c.line(cx, tail, cx, tip, sw, color);
+    for side in [-1.0, 1.0] {
+        c.line(cx, tip, cx + m.dp(4.2) * side, tip - m.dp(4.4) * way, sw, color);
+    }
 }
 
 /// The round button at the end of a WLAN network's row `row`, which opens
@@ -1812,13 +2096,33 @@ const ROUND_MARK_W: f32 = 4.0;
 const ROUND_MARK_H: f32 = 7.5;
 const ROUND_MARK_STROKE: f32 = 1.7;
 
+/// The tint laid over what the list of pages marks as shown beside it.
+fn active_tint(t: &Theme) -> Rgba {
+    t.pal.accent.with_alpha(if t.dark { 52 } else { 28 })
+}
+
+fn draw_active_pill(c: &mut Canvas, t: &Theme, card_x: f32, row_y: f32, card_w: f32, row_h: f32) {
+    let m = &t.m;
+    let r = (m.card_radius - m.dp(4.0)).max(0.0);
+    c.fill_round_rect(card_x + m.dp(4.0), row_y + m.dp(3.0), card_w - m.dp(8.0), row_h - m.dp(6.0), r, active_tint(t));
+}
+
 /// A flat settings card holding `rows`.
 pub fn list(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, rows: &[Row]) -> Block {
     list_toned(c, t, f, top, rows, &Tone::page(t))
 }
 
+/// [`list`] with `active` row highlighted for split-pane navigation sidebars.
+pub fn list_active(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, rows: &[Row], active: Option<usize>) -> Block {
+    list_toned_active(c, t, f, top, rows, &Tone::page(t), active)
+}
+
 /// [`list`] in the given colours.
 pub fn list_toned(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, rows: &[Row], tone: &Tone) -> Block {
+    list_toned_active(c, t, f, top, rows, tone, None)
+}
+
+fn list_toned_active(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, rows: &[Row], tone: &Tone, active: Option<usize>) -> Block {
     let m = &t.m;
     let lays: Vec<Layout> = rows.iter().map(|r| layout(c, t, f, r)).collect();
     let h: f32 = lays.iter().map(|l| l.h).sum();
@@ -1826,8 +2130,15 @@ pub fn list_toned(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, rows: &[Row], 
     c.fill_round_rect(m.margin, top, w, h, m.card_radius, tone.card);
     let mut y = top;
     let mut rects = Vec::new();
-    for (r, l) in rows.iter().zip(&lays) {
-        draw_row(c, t, f, r, l, y, tone);
+    for (idx, (r, l)) in rows.iter().zip(&lays).enumerate() {
+        let mut row = *r;
+        if active == Some(idx) {
+            draw_active_pill(c, t, m.margin, y, w, l.h);
+            if row.tint.is_none() {
+                row.tint = Some(t.pal.accent);
+            }
+        }
+        draw_row(c, t, f, &row, l, y, tone);
         rects.push(Rect::new(m.margin, y, w, l.h));
         y += l.h;
     }
@@ -1837,11 +2148,22 @@ pub fn list_toned(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, rows: &[Row], 
 /// Account-style card: avatar, name and detail, then optional rows. The
 /// first rect returned covers the name row.
 pub fn device_card(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, title: &str, sub: &str, rows: &[Row]) -> Block {
+    device_card_active(c, t, f, top, title, sub, rows, None)
+}
+
+/// [`device_card`] with `active` row highlighted (0 = device header row).
+#[allow(clippy::too_many_arguments)]
+pub fn device_card_active(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, title: &str, sub: &str, rows: &[Row], active: Option<usize>) -> Block {
     let m = &t.m;
     let lays: Vec<Layout> = rows.iter().map(|r| layout(c, t, f, r)).collect();
     let h = m.account_row_h + lays.iter().map(|l| l.h).sum::<f32>();
     let (card_x, right) = (m.margin, m.w as f32 - m.margin);
-    c.fill_round_rect(card_x, top, right - card_x, h, m.card_radius, t.pal.card);
+    let card_w = right - card_x;
+    c.fill_round_rect(card_x, top, card_w, h, m.card_radius, t.pal.card);
+
+    if active == Some(0) {
+        draw_active_pill(c, t, card_x, top, card_w, m.account_row_h);
+    }
 
     let cy = top + m.account_row_h / 2.0;
     let av = m.avatar;
@@ -1854,16 +2176,24 @@ pub fn device_card(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, title: &str, 
     let (st, sb) = f.body.ink(m.sub_px);
     let block = (tb - tt) + m.sub_gap + (sb - st);
     let ink_top = cy - block / 2.0;
-    c.text_top(&f.heading, title, tx, ink_top, m.account_title_px, t.pal.text, None);
+    let header_ink = if active == Some(0) { t.pal.accent } else { t.pal.text };
+    c.text_top(&f.heading, title, tx, ink_top, m.account_title_px, header_ink, None);
     c.text_top(&f.body, sub, tx, ink_top + (tb - tt) + m.sub_gap, m.sub_px, t.pal.subtitle, None);
     chevron(c, t, right - m.chevron_inset, cy, t.pal.chevron);
 
     let tone = Tone::page(t);
-    let mut rects = vec![Rect::new(card_x, top, right - card_x, m.account_row_h)];
+    let mut rects = vec![Rect::new(card_x, top, card_w, m.account_row_h)];
     let mut y = top + m.account_row_h;
-    for (r, l) in rows.iter().zip(&lays) {
-        draw_row(c, t, f, r, l, y, &tone);
-        rects.push(Rect::new(card_x, y, right - card_x, l.h));
+    for (idx, (r, l)) in rows.iter().zip(&lays).enumerate() {
+        let mut row = *r;
+        if active == Some(idx + 1) {
+            draw_active_pill(c, t, card_x, y, card_w, l.h);
+            if row.tint.is_none() {
+                row.tint = Some(t.pal.accent);
+            }
+        }
+        draw_row(c, t, f, &row, l, y, &tone);
+        rects.push(Rect::new(card_x, y, card_w, l.h));
         y += l.h;
     }
     Block { bottom: top + h, rows: rects }
@@ -1883,8 +2213,9 @@ pub fn switch(c: &mut Canvas, t: &Theme, right: f32, cy: f32, on: bool) {
 pub fn slider(c: &mut Canvas, t: &Theme, x: f32, top: f32, w: f32, value: f32) {
     let m = &t.m;
     let h = m.slider_h;
+    let travel = (w - h).max(0.0);
     c.fill_round_rect(x, top, w, h, h / 2.0, t.pal.track);
-    let fw = (w * value.clamp(0.0, 1.0)).max(h);
+    let fw = w - travel * (1.0 - value.clamp(0.0, 1.0));
     c.fill_round_rect(x, top, fw, h, h / 2.0, t.pal.accent);
     c.fill_circle(x + fw - h / 2.0, top + h / 2.0, m.slider_knob / 2.0, Rgba::rgb(255, 255, 255));
 }
@@ -1956,12 +2287,14 @@ pub fn slider_card(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, caption: Capt
     SliderBlock { bottom: top + h, track, below: below_rect }
 }
 
-/// Swipe-to-confirm control in the thick-slider style; `progress` (0 to 1)
-/// is how far the knob has been dragged. Returns the track.
+/// Swipe-to-confirm control in the thick-slider style (capped at 420 dp and
+/// centred on wide screens); `progress` (0 to 1) is how far the knob has been
+/// dragged. Returns the track.
 pub fn confirm(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, label: &str, danger: bool, progress: f32) -> Rect {
     let m = &t.m;
     let accent = if danger { t.pal.danger } else { t.pal.accent };
-    let (x, w, h) = (m.margin, m.w as f32 - m.margin * 2.0, m.dp(56.0));
+    let w = (m.w as f32 - m.margin * 2.0).min(m.dp(420.0));
+    let (x, h) = ((m.w as f32 - w) / 2.0, m.dp(56.0));
     c.fill_round_rect(x, top, w, h, h / 2.0, if danger { t.pal.danger_soft } else { t.pal.badge });
     // The label stands between the knob at rest and the track's end.
     c.text_center_in(&f.heading, label, x + w / 2.0 + h / 4.0, top + h / 2.0, m.row_title_px, accent, w - h * 2.0);
@@ -1979,6 +2312,19 @@ pub fn confirm(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, label: &str, dang
     Rect::new(x, top, w, h)
 }
 
+/// The swipe-to-confirm control while what it confirms cannot start yet:
+/// in the track's place and size, greyed, its knob at rest. Returns the
+/// track.
+pub fn confirm_waiting(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, label: &str) -> Rect {
+    let m = &t.m;
+    let w = (m.w as f32 - m.margin * 2.0).min(m.dp(420.0));
+    let (x, h) = ((m.w as f32 - w) / 2.0, m.dp(56.0));
+    c.fill_round_rect(x, top, w, h, h / 2.0, t.pal.badge);
+    c.text_center_in(&f.heading, label, x + w / 2.0 + h / 4.0, top + h / 2.0, m.row_title_px, t.pal.placeholder, w - h * 2.0);
+    c.fill_circle(x + h / 2.0, top + h / 2.0, (h - m.dp(8.0)) / 2.0, t.pal.switch_off);
+    Rect::new(x, top, w, h)
+}
+
 pub fn progress_bar(c: &mut Canvas, t: &Theme, x: f32, y: f32, w: f32, value: f32) {
     let m = &t.m;
     let h = m.dp(6.0);
@@ -1986,24 +2332,36 @@ pub fn progress_bar(c: &mut Canvas, t: &Theme, x: f32, y: f32, w: f32, value: f3
     c.fill_round_rect(x, y, (w * value.clamp(0.0, 1.0)).max(h), h, h / 2.0, t.pal.accent);
 }
 
-/// A card for a long job: what is under way, a line on where it stands,
-/// and a bar when the share done is known. Returns the card's bottom.
+/// A card for a long job: what is under way, on two lines where one does
+/// not hold it and with its middle left out where two do not, where it
+/// stands, and a bar when the share done is known. Returns the card's
+/// bottom.
 pub fn progress_card(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, title: &str, detail: &str, done: Option<f32>) -> f32 {
     let m = &t.m;
     let (card_x, right) = (m.margin, m.w as f32 - m.margin);
     let x = card_x + m.inner;
     let width = right - m.inner - x;
     let (ink_top, _) = f.heading.ink(m.row_title_px);
-    let title_base = top + m.dp(23.5) - ink_top;
-    let detail_base = title_base + m.dp(20.2);
-    let bar_top = detail_base + m.dp(18.0);
+    let titles = crate::files::name_lines(&f.heading, m.row_title_px, title, width);
+    let details = wrap(c, &f.body, detail, m.sub_px, width);
+    let below = |lines: &[String], pitch: f32| pitch * lines.len().saturating_sub(1) as f32;
+    let (title_pitch, title_base) = (m.dp(22.0), top + m.dp(23.5) - ink_top);
+    let detail_base = title_base + below(&titles, title_pitch) + m.dp(20.2);
+    // With nothing to say of where it stands, the bar comes up in its
+    // place.
+    let last = if detail.is_empty() { title_base + below(&titles, title_pitch) } else { detail_base + below(&details, m.sub_pitch) };
+    let bar_top = last + m.dp(18.0);
     let bottom = match done {
         Some(_) => bar_top + m.dp(6.0) + m.dp(22.0),
-        None => detail_base + m.dp(24.0),
+        None => last + m.dp(24.0),
     };
     c.fill_round_rect(card_x, top, right - card_x, bottom - top, m.card_radius, t.pal.card);
-    c.text(&f.heading, title, x, title_base, m.row_title_px, t.pal.text, Some(width));
-    c.text(&f.body, detail, x, detail_base, m.sub_px, t.pal.subtitle, Some(width));
+    for (k, line) in titles.iter().enumerate() {
+        c.text(&f.heading, line, x, title_base + title_pitch * k as f32, m.row_title_px, t.pal.text, None);
+    }
+    for (k, line) in details.iter().enumerate() {
+        c.text(&f.body, line, x, detail_base + m.sub_pitch * k as f32, m.sub_px, t.pal.subtitle, None);
+    }
     if let Some(v) = done {
         progress_bar(c, t, x, bar_top, width, v);
     }
@@ -2019,24 +2377,45 @@ pub fn pattern_dots(cx: f32, cy: f32, span: f32) -> [(f32, f32); 9] {
     std::array::from_fn(|i| (cx - step + (i % 3) as f32 * step, cy - step + (i / 3) as f32 * step))
 }
 
-pub fn pattern_lock(c: &mut Canvas, t: &Theme, cx: f32, cy: f32, span: f32, path: &[usize]) {
+/// How far from the centre of a pattern grid `span` across its drawing
+/// reaches, up, down and to either side.
+pub fn pattern_reach(t: &Theme, span: f32) -> f32 {
+    span / 2.0 + t.m.dp(16.0)
+}
+
+/// The nine dots of a screen lock's pattern, `span` across around
+/// (`cx`, `cy`), with `path` joined through them: in the accent colour as
+/// it is drawn, or, turned down as `wrong`, in the colour of what went
+/// wrong.
+pub fn pattern_lock(c: &mut Canvas, t: &Theme, cx: f32, cy: f32, span: f32, path: &[usize], wrong: bool) {
     let m = &t.m;
+    let ink = if wrong { t.pal.danger } else { t.pal.accent };
     let dots = pattern_dots(cx, cy, span);
     let pos = |idx: usize| dots[idx];
     for w in path.windows(2) {
         let (ax, ay) = pos(w[0]);
         let (bx, by) = pos(w[1]);
-        c.line(ax, ay, bx, by, m.dp(3.0), t.pal.accent.with_alpha(200));
+        c.line(ax, ay, bx, by, m.dp(3.0), ink.with_alpha(200));
     }
     for i in 0..9 {
         let (px, py) = pos(i);
         if path.contains(&i) {
-            c.fill_circle(px, py, m.dp(14.0), t.pal.accent.with_alpha(60));
-            c.fill_circle(px, py, m.dp(6.0), t.pal.accent);
+            c.fill_circle(px, py, m.dp(14.0), ink.with_alpha(60));
+            c.fill_circle(px, py, m.dp(6.0), ink);
         } else {
             c.fill_circle(px, py, m.dp(5.0), t.pal.value);
         }
     }
+}
+
+/// How much of the page's own colour is laid over a control that takes
+/// nothing for now, of 255.
+const RESTING_ALPHA: u8 = 166;
+
+/// Lay the page's own colour thinly over `r`, so the control drawn there
+/// shows that it takes nothing for now.
+pub fn resting(c: &mut Canvas, t: &Theme, r: Rect) {
+    c.fill_round_rect(r.x, r.y, r.w, r.h, 0.0, t.pal.bg.with_alpha(RESTING_ALPHA));
 }
 
 /// The round keys a screen lock's code is typed on.
@@ -2071,9 +2450,9 @@ pub fn keypad_height(t: &Theme) -> f32 {
 }
 
 /// The keypad a screen lock's code is typed on, its top at `top`: four rows
-/// of three round keys, `pressed` drawn held down, and the last row erasing
-/// and confirming, in `l`. Returns where each key answers a touch.
-pub fn keypad(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, pressed: Option<Cap>) -> Vec<(Rect, Cap)> {
+/// of three round keys, those `pressed` drawn held down, and the last row
+/// erasing and confirming, in `l`. Returns where each key answers a touch.
+pub fn keypad(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, pressed: &[Cap]) -> Vec<(Rect, Cap)> {
     let m = &t.m;
     let (size, gx, gy) = (m.dp(PAD_KEY_DP), m.dp(PAD_GAP_X_DP), m.dp(PAD_GAP_Y_DP));
     let left = (m.w as f32 - (3.0 * size + 2.0 * gx)) / 2.0;
@@ -2093,7 +2472,7 @@ pub fn keypad(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, pressed: 
             _ if bare => t.pal.bg,
             _ => t.pal.card,
         };
-        let fill = if pressed == Some(cap) { mix(base, t.pal.text, 0.16) } else { base };
+        let fill = if pressed.contains(&cap) { mix(base, t.pal.text, 0.16) } else { base };
         if !bare || cap == Cap::Enter {
             c.fill_circle(cx, cy, r.w / 2.0, fill);
         }
@@ -2645,7 +3024,8 @@ pub fn output_row(c: &mut Canvas, t: &Theme, f: &Fonts, lines: &[String], i: usi
 pub fn theme_picker(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32) -> Block {
     let m = &t.m;
     let gap = m.dp(4.0);
-    let slot_w = (m.w as f32 - m.margin * 2.0 - gap) / 2.0;
+    let slot_w = ((m.w as f32 - m.margin * 2.0 - gap) / 2.0).min(m.dp(196.0));
+    let x0 = (m.w as f32 - (slot_w * 2.0 + gap)) / 2.0;
     let (ring, inset) = (m.dp(3.0), m.dp(6.0));
     let tile = slot_w - inset * 2.0;
     let label_px = m.dp(15.9);
@@ -2655,7 +3035,7 @@ pub fn theme_picker(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32) -> 
     let mut rects = Vec::new();
     let modes = [(texts::settings::LIGHT_MODE, false), (texts::settings::DARK_MODE, true)];
     for (i, (label, dark)) in modes.map(|(label, dark)| (l.pick(label), dark)).into_iter().enumerate() {
-        let sx = m.margin + (slot_w + gap) * i as f32;
+        let sx = x0 + (slot_w + gap) * i as f32;
         let on = t.dark == dark;
         if on {
             let r = m.dp(26.0) - ring / 2.0;
@@ -2768,15 +3148,14 @@ fn fitted_px(c: &Canvas, face: &Face, text: &str, most: f32, least: f32, room: f
     }
 }
 
-/// Which keys the on-screen keyboard shows.
+/// Which keys the on-screen keyboard shows under its digits, which are
+/// always there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Layer {
     Letters,
     /// Capitals, for the next letter typed.
     Shifted,
-    /// Digits and the common symbols.
-    Digits,
-    /// The rest of the ASCII symbols.
+    /// Every ASCII symbol.
     Symbols,
 }
 
@@ -2792,23 +3171,28 @@ pub enum Cap {
     Show(Layer),
 }
 
-/// The keys between the side keys of each row, per layer. Together the
-/// digit and symbol layers hold every printable ASCII character.
+/// The digits, along the top of the keyboard whatever it shows under them.
+const DIGITS: &str = "1234567890";
+
+/// The keys of the three rows under the digits, per layer, between the side
+/// keys of the last. The symbols, with those beside the space bar, are
+/// every one ASCII has.
 fn rows(layer: Layer) -> [&'static str; 3] {
     match layer {
         Layer::Letters | Layer::Shifted => ["qwertyuiop", "asdfghjkl", "zxcvbnm"],
-        Layer::Digits => ["1234567890", "-/:;()$&@\"", ".,?!'"],
-        Layer::Symbols => ["[]{}#%^*+=", "_\\|~<>`", ".,?!'"],
+        Layer::Symbols => ["-/:;()$&@\"", "[]{}#%^*+=", "_\\|~<>`'!"],
     }
 }
 
 const KEY_H_DP: f32 = 44.0;
+/// How tall the digits' keys are.
+const DIGIT_H_DP: f32 = 38.0;
 /// How round a key's corners are.
 pub const KEY_RADIUS_DP: f32 = 6.0;
 const KEY_GAP_X_DP: f32 = 5.5;
 /// How far in from a key's sides, in dp, the word on it stays.
 const KEY_WORD_INSET_DP: f32 = 8.0;
-const KEY_GAP_Y_DP: f32 = 11.0;
+const KEY_GAP_Y_DP: f32 = 9.0;
 const KEYBOARD_PAD_X_DP: f32 = 3.5;
 const KEYBOARD_TOP_DP: f32 = 9.0;
 /// Room under the last row for the gesture area of the screen's edge.
@@ -2817,18 +3201,20 @@ const KEYBOARD_BOTTOM_DP: f32 = 26.0;
 /// How tall the keyboard is on this theme's screen.
 pub fn keyboard_height(t: &Theme) -> f32 {
     let m = &t.m;
-    m.dp(KEYBOARD_TOP_DP + 4.0 * KEY_H_DP + 3.0 * KEY_GAP_Y_DP + KEYBOARD_BOTTOM_DP)
+    m.dp(KEYBOARD_TOP_DP + DIGIT_H_DP + 4.0 * (KEY_GAP_Y_DP + KEY_H_DP) + KEYBOARD_BOTTOM_DP)
 }
 
 /// The on-screen keyboard across the bottom of the screen, its top at
-/// `top`: four rows of keys in `layer`, `pressed` drawn held down, and the
-/// return key saying what it does; its words in `l`. Returns where each
-/// key answers a touch, the gaps between keys shared out among their
-/// neighbours.
+/// `top`: the digits and under them four rows of keys in `layer`, those
+/// `pressed` drawn held down, and the return key saying what it does; its
+/// words in `l`. Returns where each key answers a touch, the gaps between
+/// keys shared out among their neighbours.
 #[allow(clippy::too_many_arguments)]
-pub fn keyboard(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, layer: Layer, pressed: Option<Cap>, enter: &str) -> Vec<(Rect, Cap)> {
+pub fn keyboard(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, layer: Layer, pressed: &[Cap], enter: &str) -> Vec<(Rect, Cap)> {
     let m = &t.m;
     let w = m.w as f32;
+    let kb_w = w.min(m.dp(680.0));
+    let kb_x = (w - kb_w) / 2.0;
     let (panel, key, side, ink, shadow) = if t.dark {
         (Rgba::rgb(18, 18, 18), Rgba::rgb(58, 58, 58), Rgba::rgb(38, 38, 38), Rgba::rgb(237, 237, 237), Rgba::rgb(0, 0, 0))
     } else {
@@ -2836,51 +3222,57 @@ pub fn keyboard(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, layer: 
     };
     c.fill_rect(0.0, top, w, keyboard_height(t), panel);
     let (pad, gx, gy, kh) = (m.dp(KEYBOARD_PAD_X_DP), m.dp(KEY_GAP_X_DP), m.dp(KEY_GAP_Y_DP), m.dp(KEY_H_DP));
-    let kw = (w - pad * 2.0 - gx * 9.0) / 10.0;
+    let kw = (kb_w - pad * 2.0 - gx * 9.0) / 10.0;
     let side_w = kw * 1.35;
-    let row_top = |r: usize| top + m.dp(KEYBOARD_TOP_DP) + r as f32 * (kh + gy);
+    let digits_top = top + m.dp(KEYBOARD_TOP_DP);
+    let row_top = |r: usize| digits_top + m.dp(DIGIT_H_DP) + gy + r as f32 * (kh + gy);
     let mut keys: Vec<(Rect, Cap)> = Vec::new();
     let [first, second, third] = rows(layer);
     // Rows of plain keys are centred: the letters' second row sits half a
     // key in, as on any phone keyboard.
-    let centred = |n: usize, width: f32| (w - (n as f32 * width + (n as f32 - 1.0) * gx)) / 2.0;
-    for (r, row) in [first, second].iter().enumerate() {
-        let n = row.chars().count();
-        let x0 = centred(n, kw);
+    let centred = |n: usize, width: f32| kb_x + (kb_w - (n as f32 * width + (n as f32 - 1.0) * gx)) / 2.0;
+    for (row, y, h) in [(DIGITS, digits_top, m.dp(DIGIT_H_DP)), (first, row_top(0), kh), (second, row_top(1), kh)] {
+        let x0 = centred(row.chars().count(), kw);
         for (k, ch) in row.chars().enumerate() {
-            keys.push((Rect::new(x0 + k as f32 * (kw + gx), row_top(r), kw, kh), Cap::Char(ch)));
+            keys.push((Rect::new(x0 + k as f32 * (kw + gx), y, kw, h), Cap::Char(ch)));
         }
     }
-    let (left, right) = (pad, w - pad - side_w);
-    let shift = match layer {
-        Layer::Letters | Layer::Shifted => Cap::Shift,
-        Layer::Digits => Cap::Show(Layer::Symbols),
-        Layer::Symbols => Cap::Show(Layer::Digits),
+    let (left, end) = (kb_x + pad, kb_x + kb_w - pad);
+    // The symbols' last row runs from the left edge, with no key for
+    // capitals before it, and leaves a key's width to erase with.
+    let (x0, mid_w, erase_w) = match layer {
+        Layer::Letters | Layer::Shifted => {
+            keys.push((Rect::new(left, row_top(2), side_w, kh), Cap::Shift));
+            let n = third.chars().count() as f32;
+            let room = kb_w - (pad + side_w + gx * 2.0) * 2.0;
+            let mid_w = ((room - (n - 1.0) * gx) / n).min(kw * 1.4);
+            (centred(third.chars().count(), mid_w), mid_w, side_w)
+        }
+        Layer::Symbols => (left, kw, kw),
     };
-    keys.push((Rect::new(left, row_top(2), side_w, kh), shift));
-    let n = third.chars().count();
-    let room = right - gx * 2.0 - (left + side_w + gx * 2.0);
-    let mid_w = ((room - (n as f32 - 1.0) * gx) / n as f32).min(kw * 1.4);
-    let x0 = centred(n, mid_w);
     for (k, ch) in third.chars().enumerate() {
         keys.push((Rect::new(x0 + k as f32 * (mid_w + gx), row_top(2), mid_w, kh), Cap::Char(ch)));
     }
-    keys.push((Rect::new(right, row_top(2), side_w, kh), Cap::Backspace));
+    keys.push((Rect::new(end - erase_w, row_top(2), erase_w, kh), Cap::Backspace));
     let switch = match layer {
-        Layer::Letters | Layer::Shifted => Cap::Show(Layer::Digits),
-        Layer::Digits | Layer::Symbols => Cap::Show(Layer::Letters),
+        Layer::Letters | Layer::Shifted => Cap::Show(Layer::Symbols),
+        Layer::Symbols => Cap::Show(Layer::Letters),
     };
     // The return key is as wide as its word takes, of the room the space
     // bar can spare it.
     let inset = m.dp(KEY_WORD_INSET_DP);
     let enter_w = (c.text_width(&f.heading, enter, m.sub_px) + inset * 2.0).clamp(kw * 2.2, kw * 3.6);
-    let space_x = left + side_w + gx + kw + gx;
-    let space_w = w - pad - enter_w - gx - kw - gx - space_x;
     keys.push((Rect::new(left, row_top(3), side_w, kh), switch));
-    keys.push((Rect::new(left + side_w + gx, row_top(3), kw, kh), Cap::Char(',')));
+    let mut space_x = left + side_w + gx;
+    let before: &[char] = if layer == Layer::Symbols { &[',', '?'] } else { &[','] };
+    for &ch in before {
+        keys.push((Rect::new(space_x, row_top(3), kw, kh), Cap::Char(ch)));
+        space_x += kw + gx;
+    }
+    let space_w = end - enter_w - gx - kw - gx - space_x;
     keys.push((Rect::new(space_x, row_top(3), space_w, kh), Cap::Space));
     keys.push((Rect::new(space_x + space_w + gx, row_top(3), kw, kh), Cap::Char('.')));
-    keys.push((Rect::new(w - pad - enter_w, row_top(3), enter_w, kh), Cap::Enter));
+    keys.push((Rect::new(end - enter_w, row_top(3), enter_w, kh), Cap::Enter));
 
     let radius = m.dp(KEY_RADIUS_DP);
     let glyph_px = m.dp(21.0);
@@ -2892,7 +3284,7 @@ pub fn keyboard(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, layer: 
             _ if plain => key,
             _ => side,
         };
-        let fill = if pressed == Some(cap) { mix(base, ink, 0.16) } else { base };
+        let fill = if pressed.contains(&cap) { mix(base, ink, 0.16) } else { base };
         if !t.dark {
             c.fill_round_rect(r.x, r.y + m.dp(1.0), r.w, r.h, radius, shadow.with_alpha(110));
         }
@@ -2905,7 +3297,6 @@ pub fn keyboard(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, layer: 
             }
             Cap::Space => c.text_center_in(&f.body, l.pick(texts::keyboard::SPACE), cx, cy, m.sub_px, ink, r.w - inset * 2.0),
             Cap::Enter => c.text_center_in(&f.heading, enter, cx, cy, m.sub_px, Rgba::rgb(255, 255, 255), r.w - inset * 2.0),
-            Cap::Show(Layer::Digits) => c.text_center(&f.heading, "123", cx, cy, m.sub_px, ink),
             Cap::Show(Layer::Symbols) => c.text_center(&f.heading, "#+=", cx, cy, m.sub_px, ink),
             Cap::Show(_) => c.text_center(&f.heading, "abc", cx, cy, m.sub_px, ink),
             Cap::Shift => {
@@ -3197,18 +3588,32 @@ mod tests {
     #[test]
     fn the_bars_round_button_mirrors_the_back_control_and_centres_its_glyph() {
         let t = Theme::light(1440, 3200, 3.5);
-        let (back, button) = (back_rect(&t), button_rect(&t));
+        let (back, button) = (back_rect(&t), button_rect(&t, 0));
         assert_eq!((button.x + button.w, button.y, button.w, button.h), (1440.0 - back.x, back.y, back.w, back.h));
-        let (cx, cy, r) = button_disc(&t);
-        let disc = Rect::new(cx - r, cy - r, r * 2.0, r * 2.0);
-        for glyph in [Glyph::Terminal, Glyph::Done] {
+        for (place, glyph) in [(0, Glyph::Terminal), (0, Glyph::TickAll), (1, Glyph::More), (1, Glyph::Drawn(select::Icon::Save))] {
+            let (cx, cy, r) = button_disc(&t, place);
+            let disc = Rect::new(cx - r, cy - r, r * 2.0, r * 2.0);
             let mut c = Canvas::new(1440, 400);
-            button_glyph(&mut c, &t, glyph, Rgba::rgb(0, 0, 0));
+            button_glyph(&mut c, &t, place, glyph, Rgba::rgb(0, 0, 0));
             let (l, top, right, bottom) = ink_box(&c, disc, |p| p[3] > 0);
             let ((x, y), size) = (((l + right) / 2.0, (top + bottom) / 2.0), (right - l, bottom - top));
             assert!((x - cx).abs() <= 1.0 && (y - cy).abs() <= 1.0, "{glyph:?} centred on the disc: ({x}, {y}) for ({cx}, {cy})");
-            assert!(size.0 < r * 1.2 && size.1 < r, "{glyph:?} well inside it: {size:?}");
+            assert!(size.0 < r * 1.2 && size.1 < r * 1.2, "{glyph:?} well inside it: {size:?}");
         }
+    }
+
+    #[test]
+    fn a_second_round_button_stands_left_of_the_first_and_answers_beside_it() {
+        let t = Theme::light(1440, 3200, 3.5);
+        let (first, second) = (button_rect(&t, 0), button_rect(&t, 1));
+        assert_eq!(second.x + second.w, first.x, "the two areas meet and do not overlap");
+        assert_eq!((second.y, second.h), (first.y, first.h));
+        let ((x0, y0, r0), (x1, y1, r1)) = (button_disc(&t, 0), button_disc(&t, 1));
+        assert_eq!((y0, r0), (y1, r1));
+        assert_eq!(x0 - x1, button_pitch(&t));
+        assert!(x0 - x1 >= r0 * 2.0, "the discs clear each other");
+        assert!(second.contains(x1, y1) && !first.contains(x1, y1), "each disc sits in its own area");
+        assert!(second.x > back_rect(&t).x + back_rect(&t).w, "and the second is well clear of the back control");
     }
 
     #[test]
@@ -3224,18 +3629,107 @@ mod tests {
         // The cursor's pixels are blue, darker where the placeholder crosses
         // it; the field, its text and the placeholder are grey.
         let blue = |p: &[u8]| p[2] as i32 - p[0] as i32 > 60;
-        for text in ["", "bf"] {
+        // After what is typed, and between two of its characters.
+        for (text, before) in [("", ""), ("bf", "bf"), ("bf", "b")] {
+            let mut line = Line::from(text);
+            line.place(before.chars().count(), 0);
             let mut c = Canvas::new(t.m.w, t.m.dp(120.0) as u32);
-            let field = search_field(&mut c, &t, &f, x, w, cy, text, "搜索功能与分区");
+            let field = search_field(&mut c, &t, &f, x, w, cy, &line, "搜索功能与分区");
             assert_eq!(ink_box(&c, field.field, blue).0, f32::MAX, "{text:?}: the field is drawn without its cursor");
             // The cursor laid over the field, as the page does while it shows.
             c.lay(&field.caret.art, field.caret.x, field.caret.y, 1.0);
             let (cl, ct, cr, cb) = ink_box(&c, field.field, blue);
-            let left = x + t.m.search_text_inset + c.text_width(&f.heading, text, px);
+            let left = x + t.m.search_text_inset + c.text_width(&f.heading, before, px);
             let across = format!("{cl}..{cr} × {ct}..{cb}");
-            assert!((cl - left).abs() <= 1.0 && (cr - left - t.m.dp(2.0)).abs() <= 1.0, "{text:?}: 2 dp wide from where the next character goes: {across}");
-            assert!((ct - (base + line_top)).abs() <= 1.0 && (cb - (base + line_bottom)).abs() <= 1.0, "{text:?}: as tall as the line: {across}");
+            let said = format!("{text:?} after {before:?}");
+            assert!((cl - left).abs() <= 1.0 && (cr - left - t.m.dp(2.0)).abs() <= 1.0, "{said}: 2 dp wide from where the next character goes: {across}");
+            assert!((ct - (base + line_top)).abs() <= 1.0 && (cb - (base + line_bottom)).abs() <= 1.0, "{said}: as tall as the line: {across}");
         }
+    }
+
+    /// A field 100 wide from 50 across the page, holding `line` in the
+    /// heading face at 10 px.
+    fn text_box(f: &Fonts, line: &Line) -> TextBox {
+        TextBox::new(Rect::new(40.0, 0.0, 120.0, 30.0), 50.0, 100.0, &f.heading, line, 10.0)
+    }
+
+    #[test]
+    fn a_finger_on_a_field_puts_the_cursor_between_the_characters_nearest_it() {
+        let f = crate::font::bundled();
+        let mut line = Line::from("boot.img");
+        let field = text_box(&f, &line);
+        let stops = f.heading.stops("boot.img", 10.0);
+        assert_eq!(stops.len(), 9);
+        for (k, stop) in stops.iter().enumerate() {
+            field.put(&mut line, 50.0 + stop);
+            assert_eq!(line.caret(), k, "on the place before character {k}");
+        }
+        field.put(&mut line, 50.0 + stops[2] + (stops[3] - stops[2]) * 0.4);
+        assert_eq!(line.caret(), 2, "nearer the start of a character, before it");
+        field.put(&mut line, 50.0 + stops[2] + (stops[3] - stops[2]) * 0.6);
+        assert_eq!(line.caret(), 3, "nearer its end, after it");
+        field.put(&mut line, 0.0);
+        assert_eq!(line.caret(), 0, "left of the text, at its start");
+        field.put(&mut line, 500.0);
+        assert_eq!(line.caret(), 8, "right of the text, at its end");
+        assert_eq!(field.past(&line, 500.0), None, "a line that fits has nothing out of sight");
+    }
+
+    #[test]
+    fn a_field_too_narrow_for_its_line_shows_where_the_cursor_is_and_moves_under_a_finger_past_its_end() {
+        let f = crate::font::bundled();
+        let text = "0123456789".repeat(6);
+        let mut line = Line::from(text.as_str());
+        let field = text_box(&f, &line);
+        let stops = f.heading.stops(&text, 10.0);
+        // The field holds the characters whose stops lie within 100 of the
+        // first one shown.
+        let fits = |from: usize, to: usize| stops[to] - stops[from] <= 100.0;
+        let (shown, to_cursor) = field_text(&f.heading, &line, 10.0, 100.0);
+        let shown = shown.to_string();
+        let first = 60 - shown.chars().count();
+        assert!(first > 0 && fits(first, 60) && !fits(first - 1, 60), "typed at its end, the line shows its end: {shown:?}");
+        assert!((to_cursor - f.heading.stops(&shown, 10.0)[shown.chars().count()]).abs() < 0.01, "the cursor after it");
+        // A finger in the field puts the cursor there, and nothing moves.
+        field.put(&mut line, 50.0 + stops[first + 4] - stops[first]);
+        assert_eq!((line.caret(), line.first()), (first + 4, first));
+        assert_eq!(field_text(&f.heading, &line, 10.0, 100.0).0, shown, "the field shows what it showed");
+        // Left of the field, the cursor stands at the first character
+        // shown, with more before it: held there, it moves on back.
+        field.put(&mut line, 10.0);
+        assert_eq!((line.caret(), field.past(&line, 10.0)), (first, Some(true)));
+        field.creep(&mut line, true);
+        assert_eq!((line.caret(), line.first()), (first - 1, first - 1));
+        let (shown, to_cursor) = field_text(&f.heading, &line, 10.0, 100.0);
+        assert!(shown.starts_with(&text[first - 1..first + 3]) && to_cursor == 0.0, "the field shows from the cursor on: {shown:?}");
+        // Right of the field, it moves on through what follows the last
+        // character shown.
+        let last = first - 1 + shown.chars().count();
+        assert!(last < 60, "the line's end is out of sight");
+        field.put(&mut line, 400.0);
+        assert_eq!((line.caret(), field.past(&line, 400.0)), (last, Some(false)));
+        field.creep(&mut line, false);
+        assert_eq!(line.caret(), last + 1);
+        let (shown, _) = field_text(&f.heading, &line, 10.0, 100.0);
+        assert_eq!(shown.chars().last(), text.chars().nth(last), "the character that was out of sight shows last");
+        // At either end of the line nothing more is out of sight.
+        line.place(0, 0);
+        assert_eq!(field.past(&line, 10.0), None);
+        line.place(60, 60);
+        assert_eq!(field.past(&line, 400.0), None);
+    }
+
+    #[test]
+    fn a_field_that_hides_its_text_puts_the_cursor_by_its_dots() {
+        let f = crate::font::bundled();
+        let mut line = Line::from("sky2024");
+        let field = text_box(&f, &line.masked());
+        let dots = f.heading.stops(&"•".repeat(7), 10.0);
+        assert!(dots[7] <= 100.0, "the dots fit the field");
+        field.put(&mut line, 50.0 + dots[4] + 0.2);
+        assert_eq!(line.caret(), 4, "the cursor counts dots, each a character");
+        line.insert('-');
+        assert_eq!(line, "sky2-024");
     }
 
     #[test]
@@ -3287,8 +3781,8 @@ mod tests {
         let c = Canvas::new(1, 1);
         let px = 40.0;
         let texts = [
-            "Skyward 是自由软件：你可以按照自由软件基金会发布的 GNU 通用公共许可证第 3 版，或者（由你选择）任何更新的版本，重新发布和修改它。",
-            "You should have received a copy of the GNU General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.",
+            "Skyward 是自由软件：你可以依据自由软件基金会发布的 GNU Affero 通用公共许可证第 3 版，或（由你选择）任何更新的版本，重新发布和修改它。",
+            "You should have received a copy of the GNU Affero General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.",
             "Skyward 的界面文字使用小米的 MiSans 字体，按《MiSans 字体知识产权许可协议》免费使用。",
             "boot、init_boot、vendor_boot、dtbo、vbmeta 和 recovery",
             "Copyright 2026 The Kirk Mono Project Authors (https://github.com/kirklin/kirk-mono)",
@@ -3369,7 +3863,7 @@ mod tests {
     }
 
     #[test]
-    fn a_title_too_long_for_its_row_goes_onto_more_lines_and_a_name_stays_on_one() {
+    fn a_title_too_long_for_its_row_goes_onto_more_lines_and_a_name_keeps_its_end() {
         let t = Theme::light(1200, 2608, 3.0);
         let f = crate::font::bundled();
         let c = Canvas::new(1, 1);
@@ -3383,13 +3877,36 @@ mod tests {
         assert!(long.h > t.m.row_h, "the row grows with its lines");
         let under = layout(&c, &t, &f, &Row::new(title).subtitle("Vom Telefon"));
         assert!(under.h > long.h, "and has the line under the title below them");
-        // A file's name is one word, and ends where the row does.
+        // A file's name is one word: it takes two lines, the middle left
+        // out, so that how it ends shows too.
         let name = "OTA_ishtar_OS3.0.305.0.WMACNXM_20260412_full_package_signed_for_recovery_install.zip";
         let file = layout(&c, &t, &f, &Row::new(name));
-        assert_eq!((file.title_lines.as_slice(), file.h), ([name.to_string()].as_slice(), t.m.row_h));
+        assert_eq!(file.title_lines.len(), 2, "{:?}", file.title_lines);
+        assert!(name.starts_with(&file.title_lines[0]) && file.title_lines[1].ends_with("_install.zip"), "{:?}", file.title_lines);
+        assert!(file.title_lines.iter().all(|line| width(line) <= file.text_max) && file.h > t.m.row_h);
         // A network's name stays beside its fan, whatever it is called.
         let network = layout(&c, &t, &f, &Row::new("The network of the house at the end of the long road").fan(2).trail(Trail::Network { locked: true }));
         assert_eq!(network.title_lines.len(), 1);
+    }
+
+    #[test]
+    fn a_job_s_card_grows_with_what_it_says_and_closes_up_without_it() {
+        let t = Theme::light(1200, 2608, 3.0);
+        let f = crate::font::bundled();
+        let card = |title: &str, detail: &str, done: Option<f32>| {
+            let mut c = Canvas::filled(1200, 2608, t.pal.bg);
+            progress_card(&mut c, &t, &f, 300.0, title, detail, done)
+        };
+        let one = card("Copying", "2.93 GB of 7.01 GB", Some(0.4));
+        let long = "Empties the data partition, apps, accounts, settings and internal storage included, and formats the metadata partition";
+        let lines = wrap(&Canvas::new(1, 1), &f.body, long, t.m.sub_px, 1200.0 - (t.m.margin + t.m.inner) * 2.0).len();
+        assert!(lines > 1);
+        assert!((card("Copying", long, Some(0.4)) - one - t.m.sub_pitch * (lines - 1) as f32).abs() < 0.01, "a line more for each it takes");
+        let name = "OTA_ishtar_OS3.0.305.0.WMACNXM_20260412_full_package_signed_for_recovery_install.zip";
+        assert!(card(name, "2.93 GB of 7.01 GB", Some(0.4)) > one, "a long name takes two lines");
+        assert_eq!(card(name, "", None), card(&name.repeat(3), "", None), "and never more");
+        assert!(card("Waiting for network", "", Some(0.0)) < one, "no empty line where there is nothing to say");
+        assert!(card("Waiting for network", "", None) < card("Wiping", "All data", None));
     }
 
     #[test]
@@ -3428,21 +3945,60 @@ mod tests {
         let enter = |keys: &[(Rect, Cap)]| keys.iter().find(|(_, cap)| *cap == Cap::Enter).unwrap().0;
         let space = |keys: &[(Rect, Cap)]| keys.iter().find(|(_, cap)| *cap == Cap::Space).unwrap().0;
         let top = 2608.0 - keyboard_height(&t);
-        let plain = keyboard(&mut c, &t, &f, Lang::En, top, Layer::Letters, None, "Join");
-        let wide = keyboard(&mut c, &t, &f, Lang::Ru, top, Layer::Letters, None, "Расшифровка");
+        let plain = keyboard(&mut c, &t, &f, Lang::En, top, Layer::Letters, &[], "Join");
+        let wide = keyboard(&mut c, &t, &f, Lang::Ru, top, Layer::Letters, &[], "Расшифровка");
         assert!(enter(&wide).w > enter(&plain).w && space(&wide).w < space(&plain).w);
         assert_eq!(enter(&wide).x + enter(&wide).w, enter(&plain).x + enter(&plain).w, "from the same right end");
         assert!(space(&wide).w > enter(&wide).w, "and the space bar stays the widest key");
         // A message too long for a line of the screen takes more.
         let dark = |c: &Canvas| ink_box(c, Rect::new(0.0, 2000.0, 1200.0, 608.0), |p| p[0] < 80);
         let mut c = Canvas::filled(1200, 2608, t.pal.bg);
-        toast(&mut c, &t, &f, "Saved");
+        let long = "Снимок экрана сохранён во внутренней памяти телефона, в папке Pictures/Screenshots";
+        toast(&mut c, &t, &f, "Saved", None);
         let one = dark(&c);
         let mut c = Canvas::filled(1200, 2608, t.pal.bg);
-        toast(&mut c, &t, &f, "Снимок экрана сохранён во внутренней памяти телефона, в папке Pictures/Screenshots");
+        toast(&mut c, &t, &f, long, None);
         let two = dark(&c);
         assert!(two.0 >= t.m.margin && two.2 <= 1200.0 - t.m.margin, "between the screen's margins: {two:?}");
         assert!(two.3 - two.1 > one.3 - one.1 && two.1 == one.1, "taller, from the same top: {one:?} {two:?}");
+        // Over a keyboard or a strip it ends above that, however many lines
+        // it takes.
+        let above = |text: &str| {
+            let mut c = Canvas::filled(1200, 2608, t.pal.bg);
+            toast(&mut c, &t, &f, text, Some(top));
+            ink_box(&c, Rect::new(0.0, 0.0, 1200.0, 2608.0), |p| p[0] < 80)
+        };
+        let (short, tall) = (above("Saved"), above(long));
+        assert!(short.3 < top && tall.3 < top, "clear of the keys: {short:?} {tall:?} over {top}");
+        assert!((short.3 - tall.3).abs() <= 1.0 && tall.1 < short.1, "taller, to the same bottom: {short:?} {tall:?}");
+    }
+
+    #[test]
+    fn the_keyboard_types_every_printable_ascii_character_each_from_one_key() {
+        let f = crate::font::bundled();
+        for (w, h, px) in [(1200, 2608, 3.25), (1440, 3200, 3.5), (2800, 1980, 2.25)] {
+            let t = Theme::light(w, h, px);
+            let mut c = Canvas::new(w, h);
+            let top = h as f32 - keyboard_height(&t);
+            let mut types: Vec<char> = vec![' '];
+            for layer in [Layer::Letters, Layer::Shifted, Layer::Symbols] {
+                let keys = keyboard(&mut c, &t, &f, Lang::Ru, top, layer, &[], "Расшифровать");
+                let typed: Vec<char> = keys.iter().filter_map(|(_, cap)| if let Cap::Char(ch) = cap { Some(*ch) } else { None }).collect();
+                assert_eq!(typed[..10].iter().collect::<String>(), DIGITS, "{layer:?} has the digits along its top");
+                assert_eq!(typed.iter().collect::<std::collections::BTreeSet<_>>().len(), typed.len(), "{layer:?} has no character twice");
+                types.extend(typed.iter().map(|ch| if layer == Layer::Shifted { ch.to_ascii_uppercase() } else { *ch }));
+                for (k, (a, cap)) in keys.iter().enumerate() {
+                    assert!(a.x >= 0.0 && a.x + a.w <= w as f32 && a.y >= top && a.y + a.h <= h as f32, "{cap:?} on the keyboard");
+                    let over = |b: &Rect| a.x + a.w > b.x + 0.5 && b.x + b.w > a.x + 0.5 && a.y + a.h > b.y + 0.5 && b.y + b.h > a.y + 0.5;
+                    let other = keys[k + 1..].iter().find(|(b, _)| over(b));
+                    assert!(other.is_none(), "{cap:?} and {other:?} answer the same touch in {layer:?}");
+                    assert!(a.w >= t.m.dp(30.0), "{cap:?} is wide enough for a finger");
+                }
+            }
+            for ch in ' '..='~' {
+                assert!(types.contains(&ch), "{ch:?} can be typed");
+            }
+        }
     }
 
     #[test]
@@ -3457,16 +4013,21 @@ mod tests {
             let enters =
                 [texts::page::DECRYPT, texts::wlan::CONNECT, texts::common::DONE, texts::search::SEARCH, texts::keyboard::ENTER, texts::keyboard::NEW_LINE];
             for enter in enters {
-                keyboard(&mut c, &t, &f, l, 1000.0, Layer::Letters, None, l.pick(enter));
+                for layer in [Layer::Letters, Layer::Symbols] {
+                    keyboard(&mut c, &t, &f, l, 1000.0, layer, &[], l.pick(enter));
+                }
             }
-            keypad(&mut c, &t, &f, l, 1000.0, None);
+            keypad(&mut c, &t, &f, l, 1000.0, &[]);
             let slides: Vec<&str> = file["confirm"].as_table().unwrap().values().map(|text| text.as_str().unwrap()).collect();
             assert!(slides.len() > 10, "the sliders' words of {l:?} are read");
             for label in slides {
                 confirm(&mut c, &t, &f, 400.0, label, false, 0.0);
             }
-            dock_bar(&t, &f, t.pal.bg, &[l.pick(texts::common::CANCEL), l.pick(texts::files::COPY_HERE)]);
-            dock_bar(&t, &f, t.pal.bg, &[l.pick(texts::common::CANCEL), l.pick(texts::files::MOVE_HERE)]);
+            let (plain, go) = (DockButton::Plain, DockButton::Accent);
+            dock_bar(&t, &f, t.pal.bg, None, &[(l.pick(texts::common::CANCEL), plain), (l.pick(texts::files::COPY_HERE), go)]);
+            dock_bar(&t, &f, t.pal.bg, None, &[(l.pick(texts::common::CANCEL), plain), (l.pick(texts::files::MOVE_HERE), go)]);
+            let ticked = [texts::files::COPY, texts::files::MOVE_TO, texts::files::DELETE].map(|text| (l.pick(text), plain));
+            dock_bar(&t, &f, t.pal.bg, None, &ticked);
             button(&mut c, &t, &f, 400.0, l.pick(texts::common::TRY_AGAIN));
             button(&mut c, &t, &f, 400.0, l.pick(texts::logs::EXPORT));
             // At seven tenths of its size a label is still larger than the

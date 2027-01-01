@@ -63,6 +63,7 @@ impl App {
                 shown.set(true, now);
             }
             self.charging = Some(Charging { since: now, shown, dark_after: dark });
+            self.let_keys_go();
             self.dirty = true;
         }
         if self.display_on {
@@ -118,6 +119,8 @@ impl App {
             }
             _ => {}
         }
+        self.finger = None;
+        self.let_keys_go();
         self.drop_button();
         self.adjusting = false;
         self.fling = None;
@@ -128,6 +131,9 @@ impl App {
         self.morph = None;
         self.row_press = None;
         self.row_art = None;
+        if let Some(sp) = &mut self.split {
+            sp.stop_motion();
+        }
         self.end_turn();
     }
 
@@ -137,6 +143,7 @@ impl App {
             self.backdrop = Some(turn.left);
             self.dirty = true;
         }
+        self.end_split_transitions();
     }
 }
 
@@ -150,13 +157,13 @@ mod tests {
     fn power_key_turns_the_panel_off_and_on() {
         let mut app = App::new(Screen::Home, W, H, PPD);
         assert!(app.key(Key::Power, 0).is_empty());
-        assert_eq!(app.panel(0), Some(SLIDER_START), "it waits for volume down first");
+        assert_eq!(app.panel(0), Some(START_BRIGHTNESS), "it waits for volume down first");
         assert_eq!(app.deadline(0), Some(CHORD_MS));
         assert_eq!(app.tick(CHORD_MS), vec![Effect::Ticks], "held on alone, it turns the panel off, ticking the motor");
         assert!(!app.display_on());
         assert!(app.key_up(Key::Power, CHORD_MS + 50).is_empty());
         assert!(app.key(Key::Power, CHORD_MS + 60).is_empty());
-        assert_eq!(app.panel(CHORD_MS + 60), Some(SLIDER_START));
+        assert_eq!(app.panel(CHORD_MS + 60), Some(START_BRIGHTNESS));
         assert!(app.key_up(Key::Power, CHORD_MS + 100).is_empty());
         assert!(app.key(Key::Power, 1000).is_empty());
         assert_eq!(app.key_up(Key::Power, 1050), vec![Effect::Ticks]);
@@ -250,16 +257,16 @@ mod tests {
         app.tick(0);
         assert_eq!(app.deadline(0), Some(DIMS));
         app.tick(DIMS - 1);
-        assert_eq!(app.panel(DIMS - 1), Some(SLIDER_START));
+        assert_eq!(app.panel(DIMS - 1), Some(START_BRIGHTNESS));
         app.tick(DIMS);
         assert_eq!(app.deadline(DIMS), Some(DIMS + BACKLIGHT_STEP_MS), "the backlight steps down a frame at a time");
         let midway = app.panel(DIMS + 250).unwrap();
-        assert!(midway < SLIDER_START && midway > dim_level(SLIDER_START), "{midway}");
-        assert_eq!(app.panel(DIMS + 500), Some(dim_level(SLIDER_START)));
+        assert!(midway < START_BRIGHTNESS && midway > dim_level(START_BRIGHTNESS), "{midway}");
+        assert_eq!(app.panel(DIMS + 500), Some(dim_level(START_BRIGHTNESS)));
         assert_eq!(app.deadline(DIMS + 500), Some(OFF), "dim until it goes off");
         app.tick(OFF);
         assert!(!app.display_on());
-        assert_eq!(app.panel(OFF), Some(dim_level(SLIDER_START)), "the content goes dark under the dim backlight");
+        assert_eq!(app.panel(OFF), Some(dim_level(START_BRIGHTNESS)), "the content goes dark under the dim backlight");
         app.tick(OFF + 365);
         assert_eq!(app.panel(OFF + 365), None);
         assert_eq!(app.deadline(OFF + 365), None, "nothing to wait for on a dark panel");
@@ -271,7 +278,7 @@ mod tests {
         // The UI started long after boot; the idle clock begins at the
         // first tick, not at zero.
         app.tick(5_000_000);
-        assert_eq!(app.panel(5_000_000), Some(SLIDER_START));
+        assert_eq!(app.panel(5_000_000), Some(START_BRIGHTNESS));
         assert_eq!(app.deadline(5_000_000), Some(5_000_000 + DIMS));
         app.tick(5_000_000 + OFF);
         assert!(!app.display_on());
@@ -293,12 +300,12 @@ mod tests {
         let mut app = App::new(Screen::Home, W, H, PPD);
         app.tick(0);
         app.tick(DIMS);
-        assert_eq!(app.panel(DIMS + 500), Some(dim_level(SLIDER_START)));
+        assert_eq!(app.panel(DIMS + 500), Some(dim_level(START_BRIGHTNESS)));
         let (x, y) = spot(&mut app, &f, &i, Action::Open(Screen::Settings));
-        app.touch(Touch::Down(x, y), &f, DIMS + 600);
-        app.touch(Touch::Up, &f, DIMS + 650);
+        app.touch(Touch::Down(0, x, y), &f, DIMS + 600);
+        app.touch(Touch::Up(0), &f, DIMS + 650);
         assert_eq!(app.screen(), Screen::Settings, "the tap counts");
-        assert_eq!(app.panel(DIMS + 800), Some(SLIDER_START), "back to full brightness");
+        assert_eq!(app.panel(DIMS + 800), Some(START_BRIGHTNESS), "back to full brightness");
         assert_eq!(app.deadline(DIMS + 800), Some(DIMS + 650 + DIMS), "the wait starts over");
     }
 
@@ -308,9 +315,9 @@ mod tests {
         let mut app = App::new(Screen::Home, W, H, PPD);
         let (x, y) = spot(&mut app, &f, &i, Action::Open(Screen::Settings));
         press(&mut app, Key::Power, 0);
-        assert!(app.touch(Touch::Down(x, y), &f, 100).is_empty());
-        assert!(app.touch(Touch::Move(x, y - 300.0), &f, 120).is_empty());
-        assert!(app.touch(Touch::Up, &f, 140).is_empty());
+        assert!(app.touch(Touch::Down(0, x, y), &f, 100).is_empty());
+        assert!(app.touch(Touch::Move(0, x, y - 300.0), &f, 120).is_empty());
+        assert!(app.touch(Touch::Up(0), &f, 140).is_empty());
         assert!(!app.display_on(), "the panel stays dark");
         assert_eq!(app.screen(), Screen::Home, "the tap pressed nothing");
         assert_eq!(app.top().1, 0.0, "nor scrolled the page");
@@ -331,13 +338,13 @@ mod tests {
         app.plugged(pulled, false);
         assert!(app.display_on(), "the cable coming out lights the panel");
         assert!(!app.charge_shown(), "and shows the page");
-        assert_eq!(app.panel(pulled), Some(SLIDER_START));
+        assert_eq!(app.panel(pulled), Some(START_BRIGHTNESS));
         assert_eq!(app.deadline(pulled + 520), Some(pulled + DIMS), "for the screen-off time, once the content is up");
         app.tick(pulled + DIMS);
-        assert_eq!(app.panel(pulled + DIMS + 500), Some(dim_level(SLIDER_START)));
+        assert_eq!(app.panel(pulled + DIMS + 500), Some(dim_level(START_BRIGHTNESS)));
         let again = pulled + DIMS + 600;
         app.plugged(again, false);
-        assert_eq!(app.panel(again + 150), Some(SLIDER_START), "a cable coming out brightens a lit panel");
+        assert_eq!(app.panel(again + 150), Some(START_BRIGHTNESS), "a cable coming out brightens a lit panel");
         assert_eq!(app.deadline(again + 150), Some(again + DIMS), "and the wait starts over");
         press(&mut app, Key::Power, again + 200);
         assert!(!app.display_on(), "the power key turns it off at once, as ever");
@@ -386,8 +393,8 @@ mod tests {
         press(&mut app, Key::Power, 0);
         app.tick(365);
         app.plugged(1000, true);
-        app.touch(Touch::Down(x, y), &f, 1500);
-        app.touch(Touch::Up, &f, 1550);
+        app.touch(Touch::Down(0, x, y), &f, 1500);
+        app.touch(Touch::Up(0), &f, 1550);
         assert!(!app.charge_shown(), "the touch sent it away");
         assert_eq!(app.screen(), Screen::Home, "and pressed nothing");
         app.tick(1000 + CHARGE_MS);
@@ -423,9 +430,9 @@ mod tests {
         app.tick(0);
         press(&mut app, Key::Power, 1000);
         assert!(!app.display_on(), "touches and keys take the screen as off at once");
-        assert_eq!(app.panel(1000), Some(SLIDER_START), "while its content goes dark under the backlight it had");
+        assert_eq!(app.panel(1000), Some(START_BRIGHTNESS), "while its content goes dark under the backlight it had");
         assert_eq!(app.deadline(1000), Some(0), "a frame at a time");
-        assert_eq!(app.panel(1300), Some(SLIDER_START));
+        assert_eq!(app.panel(1300), Some(START_BRIGHTNESS));
         app.tick(1365);
         assert_eq!(app.panel(1365), None, "then the panel goes off");
         assert_eq!(app.deadline(1365), None);
@@ -520,13 +527,13 @@ mod tests {
         let mut app = App::new(Screen::Reboot, W, H, PPD);
         let track = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::Confirm(Confirm::Reboot)).unwrap().rect;
         let y = track.centre().1;
-        app.touch(Touch::Down(track.x + track.h / 2.0, y), &f, 0);
-        app.touch(Touch::Move(track.x + track.w * 0.6, y), &f, 10);
+        app.touch(Touch::Down(0, track.x + track.h / 2.0, y), &f, 0);
+        app.touch(Touch::Move(0, track.x + track.w * 0.6, y), &f, 10);
         assert!(app.state.confirm > 0.0);
         press(&mut app, Key::Power, 20);
         assert_eq!(app.state.confirm, 0.0, "the knob is back at the start");
-        app.touch(Touch::Move(track.x + track.w, y), &f, 30);
-        assert!(app.touch(Touch::Up, &f, 40).is_empty(), "no reboot from a dark panel");
+        app.touch(Touch::Move(0, track.x + track.w, y), &f, 30);
+        assert!(app.touch(Touch::Up(0), &f, 40).is_empty(), "no reboot from a dark panel");
         assert!(!app.display_on());
     }
 
@@ -538,7 +545,7 @@ mod tests {
         assert_eq!(app.deadline(0), None);
         let day = 24 * 3600 * 1000;
         app.tick(day);
-        assert_eq!(app.panel(day), Some(SLIDER_START));
+        assert_eq!(app.panel(day), Some(START_BRIGHTNESS));
     }
 
     #[test]

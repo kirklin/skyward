@@ -38,13 +38,40 @@ pub enum FileOp {
     Move,
 }
 
-/// An entry picked to copy or move, while the file manager looks for the
-/// folder it goes to.
+/// Why a folder was not made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FolderRefused {
+    /// An entry of the folder it goes in has the name, as the folder
+    /// compares names: shared storage takes names in any case.
+    Taken,
+    /// The folder it goes in is on a filesystem shown read only.
+    ReadOnly,
+    /// What went wrong, as the system says it.
+    Failed(String),
+}
+
+/// The entries picked to copy or move, while the file manager looks for
+/// the folder they go to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Clip {
     pub op: FileOp,
-    /// Where the entry is.
-    pub path: String,
+    /// Where each entry is, in the order the folder they were picked in
+    /// lists them.
+    pub paths: Vec<String>,
+}
+
+/// A copy or move waiting on what to do with the names taken where it
+/// goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Clash {
+    pub clip: Clip,
+    /// The folder the entry goes to.
+    pub into: String,
+    /// The names taken there.
+    pub taken: Vec<String>,
+    /// One of those names is a folder's there and a folder's among the
+    /// entries going.
+    pub folders: bool,
 }
 
 /// What to do with an entry of the same name already where one goes.
@@ -52,18 +79,32 @@ pub struct Clip {
 pub enum ClashChoice {
     /// The new entry takes the old one's place.
     Replace,
+    /// A folder's entries go into the folder of its name, each taking the
+    /// place of the one of its name there; what only the old folder holds
+    /// stays.
+    Merge,
     /// The old entry stays, and the new one is left out.
     Skip,
     /// The new entry gets a name of its own beside the old one.
     KeepBoth,
 }
 
-/// Work on files as its page shows it.
+/// Work on files as its page shows it: the entries it covers, and for a
+/// copy or move the folder they go into.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FileTask {
-    Copy { path: String, into: String },
-    Move { path: String, into: String },
-    Delete { path: String },
+    Copy { paths: Vec<String>, into: String },
+    Move { paths: Vec<String>, into: String },
+    Delete { paths: Vec<String> },
+}
+
+impl FileTask {
+    /// Where each entry the work covers is.
+    pub fn paths(&self) -> &[String] {
+        match self {
+            FileTask::Copy { paths, .. } | FileTask::Move { paths, .. } | FileTask::Delete { paths } => paths,
+        }
+    }
 }
 
 /// How work on files ended.
@@ -83,6 +124,8 @@ pub struct FileJob {
     /// Bytes and entries, each as done and out of how many; none while the
     /// work still measures what it covers.
     pub progress: Option<((u64, u64), (u64, u64))>,
+    /// How many of the entries the work covers it is through with.
+    pub finished: u64,
     pub outcome: Option<JobEnd>,
     /// Stopping was asked for and is under way.
     pub stopping: bool,
@@ -112,6 +155,43 @@ pub enum FileKind {
     Link { target: String, folder: bool },
     /// A device, socket or pipe.
     Special,
+    /// An entry nothing more can be told of than its name.
+    Unreadable,
+}
+
+/// What the file page tells of its entry beside what its folder lists.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FileMore {
+    /// The names of the entry's owner and group; none for a number the
+    /// phone has no name for.
+    pub owner: Option<String>,
+    pub group: Option<String>,
+    /// Its SELinux label, where its filesystem keeps one.
+    pub label: Option<String>,
+    /// What a folder holds, in bytes.
+    pub size: FolderSize,
+    /// A file's checksums.
+    pub sums: FileSums,
+}
+
+/// How many bytes a folder holds, with every folder in it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FolderSize {
+    #[default]
+    Measuring,
+    Known(u64),
+    /// Something in it could not be read.
+    Unreadable,
+}
+
+/// The checksums of a file, worked out once asked for.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum FileSums {
+    #[default]
+    Unasked,
+    /// Being worked out: what share of the file is read.
+    Working(f32),
+    Known { md5: String, sha256: String },
 }
 
 /// A folder as a list of its entries shows it: where it is, what is in it
@@ -187,7 +267,7 @@ fn installable(e: &FileRow) -> bool {
     match e.kind {
         FileKind::Folder { .. } | FileKind::Link { folder: true, .. } => true,
         FileKind::File | FileKind::Link { folder: false, .. } => installs(e),
-        FileKind::Special => false,
+        FileKind::Special | FileKind::Unreadable => false,
     }
 }
 
@@ -208,33 +288,173 @@ impl App {
     /// enough to, with a tap of the motor.
     pub(super) fn held_entry(&mut self, i: usize) -> Vec<Effect> {
         let entry = self.state.files.entry(i).clone();
+        let tap = self.touch_feedback(HapticScene::LongPress, true);
+        self.show_entry(entry).into_iter().chain(tap).collect()
+    }
+
+    /// Open what can be done with `entry` of the folder shown, with what is
+    /// to be looked up of it.
+    pub(super) fn show_entry(&mut self, entry: FileRow) -> Vec<Effect> {
+        let inspect = Effect::Inspect { path: self.state.files.inside(&entry.name), folder: matches!(entry.kind, FileKind::Folder { .. }) };
         self.state.file = Some(entry);
+        self.state.file_more = FileMore::default();
         self.state.asking_delete = false;
         self.open(Screen::FileInfo);
-        if self.state.vibrate {
-            vec![Effect::Haptic]
-        } else {
-            Vec::new()
+        vec![inspect]
+    }
+
+    /// What the phone tells of the entry at `path`, the one the file page
+    /// describes: the names of its owner and group, and its label.
+    pub fn file_inspected(&mut self, path: &str, owner: Option<String>, group: Option<String>, label: Option<String>) {
+        if self.describes(path) {
+            let more = &mut self.state.file_more;
+            (more.owner, more.group, more.label) = (owner, group, label);
+            self.refresh();
         }
     }
 
-    /// Names are taken in `into` where a copy or move of `path` goes: what
-    /// to do with them is the user's to choose.
-    pub fn file_clash(&mut self, op: FileOp, path: String, into: String, taken: Vec<String>) {
-        self.state.clash = Some((Clip { op, path }, into, taken));
+    /// How many bytes the folder at `path` holds; none where something in
+    /// it could not be read.
+    pub fn folder_measured(&mut self, path: &str, size: Option<u64>) {
+        if self.describes(path) {
+            self.state.file_more.size = size.map_or(FolderSize::Unreadable, FolderSize::Known);
+            self.refresh();
+        }
+    }
+
+    /// How far the checksums of the file at `path` have come, or what they
+    /// are, or why they could not be worked out.
+    pub fn file_summed(&mut self, path: &str, sums: Result<FileSums, String>, now: u64) {
+        if !self.describes(path) {
+            return;
+        }
+        self.state.file_more.sums = match sums {
+            Ok(sums) => sums,
+            Err(why) => {
+                self.report(&texts::toast::read_failed(self.state.lang, why), now);
+                FileSums::Unasked
+            }
+        };
+        if self.screen() == Screen::FileInfo {
+            self.refresh();
+        }
+    }
+
+    /// Whether the file page describes the entry at `path`, itself or under
+    /// a page opened from it.
+    fn describes(&self, path: &str) -> bool {
+        self.state.file.as_ref().is_some_and(|e| self.state.files.inside(&e.name) == path)
+    }
+
+    /// Have the entries of the folder shown ticked, none of them yet, or
+    /// stop having them ticked. The keys stay on the entry they were on,
+    /// whose row now ticks it or opens it.
+    pub(super) fn set_ticking(&mut self, on: bool) {
+        self.state.ticked = on.then(BTreeSet::new);
+        let folder = self.stack.iter_mut().find(|(screen, _, _)| *screen == Screen::Files);
+        if let Some((_, _, Focus::On(spot))) = folder {
+            spot.stop = match spot.stop {
+                Stop::Hit(Action::OpenEntry(k)) if on => Stop::Hit(Action::TickEntry(k)),
+                Stop::Hit(Action::TickEntry(k)) if !on => Stop::Hit(Action::OpenEntry(k)),
+                other => other,
+            };
+        }
+        self.refresh();
+    }
+
+    /// Whether a list is open under a round button of the bar: the file
+    /// manager's, the editor's, or the terminal's.
+    pub(super) fn menu_open(&self) -> bool {
+        self.state.folder_menu || self.state.editor.as_ref().is_some_and(|ed| ed.menu) || self.term.as_ref().is_some_and(|term| term.menu)
+    }
+
+    /// Close the list open under the file manager's round button, the
+    /// editor's or the terminal's, if one is open. The page under it
+    /// stands as drawn with the list taken off it, and the keys go back
+    /// from a choice of the list to the button.
+    pub(super) fn close_menu(&mut self) {
+        let (of, button) = if std::mem::take(&mut self.state.folder_menu) {
+            // Where a file to install is chosen, the button is that page's.
+            let page = self.screen();
+            (if matches!(page, Screen::Choose(_)) { page } else { Screen::Files }, Action::OpenFolderMenu)
+        } else if let Some(ed) = self.state.editor.as_mut().filter(|ed| ed.menu) {
+            ed.menu = false;
+            (Screen::Editor, Action::Edit(EditPart::Do(EditAct::Menu)))
+        } else if let Some(term) = self.term.as_mut().filter(|term| term.menu) {
+            term.menu = false;
+            (Screen::Terminal, Action::Term(TermPart::Do(TermAct::Menu)))
+        } else {
+            return;
+        };
+        let page = self.stack.iter_mut().find(|(screen, _, _)| *screen == of);
+        if let Some((_, _, focus @ Focus::On(Spot { group: Group::Menu, .. }))) = page {
+            *focus = Focus::On(Spot { stop: Stop::Button(button), group: Group::Fixed, rect: Rect::new(0.0, 0.0, 0.0, 0.0) });
+        }
+        if self.screen() == of
+            && let Some(frame) = &mut self.frame
+        {
+            frame.menu = None;
+        }
+        self.spots = None;
+        self.layer = None;
+        self.dirty = true;
+    }
+
+    /// How making a folder in the folder shown went, told once the folder
+    /// is listed again. Made, the folder comes back with the new one in
+    /// view and the keys on it; refused, the page it was named on says why.
+    pub fn folder_made(&mut self, outcome: Result<String, FolderRefused>, now: u64) {
+        let l = self.state.lang;
+        let name = match outcome {
+            Ok(name) => name,
+            Err(FolderRefused::Taken) => return self.say_taken(now),
+            Err(FolderRefused::ReadOnly) => return self.say(l.pick(texts::toast::NEW_FOLDER_READ_ONLY), now),
+            Err(FolderRefused::Failed(why)) => return self.report(&texts::toast::new_folder_failed(l, why), now),
+        };
+        self.leave(true);
+        while self.screen() == Screen::NewFolder {
+            self.stack.pop();
+        }
+        self.settle_page();
+        self.refresh();
+        let listed = self.state.files.entries.as_ref().ok().and_then(|entries| entries.iter().position(|e| e.name == name));
+        if let Some(k) = listed.filter(|_| self.screen() == Screen::Files) {
+            let row = Action::OpenEntry(k);
+            self.top_mut().2 = Focus::On(Spot { stop: Stop::Hit(row), group: Group::Page, rect: Rect::new(0.0, 0.0, 0.0, 0.0) });
+            self.bring = Some((row, None));
+        }
+    }
+
+    /// Where each entry ticked is, in the order the folder lists them.
+    pub(super) fn ticked_paths(&self) -> Vec<String> {
+        let ticked = self.state.ticked.as_ref().expect("entries are ticked while the folder has them ticked");
+        let entries = self.state.files.entries.as_ref().expect("entries are ticked in a folder that was read");
+        entries.iter().filter(|e| ticked.contains(&e.name)).map(|e| self.state.files.inside(&e.name)).collect()
+    }
+
+    /// The names `taken` are entries of `into` already, where a copy or
+    /// move of `paths` goes: what to do with them is the user's to choose.
+    /// `folders` where one of them is a folder going where a folder is,
+    /// which can be merged.
+    pub fn file_clash(&mut self, op: FileOp, paths: Vec<String>, into: String, taken: Vec<String>, folders: bool) {
+        self.state.clash = Some(Clash { clip: Clip { op, paths }, into, taken, folders });
         self.open(Screen::Clash);
     }
 
     /// Work on files has begun: its page shows how far it comes, in place
-    /// of the page of an entry being deleted.
+    /// of the page that asked before deleting. The entries ticked are let
+    /// go, as the work is theirs now.
     pub fn file_job_started(&mut self, task: FileTask) {
         if matches!(task, FileTask::Copy { .. } | FileTask::Move { .. }) {
             self.state.clip = None;
         }
-        self.state.job = Some(FileJob { task, progress: None, outcome: None, stopping: false });
-        // The work's page takes the place of the entry's page, sliding in
-        // over it.
-        if self.screen() == Screen::FileInfo {
+        self.state.job = Some(FileJob { task, progress: None, finished: 0, outcome: None, stopping: false });
+        if self.state.ticked.is_some() {
+            self.set_ticking(false);
+        }
+        // The work's page takes the place of the page that asked, sliding
+        // in over it.
+        if matches!(self.screen(), Screen::FileInfo | Screen::DeleteEntries) {
             self.leave(false);
             self.state.file = None;
             self.state.asking_delete = false;
@@ -243,10 +463,12 @@ impl App {
         self.open(Screen::FileJob);
     }
 
-    /// How far work on files has come, in bytes and in entries.
-    pub fn file_progress(&mut self, bytes: (u64, u64), entries: (u64, u64)) {
+    /// How far work on files has come, in bytes and in entries, and how
+    /// many of the entries it covers it is through with.
+    pub fn file_progress(&mut self, bytes: (u64, u64), entries: (u64, u64), finished: u64) {
         let job = self.state.job.as_mut().expect("only work under way moves on");
         job.progress = Some((bytes, entries));
+        job.finished = finished;
         if self.screen() == Screen::FileJob {
             self.refresh();
         }
@@ -285,6 +507,8 @@ impl App {
     /// The runtime listed a folder for the file manager at `listed`, in Unix
     /// seconds, or could not: it becomes the folder shown.
     pub fn set_files(&mut self, folder: String, files: Result<Vec<FileRow>, String>, listed: i64) {
+        let shown = |e: &FileRow| self.state.show_hidden || !e.name.starts_with('.');
+        let files = files.map(|entries| entries.into_iter().filter(shown).collect());
         self.show_folder(Screen::Files, folder, files, listed);
     }
 
@@ -308,14 +532,23 @@ impl App {
         self.state.usb_drive = drive;
         self.state.drive = Folder::new("");
         self.refresh();
+        // The file manager looks again at a folder the drive shows in.
+        let mount = std::path::Path::new(USB_DRIVE);
+        let files = std::path::Path::new(&self.state.files.path);
+        if self.screen() == Screen::Files && (files.starts_with(mount) || mount.parent() == Some(files)) {
+            return vec![Effect::ReadDir(self.state.files.path.clone())];
+        }
         let gone = !self.state.place_open(Place::UsbDrive) && self.state.restore.as_ref().is_some_and(|(e, _)| e.place == Place::UsbDrive);
         match self.screen() {
-            Screen::RestoreBackup if gone => {
+            Screen::RestoreBackup | Screen::BackupName if gone => {
                 self.state.restore = None;
+                self.state.naming = None;
                 self.state.asking_delete = false;
                 self.state.confirm = 0.0;
                 self.leave(true);
-                self.stack.pop();
+                while matches!(self.screen(), Screen::RestoreBackup | Screen::BackupName) {
+                    self.stack.pop();
+                }
                 self.settle_page();
                 return vec![self.find_backups()];
             }
@@ -338,7 +571,10 @@ impl App {
     /// `folder` becomes the one the list on page `screen` shows. A folder
     /// gone back up to shows where it was left, as the stock file manager
     /// does; any other starts from its top.
-    fn show_folder(&mut self, screen: Screen, folder: String, files: Result<Vec<FileRow>, String>, listed: i64) {
+    fn show_folder(&mut self, screen: Screen, folder: String, mut files: Result<Vec<FileRow>, String>, listed: i64) {
+        if let Ok(entries) = &mut files {
+            self.state.order.sort(entries);
+        }
         let left = &self.state.folder(screen).path;
         if folder != *left && self.screen() == screen {
             // Climbing out of a folder, the keys come back to it; any other
@@ -365,7 +601,23 @@ impl App {
             && let (Some(file), Ok(entries)) = (self.state.file.as_mut(), &files)
             && let Some(listed) = entries.iter().find(|e| e.name == file.name)
         {
+            // Another content has other checksums.
+            if (file.size, file.modified) != (listed.size, listed.modified) {
+                self.state.file_more.sums = FileSums::Unasked;
+            }
             *file = listed.clone();
+        }
+        // Ticks stand for entries of the folder they were made in, as far
+        // as it still holds them.
+        if screen == Screen::Files {
+            match (&files, folder == self.state.files.path) {
+                (Ok(entries), true) => {
+                    if let Some(ticked) = self.state.ticked.as_mut() {
+                        ticked.retain(|name| entries.iter().any(|e| e.name == *name));
+                    }
+                }
+                _ => self.state.ticked = None,
+            }
         }
         let shown = self.state.folder_mut(screen);
         shown.path = folder;
@@ -379,6 +631,7 @@ impl App {
 mod tests {
     use super::*;
     use crate::app::testing::*;
+    use crate::widgets::Glyph;
     use skyward_install::Failure;
 
     #[test]
@@ -394,9 +647,10 @@ mod tests {
         assert_eq!(app.key(Key::Back, 0), vec![Effect::ReadDir("/".into())], "back climbs a folder");
         assert_eq!(app.screen(), Screen::Files);
         app.set_files("/".into(), Ok(vec![entry("vmlinux", FileKind::File), entry("init.rc", FileKind::File)]), LISTED);
-        assert_eq!(tap(&mut app, &f, &i, Action::OpenEntry(1)), vec![Effect::OpenText("/init.rc".into())], "a text file opens to edit");
+        assert_eq!(tap(&mut app, &f, &i, Action::OpenEntry(0)), vec![Effect::OpenText("/init.rc".into())], "a text file opens to edit");
         assert_eq!(app.screen(), Screen::Files);
-        tap(&mut app, &f, &i, Action::OpenEntry(0));
+        let inspect = Effect::Inspect { path: "/vmlinux".into(), folder: false };
+        assert_eq!(tap(&mut app, &f, &i, Action::OpenEntry(1)), vec![inspect]);
         assert_eq!(app.screen(), Screen::FileInfo);
         assert_eq!(app.state.file.as_ref().map(|e| e.name.as_str()), Some("vmlinux"));
         app.key(Key::Back, 0);
@@ -427,7 +681,7 @@ mod tests {
         ];
         app.set_place(Place::Storage, String::new(), Ok(listed), LISTED);
         let shown: Vec<&str> = app.state.storage.entries.as_ref().expect("listed").iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(shown, ["Download", "OTA.ZIP", "boot.img"], "folders and what can be installed, hidden ones left out");
+        assert_eq!(shown, ["Download", "boot.img", "OTA.ZIP"], "folders and what can be installed, hidden ones left out");
         assert_eq!(tap(&mut app, &f, &i, Action::ChooseEntry(0)), vec![Effect::ReadPlace(Place::Storage, "Download".into())]);
         app.set_place(Place::Storage, "Download".into(), Ok(vec![entry("ota.zip", FileKind::File)]), LISTED);
         assert_eq!(tap(&mut app, &f, &i, Action::ChooseEntry(0)), vec![Effect::InstallFile(Place::Storage, "Download/ota.zip".into())]);
@@ -489,13 +743,13 @@ mod tests {
         let (f, i) = (fonts(), info());
         let mut app = in_sdcard(&f, &i);
         let (x, y) = spot(&mut app, &f, &i, Action::OpenEntry(0));
-        app.touch(Touch::Down(x, y), &f, 1000);
+        app.touch(Touch::Down(0, x, y), &f, 1000);
         assert_eq!(app.deadline(1000), Some(1000 + LONG_PRESS_MS), "the press is timed");
         assert!(app.tick(1000 + LONG_PRESS_MS - 1).is_empty());
-        assert_eq!(app.tick(1000 + LONG_PRESS_MS), vec![Effect::Haptic], "held long enough, it opens with a tap of the motor");
+        assert_eq!(app.tick(1000 + LONG_PRESS_MS), vec![Effect::Inspect { path: "/sdcard/DCIM".into(), folder: true }, Effect::Haptic], "held long enough, it opens with a tap of the motor");
         assert_eq!(app.screen(), Screen::FileInfo);
         assert_eq!(app.state.file.as_ref().map(|e| e.name.as_str()), Some("DCIM"));
-        assert!(app.touch(Touch::Up, &f, 1500).is_empty(), "lifting does not open the folder as well");
+        assert!(app.touch(Touch::Up(0), &f, 1500).is_empty(), "lifting does not open the folder as well");
         assert_eq!(app.screen(), Screen::FileInfo);
     }
 
@@ -506,16 +760,16 @@ mod tests {
         hold_entry(&mut app, &f, &i, 1);
         assert!(tap(&mut app, &f, &i, Action::PickEntry(FileOp::Copy)).is_empty());
         assert_eq!(app.screen(), Screen::Files, "back to the folders to pick one");
-        assert_eq!(app.state.clip, Some(Clip { op: FileOp::Copy, path: "/sdcard/a.zip".into() }));
+        assert_eq!(app.state.clip, Some(Clip { op: FileOp::Copy, paths: vec!["/sdcard/a.zip".into()] }));
         assert!(app.frame(&f, &i).dock.is_some(), "the bar is held at the bottom");
         assert_eq!(tap(&mut app, &f, &i, Action::OpenEntry(0)), vec![Effect::ReadDir("/sdcard/DCIM".into())]);
         app.set_files("/sdcard/DCIM".into(), Ok(Vec::new()), LISTED);
-        let paste = Effect::Paste { op: FileOp::Copy, path: "/sdcard/a.zip".into(), into: "/sdcard/DCIM".into(), clash: None };
+        let paste = Effect::Paste { op: FileOp::Copy, paths: vec!["/sdcard/a.zip".into()], into: "/sdcard/DCIM".into(), clash: None };
         assert_eq!(tap(&mut app, &f, &i, Action::Paste), vec![paste]);
-        app.file_job_started(FileTask::Copy { path: "/sdcard/a.zip".into(), into: "/sdcard/DCIM".into() });
+        app.file_job_started(FileTask::Copy { paths: vec!["/sdcard/a.zip".into()], into: "/sdcard/DCIM".into() });
         assert_eq!(app.state.clip, None, "the entry is put down once the copy starts");
         assert_eq!(app.screen(), Screen::FileJob);
-        app.file_progress((50, 100), (0, 1));
+        app.file_progress((50, 100), (0, 1), 0);
         assert_eq!(app.key(Key::Back, 0), Vec::new());
         assert_eq!(app.screen(), Screen::FileJob, "the page stays while the copy runs");
         app.file_job_ended(JobEnd::Done, 0);
@@ -528,7 +782,7 @@ mod tests {
         let (f, i) = (fonts(), info());
         let mut app = in_sdcard(&f, &i);
         let paste = |app: &mut App, op: FileOp, path: &str| {
-            app.state.clip = Some(Clip { op, path: path.into() });
+            app.state.clip = Some(Clip { op, paths: vec![path.into()] });
             app.toast = None;
             app.refresh();
             tap(app, &f, &i, Action::Paste)
@@ -538,7 +792,7 @@ mod tests {
         assert!(paste(&mut app, FileOp::Move, "/sdcard/a.zip").is_empty());
         assert_eq!(app.toast.as_ref().map(|t| t.0.as_str()), Some("\"a.zip\"已在该文件夹中"));
         assert!(app.state.clip.is_some(), "the entry stays picked, for another folder");
-        let copy = Effect::Paste { op: FileOp::Copy, path: "/sdcard/a.zip".into(), into: "/sdcard".into(), clash: None };
+        let copy = Effect::Paste { op: FileOp::Copy, paths: vec!["/sdcard/a.zip".into()], into: "/sdcard".into(), clash: None };
         assert_eq!(paste(&mut app, FileOp::Copy, "/sdcard/a.zip"), vec![copy], "a copy where the entry is makes a second one");
     }
 
@@ -546,20 +800,28 @@ mod tests {
     fn a_taken_name_waits_for_the_user_to_choose() {
         let (f, i) = (fonts(), info());
         let mut app = in_sdcard(&f, &i);
-        app.state.clip = Some(Clip { op: FileOp::Move, path: "/tmp/a.zip".into() });
-        app.file_clash(FileOp::Move, "/tmp/a.zip".into(), "/sdcard".into(), vec!["a.zip".into()]);
+        let picked = || vec![String::from("/tmp/a.zip")];
+        app.state.clip = Some(Clip { op: FileOp::Move, paths: picked() });
+        app.file_clash(FileOp::Move, picked(), "/sdcard".into(), vec!["a.zip".into()], false);
         assert_eq!(app.screen(), Screen::Clash);
-        let paste = Effect::Paste { op: FileOp::Move, path: "/tmp/a.zip".into(), into: "/sdcard".into(), clash: Some(ClashChoice::KeepBoth) };
+        let merge = Action::Resolve(ClashChoice::Merge);
+        assert!(!app.frame(&f, &i).hits.iter().any(|h| h.action == merge), "a file is not merged into another");
+        let paste = Effect::Paste { op: FileOp::Move, paths: picked(), into: "/sdcard".into(), clash: Some(ClashChoice::KeepBoth) };
         assert_eq!(tap(&mut app, &f, &i, Action::Resolve(ClashChoice::KeepBoth)), vec![paste]);
         assert_eq!(app.screen(), Screen::Files);
-        app.file_clash(FileOp::Move, "/tmp/a.zip".into(), "/sdcard".into(), vec!["a.zip".into()]);
+        app.file_clash(FileOp::Move, picked(), "/sdcard".into(), vec!["a.zip".into()], false);
         app.key(Key::Back, 0);
         assert_eq!(app.screen(), Screen::Files, "turning the choice down goes back to the folder");
         assert!(app.state.clip.is_some(), "with the entry still picked, for another folder");
-        app.file_clash(FileOp::Move, "/tmp/a.zip".into(), "/sdcard".into(), vec!["a.zip".into()]);
+        app.file_clash(FileOp::Move, picked(), "/sdcard".into(), vec!["a.zip".into()], false);
         assert!(tap(&mut app, &f, &i, Action::Resolve(ClashChoice::Skip)).is_empty(), "skipping the entry leaves nothing to do");
         assert_eq!(app.screen(), Screen::Files);
         assert_eq!(app.state.clip, None, "and nothing picked");
+        let folder = || vec![String::from("/tmp/DCIM")];
+        app.state.clip = Some(Clip { op: FileOp::Copy, paths: folder() });
+        app.file_clash(FileOp::Copy, folder(), "/sdcard".into(), vec!["DCIM".into()], true);
+        let paste = Effect::Paste { op: FileOp::Copy, paths: folder(), into: "/sdcard".into(), clash: Some(ClashChoice::Merge) };
+        assert_eq!(tap(&mut app, &f, &i, merge), vec![paste], "a folder goes into the folder of its name");
     }
 
     #[test]
@@ -579,12 +841,42 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_come_back_to_from_the_terminal_is_read_again_where_it_was() {
+        let (f, i) = (fonts(), info());
+        let mut app = in_sdcard(&f, &i);
+        let listed: Vec<FileRow> = (0..60).map(|k| entry(&format!("file-{k:02}"), FileKind::File)).collect();
+        app.set_files("/sdcard".into(), Ok(listed.clone()), LISTED);
+        app.frame(&f, &i);
+        app.top_mut().1 = 900.0;
+        tap(&mut app, &f, &i, Action::TerminalHere);
+        app.term_started(20, 40);
+        assert_eq!(app.key(Key::Back, 1000), vec![Effect::ReadDir("/sdcard".into())]);
+        app.set_files("/sdcard".into(), Ok(listed[1..].to_vec()), LISTED);
+        app.frame(&f, &i);
+        assert_eq!(app.top().1, 900.0);
+        app.set_files("/sdcard".into(), Ok(listed[..2].to_vec()), LISTED);
+        app.frame(&f, &i);
+        assert_eq!(app.top().1, 0.0, "a folder that no longer fills the page stands at its top");
+    }
+
+    #[test]
+    fn a_drive_pulled_out_has_its_folder_read_again() {
+        let (f, i) = (fonts(), info());
+        let mut app = in_sdcard(&f, &i);
+        assert!(app.set_usb_drive(Some(UsbDrive::Shown)).is_empty(), "another folder stands as it is");
+        let on_drive = format!("{USB_DRIVE}/ROMs");
+        app.set_files(on_drive.clone(), Ok(vec![entry("ota.zip", FileKind::File)]), LISTED);
+        assert_eq!(app.set_usb_drive(None), vec![Effect::ReadDir(on_drive)]);
+    }
+
+    #[test]
     fn a_file_opened_as_an_install_ends_waits_for_it() {
         let (f, i) = (fonts(), info());
         let mut app = in_sdcard(&f, &i);
         tap(&mut app, &f, &i, Action::OpenEntry(1));
         app.install(Event::Image { kind: ImageKind::Dtbo, size: 1 << 20, partitions: slotted(&["dtbo"]) }, 0);
-        assert_eq!(app.key(Key::Back, 1000), vec![Effect::Cancel]);
+        let again = Effect::ReadDir("/sdcard".into());
+        assert_eq!(app.key(Key::Back, 1000), vec![Effect::Cancel, again], "a script may have changed the folder");
         assert_eq!(app.screen(), Screen::Files);
         assert!(tap_at(&mut app, &f, &i, Action::OpenEntry(1), 2000).is_empty());
         assert_eq!(toast(&app), Some("上一次安装尚未结束，请稍后再试"));
@@ -617,8 +909,8 @@ mod tests {
         hold_entry(&mut app, &f, &i, 1);
         assert!(app.frame(&f, &i).hits.iter().all(|h| h.action != Action::Confirm(Confirm::DeleteEntry)));
         tap(&mut app, &f, &i, Action::AskDelete);
-        assert_eq!(swipe(&mut app, &f, &i, Confirm::DeleteEntry), vec![Effect::Delete("/sdcard/a.zip".into())]);
-        app.file_job_started(FileTask::Delete { path: "/sdcard/a.zip".into() });
+        assert_eq!(swipe(&mut app, &f, &i, Confirm::DeleteEntry), vec![Effect::Delete(vec!["/sdcard/a.zip".into()])]);
+        app.file_job_started(FileTask::Delete { paths: vec!["/sdcard/a.zip".into()] });
         assert_eq!(app.screen(), Screen::FileJob);
         assert_eq!(tap(&mut app, &f, &i, Action::StopJob), vec![Effect::StopJob]);
         app.key(Key::Back, 0);
@@ -629,16 +921,430 @@ mod tests {
         assert_eq!(app.screen(), Screen::Files, "back past the entry's page, which was for an entry being deleted");
     }
 
+    /// A folder of four entries with its entries being ticked.
+    fn ticking(f: &Fonts, i: &DeviceInfo) -> App {
+        let mut app = in_sdcard(f, i);
+        let listed = vec![entry("DCIM", folder(2)), entry("Music", folder(0)), entry("a.zip", FileKind::File), entry("b.txt", FileKind::File)];
+        app.set_files("/sdcard".into(), Ok(listed), LISTED);
+        tap(&mut app, f, i, Action::OpenFolderMenu);
+        assert!(tap(&mut app, f, i, Action::TickEntries).is_empty());
+        app
+    }
+
+    /// What the list open over the folder offers, from the top; nothing
+    /// while it is closed.
+    fn offered(app: &mut App, f: &Fonts, i: &DeviceInfo) -> Vec<Action> {
+        app.frame(f, i).menu.as_ref().map_or_else(Vec::new, |menu| menu.hits.iter().map(|h| h.action).collect())
+    }
+
+    fn ticked(app: &App) -> Vec<&str> {
+        app.state.ticked.as_ref().expect("the entries are being ticked").iter().map(String::as_str).collect()
+    }
+
+    #[test]
+    fn the_bars_second_button_has_the_entries_ticked_and_back_ends_it() {
+        let (f, i) = (fonts(), info());
+        let mut app = in_sdcard(&f, &i);
+        let fr = app.frame(&f, &i);
+        assert_eq!(fr.buttons.get(1), Some(&BarButton::new(Glyph::More, Action::OpenFolderMenu)), "beside the terminal's button");
+        assert_eq!(fr.buttons[0].action, Action::TerminalHere);
+        assert!(fr.dock.is_none() && fr.menu.is_none());
+        assert!(tap(&mut app, &f, &i, Action::OpenFolderMenu).is_empty());
+        assert_eq!(offered(&mut app, &f, &i), folder_choices(&[Action::TickEntries, Action::NewFolder, Action::NewFile]));
+        assert!(tap(&mut app, &f, &i, Action::TickEntries).is_empty());
+        assert!(!app.state.folder_menu, "the list closes as its choice is taken");
+        assert_eq!(ticked(&app), [""; 0], "none is ticked to begin with");
+        let fr = app.frame(&f, &i);
+        assert_eq!(&*fr.title, "请选择项目");
+        assert_eq!(fr.buttons, [BarButton::new(Glyph::TickAll, Action::TickAll)], "one button, which ticks them all");
+        let bar: Vec<Action> = fr.dock.as_ref().expect("the bar is held at the bottom").hits.iter().map(|h| h.action).collect();
+        assert_eq!(bar, [Action::PickTicked(FileOp::Copy), Action::PickTicked(FileOp::Move), Action::DeleteTicked]);
+        assert!(tap(&mut app, &f, &i, Action::TickEntry(1)).is_empty(), "a row ticks its entry and opens nothing");
+        assert_eq!((app.screen(), ticked(&app)), (Screen::Files, vec!["a.zip"]));
+        assert_eq!(&*app.frame(&f, &i).title, "已选择 1 项");
+        tap(&mut app, &f, &i, Action::TickEntry(1));
+        assert_eq!(ticked(&app), [""; 0], "and unticks it");
+        tap(&mut app, &f, &i, Action::TickAll);
+        assert_eq!(ticked(&app), ["DCIM", "a.zip"]);
+        assert_eq!(&*app.frame(&f, &i).title, "已选择 2 项");
+        tap(&mut app, &f, &i, Action::TickAll);
+        assert_eq!(ticked(&app), [""; 0], "with all ticked, the button unticks them");
+        tap(&mut app, &f, &i, Action::TickEntry(0));
+        assert!(app.key(Key::Back, 0).is_empty(), "back ends the ticking and climbs nowhere");
+        assert_eq!((app.screen(), &app.state.ticked, app.state.files.path.as_str()), (Screen::Files, &None, "/sdcard"));
+        assert!(answers(&mut app, &f, &i, Action::OpenFolderMenu));
+        assert_eq!(app.key(Key::Back, 0), vec![Effect::ReadDir("/".into())], "and back again climbs as before");
+    }
+
+    #[test]
+    fn a_row_held_while_entries_are_ticked_only_ticks_its_entry() {
+        let (f, i) = (fonts(), info());
+        let mut app = ticking(&f, &i);
+        let (x, y) = spot(&mut app, &f, &i, Action::TickEntry(0));
+        app.touch(Touch::Down(0, x, y), &f, 1000);
+        assert!(app.tick(1000 + LONG_PRESS_MS).is_empty());
+        assert_eq!(app.screen(), Screen::Files, "no page opens for the entry");
+        app.touch(Touch::Up(0), &f, 1000 + LONG_PRESS_MS + 100);
+        assert_eq!((app.screen(), ticked(&app)), (Screen::Files, vec!["DCIM"]));
+    }
+
+    #[test]
+    fn an_empty_folder_and_one_with_entries_picked_offer_no_ticking() {
+        let (f, i) = (fonts(), info());
+        let mut app = in_sdcard(&f, &i);
+        app.state.clip = Some(Clip { op: FileOp::Copy, paths: vec!["/tmp/a".into()] });
+        app.refresh();
+        tap(&mut app, &f, &i, Action::OpenFolderMenu);
+        let make = [Action::NewFolder, Action::NewFile];
+        assert_eq!(offered(&mut app, &f, &i), folder_choices(&make), "the bar at the bottom is the paste bar's");
+        app.key(Key::Back, 0);
+        app.state.clip = None;
+        app.set_files("/sdcard/DCIM".into(), Ok(Vec::new()), LISTED);
+        tap(&mut app, &f, &i, Action::OpenFolderMenu);
+        assert_eq!(offered(&mut app, &f, &i), [Action::NewFolder, Action::NewFile, Action::ToggleHidden], "nothing to tick or put in order");
+        app.key(Key::Back, 0);
+        app.set_files("/sdcard/DCIM".into(), Err("Permission denied (os error 13)".into()), LISTED);
+        assert!(!answers(&mut app, &f, &i, Action::OpenFolderMenu), "and nothing is done in a folder that could not be read");
+    }
+
+    #[test]
+    fn the_folders_list_closes_at_a_touch_off_it_and_at_back() {
+        let (f, i) = (fonts(), info());
+        let mut app = in_sdcard(&f, &i);
+        let t = app.theme();
+        let touch = |app: &mut App, (x, y): (f32, f32)| {
+            let mut fx = app.touch(Touch::Down(0, x, y), &f, 0);
+            fx.extend(app.touch(Touch::Up(0), &f, 0));
+            fx
+        };
+        let entry = spot(&mut app, &f, &i, Action::OpenEntry(0));
+        tap(&mut app, &f, &i, Action::OpenFolderMenu);
+        let off = |app: &mut App, (x, y): (f32, f32)| app.frame(&f, &i).menu.as_ref().expect("the list is open").hits.iter().all(|h| !h.rect.contains(x, y));
+        assert!(off(&mut app, entry));
+        assert!(touch(&mut app, entry).is_empty(), "under the list, a folder is not gone into");
+        assert_eq!((app.screen(), app.state.folder_menu), (Screen::Files, false), "the touch closes the list");
+        tap(&mut app, &f, &i, Action::OpenFolderMenu);
+        let terminal = widgets::button_rect(&t, 0).centre();
+        assert!(off(&mut app, terminal));
+        assert!(touch(&mut app, terminal).is_empty(), "nor does the bar's other button answer");
+        assert_eq!((app.screen(), app.state.folder_menu), (Screen::Files, false));
+        tap(&mut app, &f, &i, Action::OpenFolderMenu);
+        assert!(app.key(Key::Back, 0).is_empty(), "back closes the list and climbs nowhere");
+        assert_eq!((app.screen(), app.state.folder_menu, app.state.files.path.as_str()), (Screen::Files, false, "/sdcard"));
+        assert_eq!(app.key(Key::Back, 0), vec![Effect::ReadDir("/".into())], "and back again climbs as before");
+        app.frame(&f, &i);
+        assert_eq!(touch(&mut app, entry), vec![Effect::ReadDir("/sdcard/DCIM".into())], "with the list closed the folder answers again");
+    }
+
+    #[test]
+    fn a_choice_of_the_folders_list_shows_held_and_is_let_go_by_sliding_off_it() {
+        let (f, i) = (fonts(), info());
+        let mut app = in_sdcard(&f, &i);
+        let listed: Vec<FileRow> = (0..40).map(|k| entry(&format!("file-{k:02}"), FileKind::File)).collect();
+        app.set_files("/sdcard".into(), Ok(listed), LISTED);
+        let mut c = Canvas::new(W, H);
+        app.compose(&mut c, &f, &i, "12:00", 0);
+        let closed = shot(&c);
+        tap(&mut app, &f, &i, Action::OpenFolderMenu);
+        app.compose(&mut c, &f, &i, "12:00", 0);
+        let popup = app.theme().pal.popup.r;
+        let (at, size, choices) = {
+            let menu = app.frame(&f, &i).menu.as_ref().expect("the list is open");
+            (menu.at, (menu.canvas.w as i32, menu.canvas.h as i32), menu.hits.iter().map(|h| h.rect).collect::<Vec<Rect>>())
+        };
+        let end = |r: Rect| (r.x + r.w - 30.0, r.y + r.h / 2.0);
+        for &choice in &choices {
+            let (x, y) = end(choice);
+            assert_eq!(grey_at(&c, x, y), popup, "the list's card is drawn over the folder");
+        }
+        let apart = (0..H as i32).flat_map(|y| (0..W as i32).map(move |x| (x, y))).filter(|&(x, y)| {
+            let within = x >= at.0 && x < at.0 + size.0 && y >= at.1 && y < at.1 + size.1;
+            let k = ((y as u32 * W + x as u32) * 4) as usize;
+            !within && c.data[k..k + 4] != closed.data[k..k + 4]
+        });
+        assert_eq!(apart.count(), 0, "and nothing else of the folder changes");
+        let (x, y) = spot(&mut app, &f, &i, Action::NewFolder);
+        app.touch(Touch::Down(0, x, y), &f, 100);
+        assert_eq!(app.state.held, [Action::NewFolder]);
+        app.compose(&mut c, &f, &i, "12:00", 100);
+        let (first, second) = (end(choices[0]), end(choices[1]));
+        assert_eq!(grey_at(&c, first.0, first.1), popup, "the other choice stays as it was");
+        assert!(grey_at(&c, second.0, second.1) < popup, "the choice under the finger darkens");
+        app.touch(Touch::Move(0, x, y + 400.0), &f, 150);
+        assert_eq!(app.state.held, [], "slid off, the choice is let go");
+        assert!(app.touch(Touch::Up(0), &f, 200).is_empty());
+        assert_eq!((app.screen(), app.state.folder_menu, app.top().1), (Screen::Files, true, 0.0), "nothing is done, and the folder stays where it was");
+        let (x, y) = (W as f32 / 2.0, H as f32 - 200.0);
+        app.touch(Touch::Down(0, x, y), &f, 300);
+        app.touch(Touch::Up(0), &f, 300);
+        app.compose(&mut c, &f, &i, "12:00", 300);
+        assert!(c.data == closed.data, "closed, the folder shows as it did before the list opened");
+    }
+
+    #[test]
+    fn a_folder_is_named_made_and_brought_into_view() {
+        let (f, i) = (fonts(), info());
+        let mut app = in_sdcard(&f, &i);
+        let mut listed: Vec<FileRow> = (0..40).map(|k| entry(&format!("folder-{k:02}"), folder(1))).collect();
+        app.set_files("/sdcard".into(), Ok(listed.clone()), LISTED);
+        tap(&mut app, &f, &i, Action::OpenFolderMenu);
+        assert!(tap(&mut app, &f, &i, Action::NewFolder).is_empty());
+        assert_eq!((app.screen(), app.state.new_name.as_str(), app.state.folder_menu), (Screen::NewFolder, "", false));
+        assert_eq!(&*app.frame(&f, &i).title, "新建文件夹");
+        type_text(&mut app, &f, &i, "zips");
+        let make = Effect::MakeFolder { into: "/sdcard".into(), name: "zips".into() };
+        assert_eq!(tap(&mut app, &f, &i, Action::Type(Cap::Enter)), vec![make]);
+        assert_eq!(app.screen(), Screen::NewFolder, "the page stays until it hears how that went");
+        listed.push(entry("zips", folder(0)));
+        app.set_files("/sdcard".into(), Ok(listed), LISTED);
+        app.folder_made(Ok("zips".into()), 1000);
+        assert_eq!((app.screen(), app.toast.is_none()), (Screen::Files, true));
+        let t = app.theme();
+        let fr = app.frame(&f, &i);
+        let row = fr.rows.as_ref().expect("the folder lists its entries").rect(40, fr.canvas.w as f32);
+        let scroll = app.top().1;
+        assert!(scroll > 0.0, "the folder scrolls to the one made");
+        assert!(row.y - scroll >= widgets::bar_bottom(&t) && row.y + row.h - scroll <= H as f32, "which shows whole: {row:?} at {scroll}");
+        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::OpenEntry(40))), "and the keys are on it");
+        assert_eq!(app.key(Key::Back, 2000), vec![Effect::ReadDir("/".into())], "the page it was named on is gone");
+    }
+
+    #[test]
+    fn a_message_stands_above_the_bar_and_the_keys_a_page_holds_at_the_bottom() {
+        let (f, i) = (fonts(), info());
+        let mut app = in_sdcard(&f, &i);
+        let t = app.theme();
+        // The rows a message changes on the screen: the first and the last.
+        let said = |app: &mut App| {
+            let (mut with, mut without) = (Canvas::new(W, H), Canvas::new(W, H));
+            app.compose(&mut with, &f, &i, "12:00", 0);
+            app.toast = None;
+            app.refresh();
+            app.compose(&mut without, &f, &i, "12:00", 0);
+            let row = (W * 4) as usize;
+            let changed: Vec<usize> = (0..H as usize).filter(|y| with.data[y * row..(y + 1) * row] != without.data[y * row..(y + 1) * row]).collect();
+            (*changed.first().expect("the message shows") as f32, *changed.last().expect("the message shows") as f32)
+        };
+        app.say("已保存", 0);
+        let (top, _) = said(&mut app);
+        assert!((top - (H as f32 - t.m.dp(120.0))).abs() <= 1.0, "over a page that holds nothing there it stands near the bottom edge: {top}");
+        tap(&mut app, &f, &i, Action::OpenFolderMenu);
+        tap(&mut app, &f, &i, Action::TickEntries);
+        tap(&mut app, &f, &i, Action::DeleteTicked);
+        assert_eq!(toast(&app), Some("请先选择项目"));
+        let bar = H as f32 - app.frame(&f, &i).dock.as_ref().expect("the bar under the ticks").canvas.h as f32;
+        let (_, bottom) = said(&mut app);
+        assert!(bottom < bar && bar - bottom < t.m.dp(20.0), "its capsule ends just above the bar it answers for: {bottom} over {bar}");
+        app.key(Key::Back, 0);
+        tap(&mut app, &f, &i, Action::OpenFolderMenu);
+        tap(&mut app, &f, &i, Action::NewFolder);
+        tap(&mut app, &f, &i, Action::Type(Cap::Enter));
+        assert_eq!(toast(&app), Some("请输入名称"));
+        let keys = H as f32 - widgets::keyboard_height(&t);
+        let (top, bottom) = said(&mut app);
+        assert!(bottom < keys && keys - bottom < t.m.dp(20.0), "and just above the keys a name is typed on: {bottom} over {keys}");
+        assert!(top > t.m.content_top, "and under the field: {top}");
+    }
+
+    #[test]
+    fn a_new_folders_name_is_turned_down_where_it_is_typed() {
+        let (f, i) = (fonts(), info());
+        let mut app = in_sdcard(&f, &i);
+        tap(&mut app, &f, &i, Action::OpenFolderMenu);
+        tap(&mut app, &f, &i, Action::NewFolder);
+        for (name, why) in [
+            ("", "请输入名称"),
+            (".", "名称不能为\".\"或\"..\""),
+            ("..", "名称不能为\".\"或\"..\""),
+            ("a/b", "名称不能包含\"/\""),
+            ("DCIM", "该文件夹中已有\"DCIM\""),
+            ("a.zip", "该文件夹中已有\"a.zip\""),
+        ] {
+            app.state.new_name = name.into();
+            app.toast = None;
+            app.refresh();
+            assert!(tap(&mut app, &f, &i, Action::Type(Cap::Enter)).is_empty(), "{name:?} makes nothing");
+            assert_eq!((app.screen(), toast(&app)), (Screen::NewFolder, Some(why)), "{name:?}");
+        }
+        app.state.new_name = "dcim".into();
+        app.refresh();
+        let make = Effect::MakeFolder { into: "/sdcard".into(), name: "dcim".into() };
+        assert_eq!(tap(&mut app, &f, &i, Action::Type(Cap::Enter)), vec![make], "a name not listed is the folder's to take or turn down");
+        for (refused, why) in [
+            (FolderRefused::Taken, "该文件夹中已有\"dcim\""),
+            (FolderRefused::ReadOnly, "此位置为只读，无法新建文件夹"),
+            (FolderRefused::Failed("make /sdcard/dcim: No space left on device (os error 28)".into()), "新建文件夹失败：make /sdcard/dcim: No space left on device (os error 28)"),
+        ] {
+            app.toast = None;
+            app.folder_made(Err(refused), 0);
+            assert_eq!((app.screen(), toast(&app)), (Screen::NewFolder, Some(why)), "the name can be typed again");
+        }
+        assert_eq!(app.state.new_name, "dcim");
+        app.key(Key::Back, 5000);
+        assert_eq!((app.screen(), app.state.folder_menu), (Screen::Files, false), "back leaves the folder as it was");
+        tap(&mut app, &f, &i, Action::OpenFolderMenu);
+        tap(&mut app, &f, &i, Action::NewFolder);
+        assert_eq!(app.state.new_name, "", "and the next folder is named from nothing");
+    }
+
+    #[test]
+    fn the_bar_under_the_ticks_asks_for_an_entry_first() {
+        let (f, i) = (fonts(), info());
+        let mut app = ticking(&f, &i);
+        for (action, at) in [(Action::PickTicked(FileOp::Copy), 0), (Action::PickTicked(FileOp::Move), 10_000), (Action::DeleteTicked, 20_000)] {
+            app.toast = None;
+            assert!(tap_at(&mut app, &f, &i, action, at).is_empty());
+            assert_eq!(toast(&app), Some("请先选择项目"), "{action:?}");
+            assert_eq!((app.screen(), &app.state.clip, ticked(&app)), (Screen::Files, &None, vec![]), "{action:?}");
+        }
+    }
+
+    #[test]
+    fn ticked_entries_are_picked_together_and_go_where_the_bar_is_used() {
+        let (f, i) = (fonts(), info());
+        let mut app = ticking(&f, &i);
+        for k in [3, 0, 2] {
+            tap(&mut app, &f, &i, Action::TickEntry(k));
+        }
+        assert!(tap(&mut app, &f, &i, Action::PickTicked(FileOp::Move)).is_empty());
+        let paths = || vec![String::from("/sdcard/DCIM"), "/sdcard/a.zip".into(), "/sdcard/b.txt".into()];
+        assert_eq!(app.state.clip, Some(Clip { op: FileOp::Move, paths: paths() }), "in the order the folder lists them");
+        assert_eq!(app.state.ticked, None, "the ticking ends as the paste bar takes its place");
+        let fr = app.frame(&f, &i);
+        assert_eq!(&*fr.title, "文件管理");
+        let bar: Vec<Action> = fr.dock.as_ref().expect("the paste bar").hits.iter().map(|h| h.action).collect();
+        assert_eq!(bar, [Action::Unpick, Action::Paste]);
+        assert!(tap(&mut app, &f, &i, Action::Paste).is_empty());
+        assert_eq!(toast(&app), Some("所选项目已在该文件夹中"), "a move within the folder moves nothing");
+        assert_eq!(tap_at(&mut app, &f, &i, Action::OpenEntry(0), 10_000), vec![Effect::ReadDir("/sdcard/DCIM".into())]);
+        app.set_files("/sdcard/DCIM".into(), Ok(vec![entry("Camera", folder(9))]), LISTED);
+        app.toast = None;
+        assert!(tap_at(&mut app, &f, &i, Action::Paste, 20_000).is_empty());
+        assert_eq!(toast(&app), Some("无法将\"DCIM\"放入其自身中"), "one of them is the folder shown");
+        assert_eq!(tap_at(&mut app, &f, &i, Action::OpenEntry(0), 30_000), vec![Effect::ReadDir("/sdcard/DCIM/Camera".into())]);
+        app.set_files("/sdcard/DCIM/Camera".into(), Ok(Vec::new()), LISTED);
+        app.toast = None;
+        assert!(tap_at(&mut app, &f, &i, Action::Paste, 40_000).is_empty());
+        assert_eq!(toast(&app), Some("无法将\"DCIM\"放入其自身中"), "or a folder above the one shown");
+        assert_eq!(app.state.clip.as_ref().map(|c| c.paths.len()), Some(3), "they stay picked, for another folder");
+        app.set_files("/sdcard/Music".into(), Ok(Vec::new()), LISTED);
+        let paste = Effect::Paste { op: FileOp::Move, paths: paths(), into: "/sdcard/Music".into(), clash: None };
+        assert_eq!(tap_at(&mut app, &f, &i, Action::Paste, 50_000), vec![paste], "all go in one piece of work");
+        app.file_job_started(FileTask::Move { paths: paths(), into: "/sdcard/Music".into() });
+        assert_eq!((app.screen(), &app.state.clip), (Screen::FileJob, &None));
+    }
+
+    #[test]
+    fn several_taken_names_are_chosen_for_at_once() {
+        let (f, i) = (fonts(), info());
+        let mut app = in_sdcard(&f, &i);
+        let paths = || vec![String::from("/tmp/a.zip"), "/tmp/b.txt".into(), "/tmp/c".into()];
+        let clash = |app: &mut App, taken: &[&str], folders: bool| {
+            app.state.clip = Some(Clip { op: FileOp::Copy, paths: paths() });
+            app.file_clash(FileOp::Copy, paths(), "/sdcard".into(), taken.iter().map(|name| name.to_string()).collect(), folders);
+        };
+        let offered = |app: &mut App| -> Vec<Action> { app.frame(&f, &i).hits.iter().map(|h| h.action).collect() };
+        let choices = |all: &[ClashChoice]| -> Vec<Action> { all.iter().map(|&choice| Action::Resolve(choice)).collect() };
+        clash(&mut app, &["a.zip", "b.txt"], false);
+        assert_eq!(app.screen(), Screen::Clash);
+        assert_eq!(offered(&mut app), choices(&[ClashChoice::Replace, ClashChoice::Skip, ClashChoice::KeepBoth]));
+        let skip = Effect::Paste { op: FileOp::Copy, paths: paths(), into: "/sdcard".into(), clash: Some(ClashChoice::Skip) };
+        assert_eq!(tap(&mut app, &f, &i, Action::Resolve(ClashChoice::Skip)), vec![skip], "the entry whose name is free still goes");
+        clash(&mut app, &["a.zip", "b.txt", "c"], false);
+        assert!(tap(&mut app, &f, &i, Action::Resolve(ClashChoice::Skip)).is_empty(), "with every name taken, skipping leaves nothing to do");
+        assert_eq!((app.screen(), &app.state.clip), (Screen::Files, &None));
+        clash(&mut app, &["a.zip", "c"], true);
+        let with_merge = choices(&[ClashChoice::Merge, ClashChoice::Replace, ClashChoice::Skip, ClashChoice::KeepBoth]);
+        assert_eq!(offered(&mut app), with_merge, "a folder among them can go into the folder of its name");
+        let merge = Effect::Paste { op: FileOp::Copy, paths: paths(), into: "/sdcard".into(), clash: Some(ClashChoice::Merge) };
+        assert_eq!(tap(&mut app, &f, &i, Action::Resolve(ClashChoice::Merge)), vec![merge]);
+    }
+
+    #[test]
+    fn many_taken_names_scroll_under_the_choices() {
+        let (f, i) = (fonts(), info());
+        let mut app = in_sdcard(&f, &i);
+        let names: Vec<String> = (0..80).map(|k| format!("IMG_{k:04}.jpg")).collect();
+        let paths: Vec<String> = names.iter().map(|name| format!("/tmp/{name}")).collect();
+        app.file_clash(FileOp::Copy, paths, "/sdcard".into(), names, false);
+        let fr = app.frame(&f, &i);
+        assert!(fr.canvas.h > H, "the page grows past the screen: {}", fr.canvas.h);
+        let resolve = fr.hits.iter().find(|h| h.action == Action::Resolve(ClashChoice::KeepBoth)).expect("the choices follow the names").rect;
+        assert!(resolve.y + resolve.h <= fr.canvas.h as f32, "and holds its last choice");
+    }
+
+    #[test]
+    fn deleting_ticked_entries_asks_how_many_with_a_swipe() {
+        let (f, i) = (fonts(), info());
+        let mut app = ticking(&f, &i);
+        tap(&mut app, &f, &i, Action::TickEntry(1));
+        tap(&mut app, &f, &i, Action::TickEntry(3));
+        assert!(tap(&mut app, &f, &i, Action::DeleteTicked).is_empty(), "nothing is deleted yet");
+        assert_eq!(app.screen(), Screen::DeleteEntries);
+        assert_eq!(&*app.frame(&f, &i).title, "删除");
+        app.key(Key::Back, 0);
+        assert_eq!((app.screen(), ticked(&app)), (Screen::Files, vec!["Music", "b.txt"]), "turned down, the ticks stay");
+        tap_at(&mut app, &f, &i, Action::DeleteTicked, 1000);
+        let paths = || vec![String::from("/sdcard/Music"), "/sdcard/b.txt".into()];
+        assert_eq!(swipe(&mut app, &f, &i, Confirm::DeleteEntries), vec![Effect::Delete(paths())]);
+        app.file_job_started(FileTask::Delete { paths: paths() });
+        assert_eq!((app.screen(), &app.state.ticked), (Screen::FileJob, &None), "the work takes the entries over");
+        app.file_progress((0, 0), (1, 2), 1);
+        app.file_job_ended(JobEnd::Stopped, 2000);
+        assert_eq!(app.state.job.as_ref().map(|job| (job.task.paths().len(), job.finished)), Some((2, 1)), "one deleted, one left");
+        app.key(Key::Back, 3000);
+        assert_eq!(app.screen(), Screen::Files, "back past the page that asked");
+        assert!(answers(&mut app, &f, &i, Action::OpenFolderMenu), "with nothing being ticked");
+    }
+
+    #[test]
+    fn work_on_several_entries_that_ends_short_tells_how_many_it_was_through_with() {
+        let (f, i) = (fonts(), info());
+        let mut app = in_sdcard(&f, &i);
+        let paths = || vec![String::from("/sdcard/a.zip"), "/sdcard/b.txt".into(), "/sdcard/c".into()];
+        app.file_job_started(FileTask::Copy { paths: paths(), into: "/tmp".into() });
+        app.file_progress((10, 100), (1, 9), 1);
+        let running = app.frame(&f, &i).canvas.h;
+        app.file_job_ended(JobEnd::Failed("write /tmp/b.txt: No space left on device (os error 28)".into()), 0);
+        let several = app.frame(&f, &i).canvas.h;
+        app.key(Key::Back, 1000);
+        app.file_job_started(FileTask::Copy { paths: paths()[..1].to_vec(), into: "/tmp".into() });
+        app.file_progress((10, 100), (0, 1), 0);
+        app.file_job_ended(JobEnd::Failed("write /tmp/a.zip: No space left on device (os error 28)".into()), 2000);
+        let one = app.frame(&f, &i).canvas.h;
+        assert_eq!(running, one, "the pages fill the screen");
+        assert_eq!(several, one);
+        let card = |app: &mut App| app.frame(&f, &i).hits.iter().find(|h| h.action == Action::Back).expect("the page ends in its button").rect.y;
+        let one_at = card(&mut app);
+        app.key(Key::Back, 3000);
+        app.file_job_started(FileTask::Copy { paths: paths(), into: "/tmp".into() });
+        app.file_progress((10, 100), (1, 9), 1);
+        app.file_job_ended(JobEnd::Failed("write /tmp/a.zip: No space left on device (os error 28)".into()), 4000);
+        assert!(card(&mut app) > one_at + 100.0, "the counts stand between the progress and the button");
+    }
+
+    #[test]
+    fn ticks_follow_the_entries_a_folder_still_lists() {
+        let (f, i) = (fonts(), info());
+        let mut app = ticking(&f, &i);
+        tap(&mut app, &f, &i, Action::TickAll);
+        app.set_files("/sdcard".into(), Ok(vec![entry("DCIM", folder(2)), entry("new.txt", FileKind::File), entry("b.txt", FileKind::File)]), LISTED);
+        assert_eq!(ticked(&app), ["DCIM", "b.txt"], "read again, the folder keeps the ticks of what it still holds");
+        assert_eq!(&*app.frame(&f, &i).title, "已选择 2 项");
+        app.set_files("/sdcard".into(), Err("read /sdcard: Input/output error (os error 5)".into()), LISTED);
+        assert_eq!(app.state.ticked, None, "a folder that cannot be read has nothing to tick");
+    }
+
     #[test]
     fn work_that_ends_on_its_page_takes_the_title_of_how_it_ended() {
         let (f, i) = (fonts(), info());
         let mut app = in_sdcard(&f, &i);
-        app.file_job_started(FileTask::Copy { path: "/sdcard/a.zip".into(), into: "/tmp".into() });
+        app.file_job_started(FileTask::Copy { paths: vec!["/sdcard/a.zip".into()], into: "/tmp".into() });
         let mut c = Canvas::new(W, H);
         app.compose(&mut c, &f, &i, "12:00", 0);
         app.file_job_ended(JobEnd::Stopped, 0);
         app.compose(&mut c, &f, &i, "12:00", 16);
-        assert_eq!(app.titles.as_ref().map(|((title, _), _, _)| *title), Some("复制未完成"));
+        assert_eq!(app.titles.as_ref().map(|((title, _, _), _, _)| &**title), Some("复制未完成"));
     }
 
     #[test]
@@ -736,8 +1442,8 @@ mod tests {
         assert_eq!(px(&c, x - t.m.dp(20.0), y), vec![243, 244, 247], "the root's capsule shows over the list");
         assert_eq!(tap_at(&mut app, &f, &i, Action::OpenAncestor(0), 3000), vec![Effect::ReadDir("/".into())]);
         // The strip's empty end covers the rows beneath it.
-        app.touch(Touch::Down(W as f32 - t.m.dp(40.0), y), &f, 4000);
-        assert!(app.touch(Touch::Up, &f, 4000).is_empty());
+        app.touch(Touch::Down(0, W as f32 - t.m.dp(40.0), y), &f, 4000);
+        assert!(app.touch(Touch::Up(0), &f, 4000).is_empty());
         assert_eq!(app.screen(), Screen::Files);
     }
 

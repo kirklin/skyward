@@ -40,6 +40,11 @@ pub(crate) fn share(strength: &Strength, position: f32) -> f32 {
     strength.lightest * (strength.strongest / strength.lightest).powf(position.clamp(0.0, 1.0))
 }
 
+/// The stock Cirrus HAL interpolates directly between its gain limits.
+pub(crate) fn linear_share(strength: &Strength, position: f32) -> f32 {
+    strength.lightest + (strength.strongest - strength.lightest) * position.clamp(0.0, 1.0)
+}
+
 /// `samples` each made `share` of itself, for a driver that is given the
 /// strength in the samples it plays.
 pub(crate) fn scaled(samples: &[i8], share: f32) -> Vec<i8> {
@@ -121,6 +126,13 @@ mod tests {
         assert!((share(&s, 0.5) - 0.5).abs() < 1e-6);
         assert!((share(&s, 0.25) / share(&s, 0.0) - share(&s, 1.0) / share(&s, 0.75)).abs() < 1e-6, "each step the same factor");
         assert_eq!((share(&s, -1.0), share(&s, 2.0)), (0.25, 1.0), "no further than its ends");
+    }
+
+    #[test]
+    fn the_cirrus_slider_spans_the_stock_gain_range_linearly() {
+        let strength = Strength { lightest: 0.34, strongest: 1.0 };
+        let gain = |position| (linear_share(&strength, position) * 100.0).round() as i32;
+        assert_eq!([-1.0, 0.0, 0.5, 1.0, 2.0].map(gain), [34, 34, 67, 100, 100]);
     }
 
     #[test]

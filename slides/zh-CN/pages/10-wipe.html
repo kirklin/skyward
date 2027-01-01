@@ -10,32 +10,28 @@
   <header class="head">
     <p class="eyebrow">清除数据</p>
     <h1 class="headline">每一项都写明<br>会清除哪些内容。</h1>
-    <p class="body">可以只清除应用缓存、ART 缓存、日志<br>或下载的更新包。恢复出厂设置不会改动<br>系统和已安装的更新。</p>
+    <p class="body">恢复出厂设置时可以保留内部存储，<br>或者只保留其中的 Skyward 备份，<br>锁屏密码不变。缓存和日志可以单独清除。</p>
   </header>
   <div class="visual">
-    <p class="ui-section">data 分区</p>
+    <p class="ui-section">内部存储</p>
     <ul class="ui-list tight">
       <li>
-        <div><b>内部存储</b><small><span class="path">/data/media</span>，即 <span class="path">/sdcard</span> 中的照片、视频和文件</small></div>
+        <div><b>全部保留</b><small>照片、视频、下载和文件都保留，应用存放在其中的文件随应用清除</small></div>
+        <span class="check on"><svg viewBox="0 0 24 24"><path class="icon-line" d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
+      </li>
+      <li>
+        <div><b>只保留 Skyward 备份</b><small><span class="path">Skyward/backups</span> 以外的内容全部清除</small></div>
         <span class="check"></span>
       </li>
       <li>
-        <div><b>应用缓存</b><small>各应用数据中的 cache、<span class="path">code_cache</span>，以及 <span class="path">Android/data</span> 中的 cache，应用将按需重新生成</small></div>
-        <span class="check on"><svg viewBox="0 0 24 24"><path class="icon-line" d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
-      </li>
-      <li>
-        <div><b>系统缓存</b><small><span class="path">/data/system/package_cache</span>、<wbr><span class="path">/data/resource-cache</span>、<wbr><span class="path">/data/cache</span>，下次开机时重新生成</small></div>
-        <span class="check on"><svg viewBox="0 0 24 24"><path class="icon-line" d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
-      </li>
-      <li>
-        <div><b>下载的更新包</b><small><span class="path">/data/ota_package</span> 中的系统更新包</small></div>
-        <span class="check on"><svg viewBox="0 0 24 24"><path class="icon-line" d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
+        <div><b>不保留</b><small>清空整个 data 分区，并更换加密密钥</small></div>
+        <span class="check"></span>
       </li>
     </ul>
-    <p class="ui-note">清除应用数据和应用缓存前，需先完成「解密」。清除后无法恢复。</p>
+    <p class="ui-note">这种清除不更换加密密钥。转让或出售手机前，请选择「不保留」。</p>
     <div class="ui-slider danger">
       <span class="knob"><svg viewBox="0 0 24 24"><path class="icon-line" d="M5 12h14M13 6l6 6-6 6"/></svg></span>
-      <span class="label">滑动以清除</span>
+      <span class="label">滑动以清除，保留内部存储</span>
     </div>
   </div>
 </main>

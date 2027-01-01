@@ -73,20 +73,56 @@ impl Face {
         if let Some(ink) = self.known.borrow().glyphs.get(&key) {
             return ink.clone();
         }
-        let at = ab_glyph::point(qx as f32 / SUBPIXELS, qy as f32 / SUBPIXELS);
-        let ink = self.font.outline_glyph(id.with_scale_and_position(scale, at)).map(|og| {
-            let b = og.px_bounds();
-            let (w, h) = (b.width() as u32, b.height() as u32);
-            let mut cov = vec![0u8; (w * h) as usize];
-            og.draw(|gx, gy, c| cov[(gy * w + gx) as usize] = (c.clamp(0.0, 1.0) * 255.0).round() as u8);
-            Rc::new(Ink { x: b.min.x as i32, y: b.min.y as i32, w, h, cov })
-        });
+        let ink = self.ink_of_uncached(id, scale, qx, qy);
         let mut known = self.known.borrow_mut();
         if known.glyphs.len() >= GLYPHS_KEPT {
             known.glyphs.clear();
         }
         known.glyphs.insert(key, ink.clone());
         ink
+    }
+
+    /// [`Self::ink_of`] without what it keeps: the glyph's outline filled
+    /// into a box as wide and as tall as its ink.
+    fn ink_of_uncached(&self, id: GlyphId, scale: PxScale, qx: u8, qy: u8) -> Option<Rc<Ink>> {
+        let at = ab_glyph::point(qx as f32 / SUBPIXELS, qy as f32 / SUBPIXELS);
+        let outline = self.font.outline(id)?;
+        let factor = self.font.as_scaled(scale).scale_factor();
+        let b = outline.px_bounds(factor, at);
+        let (w, h) = (b.width() as u32, b.height() as u32);
+        if w == 0 || h == 0 {
+            return Some(Rc::new(Ink { x: b.min.x as i32, y: b.min.y as i32, w, h, cov: Vec::new() }));
+        }
+        // ab_glyph's own `draw` rasterises into a box exactly as wide as the
+        // ink, and its rasterizer writes a pixel's coverage to the flat
+        // array by index: a line that reaches past the box's left edge, by
+        // a rounding of its position, has a negative column, and the index
+        // that comes to is the end of the row above rather than one to
+        // leave out. That row's end then carries coverage it never drew,
+        // which fills the glyph's whole box in for the quarter of a pixel
+        // where it happens. So the outline is filled here instead, into a
+        // box with spare columns on both sides for whatever reaches past
+        // either edge, and only the ink's own columns are kept.
+        const SPARE: usize = 2;
+        let span = w as usize + SPARE * 2;
+        let mut raster = ab_glyph_rasterizer::Rasterizer::new(span, h as usize);
+        let offset = at - b.min + ab_glyph::point(SPARE as f32, 0.0);
+        let up = |p: &ab_glyph::Point| ab_glyph::point(p.x * factor.horizontal, p.y * -factor.vertical) + offset;
+        for curve in &outline.curves {
+            match *curve {
+                ab_glyph::OutlineCurve::Line(p0, p1) => raster.draw_line(up(&p0), up(&p1)),
+                ab_glyph::OutlineCurve::Quad(p0, p1, p2) => raster.draw_quad(up(&p0), up(&p1), up(&p2)),
+                ab_glyph::OutlineCurve::Cubic(p0, p1, p2, p3) => raster.draw_cubic(up(&p0), up(&p1), up(&p2), up(&p3)),
+            }
+        }
+        let mut cov = vec![0u8; (w * h) as usize];
+        raster.for_each_pixel(|index, coverage| {
+            let (x, y) = (index % span, index / span);
+            if x >= SPARE && x < SPARE + w as usize {
+                cov[y * w as usize + (x - SPARE)] = (coverage.clamp(0.0, 1.0) * 255.0).round() as u8;
+            }
+        });
+        Some(Rc::new(Ink { x: b.min.x as i32, y: b.min.y as i32, w, h, cov }))
     }
 
     /// ab_glyph scales by ascent-minus-descent; the UI sizes text by the em,
@@ -147,6 +183,26 @@ impl Face {
             prev = Some(id);
         }
         span
+    }
+
+    /// How far along the line the pen stands before each character of
+    /// `text` set at `em_px` and after the last, kerning and all: one
+    /// more place than the text has characters.
+    pub fn stops(&self, text: &str, em_px: f32) -> Vec<f32> {
+        let scale = self.scale(em_px);
+        let scaled = self.font.as_scaled(scale);
+        let (mut pen, mut prev) = (0.0, None);
+        let mut stops = vec![0.0];
+        for ch in text.chars() {
+            let (id, advance) = self.glyph(ch, scale);
+            if let Some(p) = prev {
+                pen += scaled.kern(p, id);
+            }
+            pen += advance;
+            prev = Some(id);
+            stops.push(pen);
+        }
+        stops
     }
 
     fn bounds(&self, ch: char, em_px: f32) -> (f32, f32) {
@@ -256,9 +312,12 @@ impl Fonts {
     }
 
     pub fn load_with(path: impl AsRef<Path>, index: u32, mono: impl AsRef<Path>, w: &Weights) -> Result<Self> {
-        // One copy of the bytes backs every weight instance.
-        let data = leak(path.as_ref())?;
-        let mono_data = leak(mono.as_ref())?;
+        Self::from_bytes(leak(path.as_ref())?, index, leak(mono.as_ref())?, w)
+    }
+
+    /// The faces over font files already read: one copy of the bytes backs
+    /// every weight instance.
+    fn from_bytes(data: &'static [u8], index: u32, mono_data: &'static [u8], w: &Weights) -> Result<Self> {
         let face = |wght: f32| Face::new(data, index, wght);
         Ok(Fonts {
             title: face(w.title)?,
@@ -296,11 +355,17 @@ impl Fonts {
     }
 }
 
-/// The typefaces the recovery image carries, from the repository.
+/// The typefaces the recovery image carries, from the repository. Their
+/// files are read once for the whole test program: each read is kept for
+/// the life of the process, and MiSans alone is 20 MB.
 #[cfg(test)]
 pub(crate) fn bundled() -> Fonts {
-    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../resources/fonts");
-    Fonts::load(format!("{dir}/MiSansVF.ttf"), 0, format!("{dir}/KirkMono-Regular.ttf")).unwrap()
+    static FILES: std::sync::OnceLock<(&'static [u8], &'static [u8])> = std::sync::OnceLock::new();
+    let &(data, mono) = FILES.get_or_init(|| {
+        let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../resources/fonts"));
+        (leak(&dir.join("MiSansVF.ttf")).unwrap(), leak(&dir.join("KirkMono-Regular.ttf")).unwrap())
+    });
+    Fonts::from_bytes(data, 0, mono, &STOCK_WEIGHTS).unwrap()
 }
 
 #[cfg(test)]

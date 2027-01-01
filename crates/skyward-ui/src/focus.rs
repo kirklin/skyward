@@ -1,4 +1,6 @@
 use crate::app::{Action, Frame, Screen};
+use crate::editor::EditPart;
+use crate::term::TermPart;
 use crate::geom::Rect;
 use crate::theme::Theme;
 use crate::widgets;
@@ -29,9 +31,13 @@ pub enum Group {
     Page,
     /// On the strip held at the bottom of the screen.
     Dock,
+    /// In the list open over the page from a round button of the bar, held
+    /// where it opened.
+    Menu,
 }
 
-/// A stop and where it is: in screen coordinates for the `<`, and in its
+/// A stop and where it is: in screen coordinates for the `<`, the bar's
+/// round buttons and the choices of a list open from one, and in its
 /// strip's or the page's own coordinates for the others.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spot {
@@ -42,15 +48,22 @@ pub struct Spot {
 
 /// The stops of `frame` in the order the keys go through them: the `<` and
 /// the bar's round button, the strip's from left to right, the page's own
-/// from the top down and left to right, then the bottom strip's.
+/// from the top down and left to right, then the bottom strip's. Under a
+/// list open from a round button nothing answers, so the stops are the `<`
+/// and the list's choices from the top down.
 pub fn spots(t: &Theme, frame: &Frame) -> Vec<Spot> {
     let mut out = Vec::new();
     if frame.back {
         out.push(Spot { stop: Stop::Back, group: Group::Fixed, rect: widgets::back_rect(t) });
     }
-    if let Some((_, action)) = frame.button {
-        out.push(Spot { stop: Stop::Button(action), group: Group::Fixed, rect: widgets::button_rect(t) });
+    if let Some(menu) = &frame.menu {
+        out.extend(menu.hits.iter().map(|h| Spot { stop: Stop::Hit(h.action), group: Group::Menu, rect: h.rect }));
+        return out;
     }
+    let mut buttons: Vec<Spot> =
+        frame.answering().map(|(place, action)| Spot { stop: Stop::Button(action), group: Group::Fixed, rect: widgets::button_rect(t, place) }).collect();
+    buttons.reverse();
+    out.extend(buttons);
     let across = |a: &Spot, b: &Spot| a.rect.x.total_cmp(&b.rect.x);
     if let Some(p) = &frame.pinned {
         let mut strip: Vec<Spot> = p.hits.iter().map(|h| Spot { stop: Stop::Hit(h.action), group: Group::Strip, rect: h.rect }).collect();
@@ -59,11 +72,12 @@ pub fn spots(t: &Theme, frame: &Frame) -> Vec<Spot> {
     }
     // The pattern grid is drawn on with a finger; the keys join its dots
     // one by one. Off a list open over the page a touch closes it, which
-    // the keys do going back.
+    // the keys do going back. The handles of the editor's selection and
+    // the mark that scrolls its text are dragged, which the keys cannot.
     let mut page: Vec<Spot> = frame
         .hits
         .iter()
-        .filter(|h| !matches!(h.action, Action::Pattern | Action::CloseChoices))
+        .filter(|h| !matches!(h.action, Action::Pattern | Action::CloseChoices | Action::Edit(EditPart::Handle(_) | EditPart::Grip | EditPart::Thumb) | Action::Term(TermPart::Handle(_) | TermPart::Thumb)))
         .map(|h| Spot { stop: Stop::Hit(h.action), group: Group::Page, rect: h.rect })
         .collect();
     if let Some((cx, cy, span)) = frame.pattern {
@@ -112,7 +126,8 @@ pub fn lit(t: &Theme, stop: Stop, r: Rect, keypad: bool) -> (Rect, f32) {
             (Rect::new(cx - radius, cy - radius, radius * 2.0, radius * 2.0), radius)
         }
         Stop::Button(_) => {
-            let (cx, cy, radius) = widgets::button_disc(t);
+            let place = ((widgets::button_rect(t, 0).x - r.x) / widgets::button_pitch(t)).round().max(0.0) as usize;
+            let (cx, cy, radius) = widgets::button_disc(t, place);
             (Rect::new(cx - radius, cy - radius, radius * 2.0, radius * 2.0), radius)
         }
         Stop::Dot(_) => {
@@ -121,11 +136,20 @@ pub fn lit(t: &Theme, stop: Stop, r: Rect, keypad: bool) -> (Rect, f32) {
         }
         Stop::Hit(Action::Type(_)) if keypad => (r, r.w.min(r.h) / 2.0),
         Stop::Hit(Action::Type(_)) => (r, m.dp(widgets::KEY_RADIUS_DP)),
-        Stop::Hit(Action::TermKey(_)) => (r, m.dp(crate::term::KEY_RADIUS_DP)),
+        Stop::Hit(Action::Term(_)) => (r, m.dp(crate::term::KEY_RADIUS_DP)),
+        Stop::Hit(Action::Edit(_)) => (r, m.dp(crate::editor::KEY_RADIUS_DP)),
         // The swipe and slider tracks and the buttons are tinted already,
         // and lit as a halo round them.
         Stop::Hit(
-            Action::Confirm(_) | Action::Slider(_) | Action::OpenData | Action::ExportLogs | Action::Unpick | Action::Paste | Action::CloseSearch,
+            Action::Confirm(_)
+            | Action::Slider(_)
+            | Action::OpenData
+            | Action::ExportLogs
+            | Action::Unpick
+            | Action::Paste
+            | Action::PickTicked(_)
+            | Action::DeleteTicked
+            | Action::CloseSearch,
         ) => {
             let halo = m.dp(HALO_DP);
             (Rect::new(r.x - halo, r.y - halo, r.w + halo * 2.0, r.h + halo * 2.0), r.h / 2.0 + halo)
@@ -152,7 +176,8 @@ const HALO_DP: f32 = 6.0;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::{Dock, Hit, Pinned, Rows};
+    use crate::app::BarButton;
+    use crate::app::{Dock, Hit, Menu, Pinned, Rows};
     use crate::canvas::Canvas;
     use crate::widgets::Cap;
 
@@ -193,13 +218,28 @@ mod tests {
         frame.back = false;
         assert_eq!(spots(&t, &frame)[0].stop, Stop::Hit(Action::OpenAncestor(0)), "a page without the `<` starts at its strip");
         frame.back = true;
-        frame.button = Some((widgets::Glyph::Terminal, Action::TerminalHere));
+        frame.buttons.push(BarButton::new(widgets::Glyph::Terminal, Action::TerminalHere));
         let order: Vec<(Stop, Group)> = spots(&t, &frame).iter().take(3).map(|s| (s.stop, s.group)).collect();
         assert_eq!(order, [
             (Stop::Back, Group::Fixed),
             (Stop::Button(Action::TerminalHere), Group::Fixed),
             (Stop::Hit(Action::OpenAncestor(0)), Group::Strip),
         ], "the bar's round button comes after the `<`");
+        frame.buttons.push(BarButton::new(widgets::Glyph::More, Action::OpenFolderMenu));
+        let order: Vec<Stop> = spots(&t, &frame).iter().take(3).map(|s| s.stop).collect();
+        assert_eq!(order, [Stop::Back, Stop::Button(Action::OpenFolderMenu), Stop::Button(Action::TerminalHere)], "two of them from left to right");
+        frame.buttons[1].idle = true;
+        let order: Vec<Stop> = spots(&t, &frame).iter().take(2).map(|s| s.stop).collect();
+        assert_eq!(order, [Stop::Back, Stop::Button(Action::TerminalHere)], "one with nothing to do is passed over");
+        frame.buttons[1].idle = false;
+        let choice = |y: f32, action: Action| Hit { rect: Rect::new(900.0, y, 500.0, 150.0), action };
+        frame.menu = Some(Menu { canvas: Canvas::new(1, 1), at: (0, 0), hits: vec![choice(400.0, Action::TickEntries), choice(550.0, Action::NewFolder)] });
+        let order: Vec<(Stop, Group)> = spots(&t, &frame).iter().map(|s| (s.stop, s.group)).collect();
+        assert_eq!(order, [
+            (Stop::Back, Group::Fixed),
+            (Stop::Hit(Action::TickEntries), Group::Menu),
+            (Stop::Hit(Action::NewFolder), Group::Menu),
+        ], "under a list open from a round button, only the `<` and its choices");
     }
 
     #[test]
@@ -231,9 +271,17 @@ mod tests {
         let (cx, cy, rr) = widgets::back_disc(&t);
         let (disc, round) = lit(&t, Stop::Back, widgets::back_rect(&t), false);
         assert_eq!((disc.centre(), round), ((cx, cy), rr), "the `<` lit as the disc it sits on");
-        let (bx, by, br) = widgets::button_disc(&t);
-        let (disc, round) = lit(&t, Stop::Button(Action::TerminalHere), widgets::button_rect(&t), false);
+        let (bx, by, br) = widgets::button_disc(&t, 0);
+        let (disc, round) = lit(&t, Stop::Button(Action::TerminalHere), widgets::button_rect(&t, 0), false);
         assert_eq!((disc.centre(), round), ((bx, by), br), "the bar's round button too");
         assert_eq!((bx + cx, by), (1440.0, cy), "across the screen from the `<`");
+        let (sx, sy, sr) = widgets::button_disc(&t, 1);
+        let (disc, round) = lit(&t, Stop::Button(Action::OpenFolderMenu), widgets::button_rect(&t, 1), false);
+        assert_eq!((disc.centre(), round), ((sx, sy), sr), "and the one to its left, on its own disc");
+        assert!(sx + sr < bx - br, "the two discs stand apart");
+        let choice = Rect::new(900.0, 400.0, 500.0, 150.0);
+        let (light, _) = lit(&t, Stop::Hit(Action::NewFolder), choice, false);
+        assert_eq!(light.centre(), choice.centre(), "a choice of the list a button opens, as a row");
+        assert!(light.x > choice.x && light.y > choice.y && light.w < choice.w && light.h < choice.h, "within the choice");
     }
 }

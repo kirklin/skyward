@@ -140,9 +140,14 @@ partition. One that holds an erofs, ext4 or f2fs filesystem goes to any logical
 partition the running slot has in super, which is first made as large as the
 image, as fastbootd makes it. An image that tells nothing of itself goes to the
 partition its file is named after, as `modem.img` goes to modem, where the phone
-has that partition in both slots or as a logical one in super. An image in the
-sparse format is expanded as it is written. While a system update waits to be
-merged, super and the logical partitions in it are not flashed.
+has that partition in both slots or as a logical one in super. The name is read
+up to its first dot and without a slot's suffix, so `system_a.sparse.img` is
+named after system. An image adb sideload sends has no file name: where what it
+holds does not tell its partition, the page lists every partition it can go to,
+and it goes to the one you choose. The page shows the room each partition has
+for the image, and a partition the image does not fit in can't be chosen. An
+image in the sparse format is expanded as it is written. While a system update
+waits to be merged, super and the logical partitions in it are not flashed.
 
 An unlocked bootloader puts one more choice on the Settings page: **Allow
 installing an older system**. With it on, a full OTA older than the installed
@@ -210,6 +215,7 @@ it is turned on.
 | Xiaomi 17 Ultra | `nezha` | OS4.0.4.0.XPACNXM (Android 17) |
 | Xiaomi 13 Ultra | `ishtar` | OS3.0.308.0.WMACNXM (Android 16) |
 | REDMI K60 Pro | `socrates` | OS4.0.0.24.XMKCNXM (Android 17) |
+| Xiaomi 15 Pro | `haotian` | OS3.0.309.0.WOBCNXM (Android 16) |
 
 ### 🚧 Under construction
 
@@ -224,11 +230,10 @@ not been verified.
 | --- | --- | --- |
 | 🚧 Xiaomi 13 | `fuxi` | OS3.0.309.0.WMCCNXM (Android 16) |
 | 🚧 Xiaomi 13 Pro | `nuwa` | OS3.0.312.0.WMBCNXM (Android 16) |
-| 🚧 Xiaomi 14 | `houji` | OS3.0.307.0.WNCCNXM (Android 16) |
+| 🚧 Xiaomi 14 | `houji` | OS4.0.2.0.XNCCNXM (Android 17) |
 | 🚧 Xiaomi 14 Pro | `shennong` | OS3.0.309.0.WNBCNXM (Android 16) |
 | 🚧 Xiaomi 14 Ultra | `aurora` | OS3.0.308.0.WNACNXM (Android 16) |
-| 🚧 Xiaomi 15 | `dada` | OS3.0.307.0.WOCCNXM (Android 16) |
-| 🚧 Xiaomi 15 Pro | `haotian` | OS3.0.309.0.WOBCNXM (Android 16) |
+| 🚧 Xiaomi 15 | `dada` | OS4.0.4.0.XOCCNXM (Android 17) |
 | 🚧 Xiaomi 15 Ultra | `xuanyuan` | OS3.0.314.0.WOACNXM (Android 16) |
 | 🚧 Xiaomi 17 | `pudding` | OS4.0.4.0.XPCCNXM (Android 17) |
 | 🚧 Xiaomi 17 Pro | `pandora` | OS4.0.4.0.XBLCNXM (Android 17) |
@@ -265,7 +270,9 @@ its own Install page. With **Flash Skyward again** on, a system update or zip th
 over the recovery partitions gets Skyward back in them.
 
 adb in Skyward is a root shell that needs no authorization on the phone: anyone
-with the phone and a cable can reach its storage while it is in recovery.
+with the phone and a cable can reach its storage while it is in recovery. **adb
+debugging** in Settings turns it off, and it stays off across restarts until it is
+turned on again; `adb sideload`, file transfer and fastboot work either way.
 
 ## How dual boot works
 
@@ -327,7 +334,7 @@ Skyward builds with the version of Rust that `rust-toolchain.toml` names, with i
 the phone, and the packer for the computer:
 
 ```sh
-cargo ndk -t arm64-v8a --platform 30 build --release -p skyward
+cargo ndk -t arm64-v8a --platform 30 build --release -p skyward -p skyward-icu
 cargo build --release -p skyward-pack
 ```
 
@@ -353,6 +360,7 @@ target/release/skyward-pack recovery \
   --stock target/stock/nezha/recovery.img \
   --binary target/aarch64-linux-android/release/skyward \
   --system-init target/system-init/aarch64-linux-android/release/system-init \
+  --icu target/aarch64-linux-android/release/libicu.so \
   --config devices/nezha.toml \
   --font resources/fonts/MiSansVF.ttf \
   --mono resources/fonts/KirkMono-Regular.ttf \
@@ -372,6 +380,7 @@ target/release/skyward-pack recovery \
   --stock target/stock/marble/recovery.img \
   --binary target/aarch64-linux-android/release/skyward \
   --system-init target/system-init/aarch64-linux-android/release/system-init \
+  --icu target/aarch64-linux-android/release/libicu.so \
   --config devices/marble.toml \
   --font resources/fonts/MiSansVF.ttf \
   --mono resources/fonts/KirkMono-Regular.ttf \
@@ -429,4 +438,4 @@ for two texts that run into each other.
 
 ## License
 
-[GPL-3.0-or-later](LICENSE)
+[AGPL-3.0-or-later](LICENSE)

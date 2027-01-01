@@ -1,6 +1,7 @@
 use crate::app::{Action, FileKind, FileRow, Hit, Pinned, Rows};
 use crate::canvas::Canvas;
 use crate::color::{mix, Rgba};
+use crate::editor::Written;
 use crate::fmt;
 use crate::font::{Face, Fonts};
 use crate::geom::Rect;
@@ -36,6 +37,8 @@ const ICON_DP: f32 = 40.0;
 const TEXT_X_DP: f32 = 84.0;
 /// Room the text leaves at the right, for the chevron's column.
 const TEXT_RIGHT_DP: f32 = 65.7;
+/// How wide an entry's tick is, which ends at the right margin.
+const TICK_DP: f32 = 24.0;
 const NAME_DP: f32 = 16.9;
 /// The top of a name's ink in its row.
 const NAME_TOP_DP: f32 = 19.0;
@@ -136,11 +139,35 @@ const TYPES: [(FileType, &[&str]); 12] = [
     (FileType::Pdf, &["pdf"]),
 ];
 
-/// What the file called `name` holds, by its extension in any case.
+/// The extensions of files that are text among types that are not: a
+/// drawing, a table, a letter, and TypeScript, which video shares its own
+/// with.
+const WRITTEN: [&str; 4] = ["svg", "csv", "rtf", "ts"];
+
+/// A file's extension, in lower case; none is empty.
+fn extension(name: &str) -> String {
+    Path::new(name).extension().map(|ext| ext.to_string_lossy().to_ascii_lowercase()).unwrap_or_default()
+}
+
+/// What the file called `name` holds, by its extension in any case, and
+/// otherwise by what the editor knows of its name: a program's source, or a
+/// list of a system's that goes without an extension.
 pub fn file_type(name: &str) -> FileType {
-    let Some(ext) = Path::new(name).extension() else { return FileType::Other };
-    let ext = ext.to_string_lossy().to_ascii_lowercase();
-    TYPES.iter().find(|(_, exts)| exts.contains(&ext.as_str())).map_or(FileType::Other, |&(kind, _)| kind)
+    let ext = extension(name);
+    match TYPES.iter().find(|(_, exts)| exts.contains(&ext.as_str())) {
+        Some(&(kind, _)) => kind,
+        None => match crate::editor::written_in(name) {
+            Some(Written::Code) => FileType::Code,
+            Some(Written::Text) => FileType::Text,
+            None => FileType::Other,
+        },
+    }
+}
+
+/// Whether the file called `name` may hold text to edit: one whose name
+/// does not tell what it holds may.
+pub fn may_be_text(name: &str) -> bool {
+    matches!(file_type(name), FileType::Text | FileType::Code | FileType::Other) || WRITTEN.contains(&extension(name).as_str())
 }
 
 /// The colour of a type's sheet, as the stock list shows it on screen.
@@ -155,8 +182,20 @@ fn sheet(kind: FileType) -> Rgba {
     }
 }
 
+fn side(t: &Theme) -> f32 {
+    t.m.margin + t.m.inner + t.m.dp(SIDE_DP - 28.0)
+}
+
+fn text_x(t: &Theme) -> f32 {
+    side(t) + t.m.dp(TEXT_X_DP - SIDE_DP)
+}
+
+fn text_right(t: &Theme) -> f32 {
+    side(t) + t.m.dp(TEXT_RIGHT_DP - SIDE_DP)
+}
+
 fn name_width(t: &Theme) -> f32 {
-    t.m.w as f32 - t.m.dp(TEXT_X_DP) - t.m.dp(TEXT_RIGHT_DP)
+    t.m.w as f32 - text_x(t) - text_right(t)
 }
 
 /// A name as the stock file manager sets it in `w` pixels: on one line if
@@ -224,34 +263,38 @@ pub fn rows(t: &Theme, f: &Fonts, entries: &[FileRow], action: fn(usize) -> Acti
 
 /// Entry `e`'s row over the whole of `c`, sized for it: its icon, its name
 /// on up to two lines, the line under it in `l` with dates told against
-/// `now` in `zone`, and a chevron for what opens as a folder.
+/// `now` in `zone`, and a chevron for what opens as a folder. While the
+/// list has its entries ticked, the row ends in the entry's tick, on or
+/// off as `ticked` says, in place of the chevron.
 #[allow(clippy::too_many_arguments)]
-pub fn row(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, e: &FileRow, now: i64, zone: &TimeZone) {
+pub fn row(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, e: &FileRow, now: i64, zone: &TimeZone, ticked: Option<bool>) {
     let m = &t.m;
     let p = palette(t);
     c.clear(p.page);
     let cy = c.h as f32 / 2.0;
     let size = m.dp(ICON_DP);
     let folder = matches!(e.kind, FileKind::Folder { .. } | FileKind::Link { folder: true, .. });
-    let (ix, iy) = (m.dp(SIDE_DP), cy - size / 2.0);
+    let (ix, iy) = (side(t), cy - size / 2.0);
     if folder {
         folder_icon(c, ix, iy, size);
     } else {
         let kind = match e.kind {
-            FileKind::Special => FileType::Other,
+            FileKind::Special | FileKind::Unreadable => FileType::Other,
             _ => file_type(&e.name),
         };
         file_icon(c, f, ix, iy, size, p.page, kind);
     }
-    let (x, w) = (m.dp(TEXT_X_DP), name_width(t));
+    let (x, w) = (text_x(t), name_width(t));
     let lines = name_lines(&f.heading, m.dp(NAME_DP), &e.name, w);
     for (k, line) in lines.iter().enumerate() {
         c.text_top(&f.heading, line, x, m.dp(NAME_TOP_DP + NAME_LINE_DP * k as f32), m.dp(NAME_DP), p.name, None);
     }
     let base = m.dp(LINE_BASE_DP + NAME_LINE_DP * (lines.len() - 1) as f32);
     c.text(&f.value, &fmt::file_line(l, e, now, zone), x, base, m.dp(LINE_DP), p.line, Some(w));
-    if folder {
-        chevron(c, t, cy, p.chevron);
+    match ticked {
+        Some(on) => widgets::check_circle(c, t, m.w as f32 - side(t) - m.dp(TICK_DP) / 2.0, cy, on),
+        None if folder => chevron(c, t, cy, p.chevron),
+        None => {}
     }
 }
 
@@ -418,7 +461,7 @@ fn sign(c: &mut Canvas, f: &Fonts, kind: FileType, x: f32, y: f32, u: f32, sheet
 /// The list's chevron, 10 by 16 dp at the right margin.
 fn chevron(c: &mut Canvas, t: &Theme, cy: f32, color: Rgba) {
     let m = &t.m;
-    let (x0, y0) = (m.w as f32 - m.dp(SIDE_DP) - m.dp(10.0), cy - m.dp(8.0));
+    let (x0, y0) = (m.w as f32 - side(t) - m.dp(10.0), cy - m.dp(8.0));
     let at = |v: f32, w: f32| (x0 + m.dp(v), y0 + m.dp(w));
     let (a, b, d) = (at(2.23, 1.94), at(8.28, 8.0), at(2.23, 14.06));
     let sw = m.dp(1.43);
@@ -454,7 +497,7 @@ pub fn strip(t: &Theme, f: &Fonts, top: &str, folder: &str) -> Pinned {
     let widths: Vec<f32> = names.iter().map(|n| c.text_width(&f.value, n, px) + m.dp(PILL_PAD_DP) * 2.0).collect();
     let step = m.dp(ARROW_GAP_DP) * 2.0 + m.dp(ARROW_DP);
     let total = widths.iter().sum::<f32>() + step * (names.len() - 1) as f32;
-    let mut x = m.dp(SIDE_DP).min(m.w as f32 - m.dp(SIDE_DP) - total);
+    let mut x = side(t).min(m.w as f32 - side(t) - total);
     let (top, h) = (m.dp(PILL_TOP_DP), m.dp(PILL_DP));
     let mut hits = Vec::new();
     for (k, (name, &w)) in names.iter().zip(&widths).enumerate() {
@@ -480,7 +523,7 @@ pub fn note(c: &mut Canvas, t: &Theme, f: &Fonts, title: &str, why: Option<&str>
     let cy = m.dp(ROWS_TOP_DP + NOTE_DP);
     c.text_center(&f.body, title, cx, cy, m.dp(NOTE_TEXT_DP), p.note);
     let Some(why) = why else { return };
-    let lines = widgets::wrap(c, &f.body, why, m.sub_px, m.w as f32 - m.dp(SIDE_DP) * 2.0);
+    let lines = widgets::wrap(c, &f.body, why, m.sub_px, m.w as f32 - side(t) * 2.0);
     for (k, line) in lines.iter().enumerate() {
         c.text_center(&f.body, line, cx, cy + m.dp(32.0) + m.sub_pitch * k as f32, m.sub_px, p.line);
     }
@@ -523,6 +566,15 @@ mod tests {
             ("recovery.log", FileType::Text),
             ("build.prop", FileType::Code),
             ("init.rc", FileType::Code),
+            ("Main.java", FileType::Code),
+            ("MainActivity.SMALI", FileType::Code),
+            ("build.prop.bak", FileType::Code),
+            ("updater-script", FileType::Code),
+            ("prop.default", FileType::Code),
+            (".bashrc", FileType::Code),
+            ("fstab.qcom", FileType::Text),
+            ("last_kmsg", FileType::Text),
+            ("clip.ts", FileType::Video),
             ("report.docx", FileType::Document),
             ("budget.csv", FileType::Spreadsheet),
             ("slides.pptx", FileType::Presentation),
@@ -531,7 +583,7 @@ mod tests {
         for (name, kind) in typed {
             assert_eq!(file_type(name), kind, "{name}");
         }
-        for name in ["boot.img.lz4.000", ".bashrc", "toybox", "notes."] {
+        for name in ["boot.img.lz4.000", "boot.img.bak", "toybox", "notes."] {
             assert_eq!(file_type(name), FileType::Other, "{name}");
         }
     }

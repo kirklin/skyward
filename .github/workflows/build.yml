@@ -65,7 +65,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
       - name: Build the recovery service for the phone
-        run: cargo ndk -t arm64-v8a --platform 30 build --locked --release -p skyward
+        run: cargo ndk -t arm64-v8a --platform 30 build --locked --release -p skyward -p skyward-icu
       # It runs as a second system's first program, before any library is
       # there to load.
       - name: Build the second system's first program, static
@@ -77,7 +77,7 @@ jobs:
       - name: Gather them
         run: |
           mkdir tools
-          cp target/aarch64-linux-android/release/skyward target/release/skyward-pack tools/
+          cp target/aarch64-linux-android/release/skyward target/aarch64-linux-android/release/libicu.so target/release/skyward-pack tools/
           cp target/system-init/aarch64-linux-android/release/system-init tools/
       - uses: actions/upload-artifact@v7
         with:
@@ -160,7 +160,7 @@ jobs:
           # keeps them beside its configuration.
           extra=()
           if [ -d "devices/$DEVICE-extra" ]; then extra=(--extra "devices/$DEVICE-extra"); fi
-          tools/skyward-pack recovery --stock stock/recovery.img --binary tools/skyward --system-init tools/system-init \
+          tools/skyward-pack recovery --stock stock/recovery.img --binary tools/skyward --system-init tools/system-init --icu tools/libicu.so \
             --config "devices/$DEVICE.toml" --font resources/fonts/MiSansVF.ttf --mono resources/fonts/KirkMono-Regular.ttf \
             --mono-license resources/fonts/KirkMono-OFL.txt "${extra[@]}" --out "out/$name.img"
           if [ "$legacy" != "$name" ]; then cp "out/$name.img" "out/$legacy.img"; fi

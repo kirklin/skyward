@@ -244,6 +244,45 @@ impl Metadata {
         Ok(())
     }
 
+    /// The most bytes [`Metadata::resize`] can make partition `name` hold:
+    /// what it holds, with what lies unaligned right behind its last extent
+    /// and every free region of super's block devices, as far as its group
+    /// may grow.
+    pub fn room(&self, name: &str) -> Result<u64> {
+        let block = u64::from(self.geometry.logical_block_size);
+        ensure!(block != 0 && block.is_multiple_of(SECTOR_SIZE), "logical blocks of {block} bytes are not whole sectors");
+        let per_block = block / SECTOR_SIZE;
+        let index = self.partitions.iter().position(|p| p.name == name).with_context(|| format!("super holds no {name}"))?;
+        let held = self.partitions[index].bytes();
+        let used = self.used();
+        let mut more = 0;
+        if let Some(&Extent::Linear { sectors, device, sector }) = self.partitions[index].extents.last() {
+            let end = sector + sectors;
+            let aligned = align(&self.block_devices[device], end)?;
+            let gap = aligned - end;
+            let free = !used[device].iter().any(|&(start, stop)| start < end + gap && end < stop);
+            if gap != 0 && free && aligned <= self.block_devices[device].size / SECTOR_SIZE {
+                ensure!(gap.is_multiple_of(per_block), "the {gap} sectors behind sector {end} are not whole logical blocks");
+                more += gap;
+            }
+        }
+        for (_, start, stop) in self.free(&used)? {
+            ensure!(
+                start.is_multiple_of(per_block) && (stop - start).is_multiple_of(per_block),
+                "the free sectors {start} to {stop} are not whole logical blocks"
+            );
+            more += stop - start;
+        }
+        let grown = held + more * SECTOR_SIZE;
+        let group = &self.groups[self.partitions[index].group];
+        if group.maximum_size == 0 {
+            return Ok(grown);
+        }
+        let others: u64 = self.partitions.iter().filter(|p| p.group == self.partitions[index].group).map(Partition::bytes).sum::<u64>() - held;
+        let allowed = group.maximum_size.saturating_sub(others) / block * block;
+        Ok(grown.min(allowed).max(held))
+    }
+
     /// Extents of `needed` sectors in all for partition `index` to grow by,
     /// each of whole logical blocks of `per_block` sectors.
     fn take(&self, mut needed: u64, index: usize, per_block: u64) -> Result<Vec<Extent>> {

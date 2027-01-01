@@ -9,13 +9,37 @@ pub struct Hit {
     pub action: Action,
 }
 
+/// A round button at the right end of the bar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BarButton {
+    /// What it shows, and what touching it does.
+    pub glyph: widgets::Glyph,
+    pub action: Action,
+    /// There is nothing for it to do as the page stands: it shows faint in
+    /// its place, and answers nothing.
+    pub idle: bool,
+}
+
+impl BarButton {
+    pub fn new(glyph: widgets::Glyph, action: Action) -> BarButton {
+        BarButton { glyph, action, idle: false }
+    }
+
+    /// The button with nothing to do if `idle`.
+    pub fn idle(self, idle: bool) -> BarButton {
+        BarButton { idle, ..self }
+    }
+}
+
 /// A rendered page in page coordinates. The status-bar band at its top is
 /// left empty, and the `<`, the titles and the bar are laid over the page
 /// as it scrolls.
 pub struct Frame {
     pub canvas: Canvas,
     pub hits: Vec<Hit>,
-    pub title: &'static str,
+    /// What the page is called; one that counts what it shows writes its
+    /// own.
+    pub title: Cow<'static, str>,
     pub back: bool,
     /// The page opens with its title in large type, scrolling away with it.
     pub header: bool,
@@ -46,9 +70,26 @@ pub struct Frame {
     pub dock: Option<Dock>,
     /// A text field's blinking cursor, in page coordinates.
     pub caret: Option<widgets::Caret>,
-    /// The round button at the right end of the bar: what it shows, and
-    /// what touching it does.
-    pub button: Option<(widgets::Glyph, Action)>,
+    /// Where the text of each field stands, by what a finger on the field
+    /// does: on its text, the finger also puts the cursor.
+    pub fields: Vec<(Action, widgets::TextBox)>,
+    /// The round buttons at the right end of the bar, from that end on.
+    pub buttons: Vec<BarButton>,
+    /// A list of what can be done, open over everything else of the page
+    /// under the round button that opens it. While it is open only its
+    /// choices answer, and a touch anywhere else closes it.
+    pub menu: Option<Menu>,
+}
+
+/// A list open over the page from a round button of the bar: a card and
+/// its shadow, held where it opened as the page scrolls.
+pub struct Menu {
+    /// The card and its shadow, see-through round them.
+    pub canvas: Canvas,
+    /// Where the canvas's top-left corner goes on screen.
+    pub at: (i32, i32),
+    /// Its choices, in screen coordinates.
+    pub hits: Vec<Hit>,
 }
 
 /// A strip held at the bottom of the screen over the page, such as the
@@ -192,11 +233,11 @@ pub struct HeroArt {
 impl Frame {
     /// A page of cards on the grey page colour that opens with its title in
     /// large type and goes back with `<`.
-    pub fn new(t: &Theme, canvas: Canvas, hits: Vec<Hit>, title: &'static str, content_top: f32) -> Frame {
+    pub fn new(t: &Theme, canvas: Canvas, hits: Vec<Hit>, title: impl Into<Cow<'static, str>>, content_top: f32) -> Frame {
         Frame {
             canvas,
             hits,
-            title,
+            title: title.into(),
             back: true,
             header: true,
             content_top,
@@ -209,8 +250,16 @@ impl Frame {
             scrollback: None,
             dock: None,
             caret: None,
-            button: None,
+            fields: Vec::new(),
+            buttons: Vec::new(),
+            menu: None,
         }
+    }
+
+    /// The round buttons of the bar that answer a touch: each one's place
+    /// from the bar's right end, and what touching it does.
+    pub fn answering(&self) -> impl Iterator<Item = (usize, Action)> {
+        self.buttons.iter().enumerate().filter(|(_, button)| !button.idle).map(|(place, button)| (place, button.action))
     }
 
     /// Where the control at `r` on the page shows, on screen, with the page
@@ -249,7 +298,7 @@ impl Frame {
     /// them if they reach further.
     pub fn height(&self, t: &Theme) -> f32 {
         let h = self.canvas.h as f32;
-        let h = self.rows.as_ref().map_or(h, |r| h.max((r.bottom() + t.m.margin * 2.0).ceil()));
+        let h = self.rows.as_ref().map_or(h, |r| h.max((r.bottom() + t.m.bottom_margin).ceil()));
         h + self.dock.as_ref().map_or(0.0, |d| d.canvas.h as f32)
     }
 }

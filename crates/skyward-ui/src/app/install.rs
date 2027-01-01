@@ -223,6 +223,7 @@ impl App {
         let s = &mut self.state;
         (s.install, s.source, s.package_name) = (install, source, name);
         s.script_output.clear();
+        s.script_output_back = 0.0;
         s.reflash = None;
     }
 
@@ -284,6 +285,7 @@ impl App {
             Event::Running => {
                 *install = Install::Scripting { stage: None, running: true };
                 self.state.script_output.clear();
+                self.state.script_output_back = 0.0;
             }
             Event::Print(line) => {
                 let shown = &mut self.state.script_output;
@@ -666,17 +668,48 @@ mod tests {
         assert_eq!(app.state.install, Install::Scripting { stage: Some(Stage::Script { thousandths: 500 }), running: true });
         let fr = app.frame(&f, &i);
         assert!(fr.hits.is_empty(), "nothing on the page to tap while the script runs");
-        assert_eq!(fr.rows.as_ref().map(Rows::count), Some(3), "a row to each line it showed");
+        let view = fr.script_box.expect("the script's output fills its own scrollable box");
+        assert!(view.rect.h > 0.0, "the box takes the rest of the screen");
+        assert_eq!(view.max_back, 0.0, "the three lines fit without scrolling");
         app.key(Key::Back, 1000);
         assert_eq!(app.screen(), Screen::Installing, "a script running keeps the page");
         assert_eq!(app.deadline(1000), Some(1000 + TOAST_MS), "it says why");
         app.install(Event::Finished(Outcome::Ran { wipe_cache: false }), 1000);
         assert_eq!(app.state.install, Install::Finished { outcome: Outcome::Ran { wipe_cache: false }, damage: None });
         let fr = app.frame(&f, &i);
-        let rows = fr.rows.as_ref().expect("what it showed stays on the page");
-        assert_eq!(rows.count(), 3);
-        assert!(fr.hit(W as f32 / 2.0, rows.rect(1, W as f32).centre().1).is_none(), "its lines answer no touch");
+        let view = fr.script_box.as_ref().expect("what it showed stays in its box");
+        assert!(fr.hit(W as f32 / 2.0, view.rect.centre().1).is_none(), "its lines answer no touch");
         assert_eq!(tap_at(&mut app, &f, &i, Action::RebootTo(Target::System), 2000), vec![Effect::Reboot(Target::System)]);
+    }
+
+    #[test]
+    fn a_script_output_box_scrolls_its_lines_within_the_screen() {
+        let (f, i) = (fonts(), info());
+        let mut app = sideloading(&f, &i);
+        app.install(Event::Script, 0);
+        app.install(Event::Running, 0);
+        for k in 0..300 {
+            app.install(Event::Print(format!("- line {k}")), 0);
+        }
+        let fr = app.frame(&f, &i);
+        let view = fr.script_box.expect("the output fills a box");
+        assert!(view.max_back > 0.0, "more lines than the box holds scroll back");
+        assert!(fr.rows.is_none(), "the page itself no longer holds the lines");
+        let (x, y) = (view.rect.x + view.rect.w / 2.0, view.rect.y + view.rect.h / 2.0);
+        app.touch(Touch::Down(0, x, y), &f, 1000);
+        app.touch(Touch::Move(0, x, y + 100.0), &f, 1001);
+        assert!(app.state.script_output_back > 0.0, "a downward drag brings earlier lines back");
+        app.touch(Touch::Move(0, x, y + 100_000.0), &f, 1002);
+        assert_eq!(app.state.script_output_back, view.max_back, "no further than the oldest line");
+        app.touch(Touch::Up(0), &f, 1003);
+        assert_eq!(app.top().1, 0.0, "the page stays put while its output scrolls");
+        let fr = app.frame(&f, &i);
+        let view = fr.script_box.expect("the box stays on the page");
+        let (x, y) = (view.rect.x + view.rect.w / 2.0, view.rect.y + view.rect.h / 2.0);
+        app.touch(Touch::Down(0, x, y), &f, 1100);
+        app.touch(Touch::Move(0, x, y - 100_000.0), &f, 1101);
+        assert_eq!(app.state.script_output_back, 0.0, "an upward drag returns to the latest line");
+        app.touch(Touch::Up(0), &f, 1102);
     }
 
     #[test]
@@ -717,7 +750,10 @@ mod tests {
         }
         assert_eq!(app.state.script_output.len(), SCRIPT_LINES);
         assert_eq!(app.state.script_output[0], "line 2");
-        assert_eq!(app.frame(&f, &i).rows.as_ref().map(Rows::count), Some(SCRIPT_LINES));
+        let fr = app.frame(&f, &i);
+        let view = fr.script_box.expect("the kept lines are in their box");
+        assert!(view.max_back > 0.0, "the box scrolls back through them");
+        assert!(fr.rows.is_none(), "the page does not grow by the output");
     }
 
     #[test]

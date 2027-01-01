@@ -3019,6 +3019,40 @@ pub fn output_row(c: &mut Canvas, t: &Theme, f: &Fonts, lines: &[String], i: usi
     }
 }
 
+/// A card from `top` to `bottom` holding the lines of a program in a box
+/// that scrolls inside itself: `back` pixels back from the latest line, at
+/// most the returned furthest. Lines are scrolled with the box, clipped to
+/// it, and the box's height is what is left of the page.
+pub fn output_box(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, bottom: f32, lines: &[String], back: f32) -> f32 {
+    let m = &t.m;
+    let (base, above, _) = output_layout(t, f);
+    let pitch = m.dp(OUTPUT_PITCH_DP);
+    let edges = output_edges(c, t, f, 0.0, lines);
+    let content = edges.last().copied().unwrap_or(0.0);
+    let height = (bottom - top).max(0.0);
+    let max_back = (content - height).max(0.0);
+    let back = back.clamp(0.0, max_back);
+    let y0 = if content <= height { top } else { bottom - content + back };
+    let width = m.w as f32 - 2.0 * m.margin;
+    c.fill_round_rect(m.margin, top, width, height, m.card_radius, t.pal.card);
+    let card = Rect::new(m.margin, top, width, height);
+    let x = m.margin + m.inner;
+    c.clipped(card, |c| {
+        for (i, line) in lines.iter().enumerate() {
+            let row = y0 + edges[i];
+            if y0 + edges[i + 1] <= top || row >= bottom {
+                continue;
+            }
+            let (face, parts) = output_line(c, t, f, line);
+            let first = row + base + if i == 0 { above } else { 0.0 };
+            for (k, part) in parts.iter().enumerate() {
+                c.text(face, part, x, first + pitch * k as f32, m.sub_px, t.pal.info, None);
+            }
+        }
+    });
+    max_back
+}
+
 /// Light and dark previews side by side; the active one carries an accent
 /// ring and an accent caption. The rows are the light and the dark choice.
 pub fn theme_picker(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32) -> Block {

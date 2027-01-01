@@ -93,6 +93,8 @@ pub struct State {
     pub package_name: Option<String>,
     /// What the install script last run showed, its latest lines.
     pub script_output: Vec<String>,
+    /// How far back from the latest line the script output box shows, in pixels.
+    pub script_output_back: f32,
     /// A zip's install script runs only if the zip was signed with one of
     /// the phone's update keys.
     pub check_signature: bool,
@@ -323,6 +325,7 @@ impl Default for State {
             source: Source::Computer,
             package_name: None,
             script_output: Vec::new(),
+            script_output_back: 0.0,
             check_signature: false,
             recovery_partitions: false,
             keep_recovery: true,

@@ -650,6 +650,14 @@ fn unload_module(name: &str) {
     ));
 }
 
+/// Whether a service name is one of the older kind, whose services are
+/// described to the hardware service directory: `package@version::Interface/instance`,
+/// against the AIDL `package.Interface/instance` of the newer kind.
+#[cfg(target_os = "android")]
+fn is_hardware_service_name(name: &str) -> bool {
+    name.contains(['@', ':'])
+}
+
 /// Start the recovery's own logd where it needs libraries of the installed
 /// system, make the phone's firmware reachable to its drivers, mount the
 /// partitions its own programs and drivers use where it mounts them, load
@@ -740,7 +748,37 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
     // programs and of those that use the phone's keys together.
     let key_programs = found.as_deref().map(keys::programs).unwrap_or_default();
     let programs = || services.iter().map(|p| &p.service).chain(&key_programs);
-    let hardware: Vec<String> = programs().filter_map(|s| s.ready_hardware_service.clone()).collect();
+    // A service of the older kind is described to its own hardware
+    // directory, an AIDL service to the service directory. A configuration
+    // names a HIDL supplicant by its versioned name, which the AIDL
+    // directory's description refuses.
+    let mut hardware: Vec<String> = Vec::new();
+    let mut registering: Vec<String> = Vec::new();
+    for service in programs() {
+        if let Some(name) = &service.ready_hardware_service
+            && !hardware.iter().any(|kept| kept == name)
+        {
+            hardware.push(name.clone());
+        }
+        for name in service.ready_service.iter().chain(&service.registers) {
+            if is_hardware_service_name(name) {
+                if !hardware.iter().any(|kept| kept == name) {
+                    hardware.push(name.clone());
+                }
+            } else if !registering.iter().any(|kept| kept == name) {
+                registering.push(name.clone());
+            }
+        }
+    }
+    if let Some(wlan) = &cfg.wlan {
+        if is_hardware_service_name(&wlan.service) {
+            if !hardware.iter().any(|kept| kept == &wlan.service) {
+                hardware.push(wlan.service.clone());
+            }
+        } else if !registering.iter().any(|kept| kept == &wlan.service) {
+            registering.push(wlan.service.clone());
+        }
+    }
     if !hardware.is_empty() {
         let directory = services
             .iter()
@@ -754,11 +792,9 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
     // supplicant registers whenever the WLAN is turned on, and the
     // directory can no longer start again by then: the key service
     // registers with it below, and nothing would register that again.
-    let mut registering: Vec<String> = programs().flat_map(|s| s.ready_service.iter().chain(&s.registers).cloned()).collect();
     if found.as_deref().is_ok_and(keys::serves_elements) {
         registering.push(skyward_omapi::SERVICE.to_string());
     }
-    registering.extend(cfg.wlan.iter().map(|w| w.service.clone()));
     // A program may register more than the recovery waits for, as the
     // WLAN's supplicant registers its maker's own service beside
     // Android's, and ends where the directory turns one of them away. So

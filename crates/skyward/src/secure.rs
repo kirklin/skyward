@@ -252,6 +252,30 @@ pub fn publish_descriptions(wanted: &[String]) -> Result<()> {
     fs::write(&to, skyward_programs::description::offering(&untold)?).with_context(|| format!("write {}", to.display()))?;
     fs::set_permissions(&to, std::os::unix::fs::PermissionsExt::from_mode(0o644)).with_context(|| format!("let every user read {}", to.display()))?;
     let rewritten = say_framework(into)?;
+    // A stock recovery need not carry the installed system's AIDL service
+    // directory; the installed system's own serves once the descriptions it
+    // reads are in place. A directory the recovery does carry is started by
+    // its init. Its servicemanager cannot register itself without the
+    // service labels from the system that supplied its binary.
+    let has_init_directory = skyward_sys::prop(&format!("init.svc.{DIRECTORY_SERVICE}")).is_some();
+    if !has_init_directory {
+        fs::create_dir_all(RECOVERY_LABELS).with_context(|| format!("make {RECOVERY_LABELS}"))?;
+        fs::set_permissions(RECOVERY_LABELS, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .with_context(|| format!("open {RECOVERY_LABELS} to every user"))?;
+        let labels = Path::new(RECOVERY_LABELS).join("plat_service_contexts");
+        if Path::new(AIDL_SERVICE_LABELS).is_file() {
+            fs::copy(AIDL_SERVICE_LABELS, &labels).with_context(|| format!("copy {AIDL_SERVICE_LABELS}"))?;
+            fs::set_permissions(&labels, std::os::unix::fs::PermissionsExt::from_mode(0o644))
+                .with_context(|| format!("let every user read {}", labels.display()))?;
+        }
+    }
+    if directory_running().is_none() {
+        let service = if has_init_directory { DIRECTORY_SERVICE } else { RECOVERY_DIRECTORY_SERVICE };
+        skyward_sys::set_prop("ctl.start", service)
+            .with_context(|| format!("have the service directory {service} start"))?;
+        answering_again(None)?;
+        skyward_sys::kmsg("the service directory is running")?;
+    }
     // The directory reads the descriptions once and keeps to them, so one
     // that read them before these were written has to start again to see
     // these. One an earlier run of the recovery service had start again
@@ -267,18 +291,6 @@ pub fn publish_descriptions(wanted: &[String]) -> Result<()> {
         }
     }
     if unknown || rewritten > 0 {
-        // A stock recovery need not carry the installed system's AIDL
-        // directory. Its servicemanager cannot register itself without the
-        // service labels from the system that supplied its binary.
-        if skyward_sys::prop(&format!("init.svc.{DIRECTORY_SERVICE}")).is_none() {
-            fs::create_dir_all(RECOVERY_LABELS).with_context(|| format!("make {RECOVERY_LABELS}"))?;
-            fs::set_permissions(RECOVERY_LABELS, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
-            let labels = Path::new(RECOVERY_LABELS).join("plat_service_contexts");
-            if Path::new(AIDL_SERVICE_LABELS).is_file() {
-                fs::copy(AIDL_SERVICE_LABELS, &labels).with_context(|| format!("copy {AIDL_SERVICE_LABELS}"))?;
-                fs::set_permissions(&labels, std::os::unix::fs::PermissionsExt::from_mode(0o644))?;
-            }
-        }
         // It comes back knowing nothing of what had registered with it,
         // and nothing registers again by itself, so init starts each of
         // those services again, as the installed system's init does

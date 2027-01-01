@@ -833,11 +833,25 @@ fn place(file: &Firmware) -> Result<()> {
     let bytes = match &file.partition {
         None => held(Path::new(&file.path)).with_context(|| format!("read {}", file.path))?,
         Some(partition) => {
-            let at = Path::new(PARTITIONS).join(partition);
-            fs::create_dir_all(&at).with_context(|| format!("make {}", at.display()))?;
-            skyward_block::mount::mount_ro(&Path::new(skyward_block::BY_NAME).join(partition), &at)?;
-            let read = held(&at.join(&file.path)).with_context(|| format!("read {} on {partition}", file.path));
-            skyward_block::mount::umount(&at)?;
+            let device = Path::new(skyward_block::BY_NAME).join(partition);
+            // A partition the phone's own table already mounts, writable,
+            // cannot be mounted read-only besides: read the file where it
+            // is mounted instead.
+            let mounted = skyward_block::devnum(&device)
+                .ok()
+                .and_then(|device| skyward_block::mount::points_of(device).ok())
+                .and_then(|points| points.into_iter().find(|at| at.join(&file.path).exists()));
+            let read = match mounted {
+                Some(at) => held(&at.join(&file.path)).with_context(|| format!("read {} on {partition}", file.path)),
+                None => {
+                    let at = Path::new(PARTITIONS).join(partition);
+                    fs::create_dir_all(&at).with_context(|| format!("make {}", at.display()))?;
+                    skyward_block::mount::mount_ro(&device, &at)?;
+                    let read = held(&at.join(&file.path)).with_context(|| format!("read {} on {partition}", file.path));
+                    skyward_block::mount::umount(&at)?;
+                    read
+                }
+            };
             read?
         }
     };

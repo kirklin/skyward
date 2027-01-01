@@ -19,8 +19,10 @@ whose default branch, `marble`, adds the Redmi Note 12 Turbo (Snapdragon 7+ Gen 
 Mobile Platform), built on the Chinese OS3.0.5.0.VMRCNXM package (Android 15).
 Upstream's `main` is kept as `main` here. The fork's releases are on
 [Releases](https://github.com/lingdiansr/skyward-marble/releases), tagged
-after upstream's version with a pre-release suffix such as `v0.7.0-rc.1`; the
-image's own update check asks this fork's releases. The image is also built as
+`v0.<upstream minor>.<branch version>` (with an optional pre-release suffix such
+as `-rc.<n>`, as in `v0.7.0-rc.1`): the minor follows upstream and the last
+number is maintained by this branch; the image's own update check asks this
+fork's releases. The image is also built as
 [Building](#building) shows and flashed to the recovery partition. From
 `v0.7.0-rc.1`, the branch syncs upstream Skyward `0.7.0` and adapts the device
 support to Jiangnan's HyperOS 4.0.100.5 ported 18 Pro Max Beta package
@@ -101,9 +103,15 @@ PR #27 proposes, HIDL names included.
 
 ### Releases
 
-A release is tagged `v<upstream version>-rc.<n>`, and the workspace `Cargo.toml`
-version names the same string, so the binary and its update check agree. The
-workflow builds only this phone for a tag and marks the release a pre-release.
+A release version is `0.<upstream minor>.<branch version>`, optionally with a
+pre-release suffix such as `-rc.<n>`. Only the second component follows
+upstream: syncing upstream's `0.y.z` puts the branch on the `0.y` series, while
+the third component is this branch's own maintenance number, incremented for
+its fixes and releases rather than copied from upstream's patch version.
+The workspace `Cargo.toml` version names the same string as the tag
+(`v<version>`), so the binary and its update check agree. The workflow builds
+only this phone for a tag and marks a tag with a pre-release suffix a
+pre-release.
 
 ### Limits
 
@@ -257,8 +265,10 @@ Skyward needs an unlocked bootloader. Download the zip for this phone from the
 fork's [Releases](https://github.com/lingdiansr/skyward-marble/releases), or
 build the image as [Building](#building) shows. Each zip is named after its
 version and the phone's codename, such as `skyward-v0.7.0-rc.1-marble.zip`, and
-its version follows upstream's with a pre-release suffix, such as `v0.7.0-rc.1`;
-the release shows it under the phone's model too. Check it against
+its version is `0.<upstream minor>.<branch version>`, optionally with a
+pre-release suffix such as `-rc.1`: the minor follows upstream and the last
+number is maintained by this branch; the release shows it under the phone's
+model too. Check it against
 `SHA256SUMS`, unzip it, and flash the image inside to the recovery partition of
 the slot the phone runs from, with the phone in fastboot mode:
 

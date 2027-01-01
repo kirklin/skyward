@@ -18,9 +18,10 @@ Skyward 是使用 Rust 编写的 recovery，从零开始编写。
 `marble` 加入 Redmi Note 12 Turbo（第二代骁龙 7+ 移动平台）的支持，按照国行
 OS3.0.5.0.VMRCNXM 完整包（Android 15）构建。上游的 `main` 在这里仍为 `main`。
 本分支的发布在 [Releases](https://github.com/lingdiansr/skyward-marble/releases)，
-标签在上游版本后加 `-rc.N` 之类的预发布后缀，例如 `v0.7.0-rc.1`；镜像自身的更新
-检查指向本 fork 的 Releases。镜像也可以按[构建](#构建)中的步骤构建，再刷入
-recovery 分区。从 `v0.7.0-rc.1` 起，本分支同步上游 Skyward `0.7.0` 的更改，并
+标签形如 `v0.<上游次版本>.<本分支版本>`（可在版本号后加 `-rc.<n>` 之类的预发布
+后缀，例如 `v0.7.0-rc.1`）：第二级版本号跟随上游，第三级版本号由本分支维护；
+镜像自身的更新检查指向本 fork 的 Releases。镜像也可以按[构建](#构建)中的步骤
+构建，再刷入 recovery 分区。从 `v0.7.0-rc.1` 起，本分支同步上游 Skyward `0.7.0` 的更改，并
 基于江南的 HyperOS 4.0.100.5 移植 18 Pro Max Beta 版系统包
 （`OS4.0.100.5.XEOCNXM`，Android 17）适配这台手机；recovery 本身仍基于原厂
 OS3.0.5.0.VMRCNXM 构建。
@@ -87,9 +88,12 @@ supplicant 是 Android 12L 构建，运行在 recovery 自己的 12L 链接器�
 
 ### 发布
 
-发布标签是 `v<上游版本>-rc.<n>`，工作区 `Cargo.toml` 的版本写成同一个字符串，
-所以二进制内的版本与更新检查一致。打标签时构建流程只构建这台手机，并把该
-Release 标为预发布。
+发布版本形如 `0.<上游次版本>.<本分支版本>`，可在版本号后加 `-rc.<n>` 之类的
+预发布后缀。只有第二级版本号跟随上游：同步上游 `0.y.z` 后本分支进入 `0.y`
+系列；第三级版本号是本分支自己的维护版本，按本分支的修复和发布递增，不照抄上游
+的第三级版本号。工作区 `Cargo.toml` 的版本写成与标签 `v<版本>` 相同的字符串，
+所以二进制内的版本与更新检查一致。打标签时构建流程只构建这台手机，带预发布后缀
+的标签会把 Release 标为预发布。
 
 ### 限制
 
@@ -208,7 +212,7 @@ Release 标为预发布。
 
 ## 安装 Skyward
 
-Skyward 需要已解锁的 bootloader。从本 fork 的 [Releases](https://github.com/lingdiansr/skyward-marble/releases) 下载对应机型的 zip，或者按[构建](#构建)中的步骤构建镜像。每个 zip 以版本和机型代号命名，例如 `skyward-v0.7.0-rc.1-marble.zip`；版本在上游版本后加预发布后缀，例如 `v0.7.0-rc.1`，发布页上同时标出机型。使用 `SHA256SUMS` 核对并解压之后，在手机处于 fastboot 模式的时候，把其中的镜像刷入当前运行槽位的 recovery 分区：
+Skyward 需要已解锁的 bootloader。从本 fork 的 [Releases](https://github.com/lingdiansr/skyward-marble/releases) 下载对应机型的 zip，或者按[构建](#构建)中的步骤构建镜像。每个 zip 以版本和机型代号命名，例如 `skyward-v0.7.0-rc.1-marble.zip`；版本为 `0.<上游次版本>.<本分支版本>`，可加 `-rc.1` 之类的预发布后缀：第二级版本号跟随上游，第三级版本号由本分支维护，发布页上同时标出机型。使用 `SHA256SUMS` 核对并解压之后，在手机处于 fastboot 模式的时候，把其中的镜像刷入当前运行槽位的 recovery 分区：
 
 ```sh
 unzip skyward-v0.7.0-rc.1-marble.zip

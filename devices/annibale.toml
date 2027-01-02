@@ -8,7 +8,8 @@ os_version_prop = "ro.mi.os.version.incremental"
 
 [display]
 # persist.sys.miui_resolution in the odm partition's build.prop, which is
-# the p11 panels' own mode in the device tree.
+# the p11 panels' own mode in the device tree. The OS4.0.7.0 recovery's
+# prop.default carries the same 1156,2510,480.
 width = 1156
 height = 2510
 density = 480
@@ -16,7 +17,9 @@ density = 480
 [modules]
 sources = ["vendor_boot", "vendor_dlkm", "vendor", "system_dlkm"]
 # The touchscreen: Goodix's, over SPI behind Xiaomi's touch layer, the one
-# touch driver the phone's own modules.load lists.
+# touch driver the phone's own modules.load lists. On OS4.0.7.0 it sits in
+# vendor_dlkm, behind xiaomi_touch in modules.dep, and goodix@0 is in the
+# dtbo.
 load = ["goodix_core"]
 
 # The Goodix controller resets on resume. The driver still reads back 0
@@ -41,11 +44,12 @@ oneshot = true
 user = "root"
 groups = ["root", "system", "wakelock", "graphics"]
 
-# WLAN: the kiwi node in the device tree, driven by qca_cld3_kiwi_v2, the
-# one WLAN driver the phone's own modules.load lists. Its cfg80211 asks for
-# rfkill, one of the kernel's own modules in system_dlkm, as the 17 Ultra's
-# does. Its recovery covers the vendor partition's firmware folder with the
-# modem's, as the 13 Ultra's does, so the settings and the MAC address are
+# WLAN: the kiwi node in the device tree (qcom,cnss-kiwi in the OS4.0.7.0
+# dtbo), driven by qca_cld3_kiwi_v2, the one WLAN driver the phone's own
+# modules.load lists, in vendor_dlkm. Its cfg80211 asks for rfkill, one of
+# the kernel's own modules in system_dlkm, as the 17 Ultra's does. Its
+# recovery covers the vendor partition's firmware folder with the modem's,
+# as the 13 Ultra's does, so the settings and the MAC address are
 # given to the loader again: the settings from the vendor partition, the
 # address from persist when present. On a K90 running OS4.0.7.0 the
 # wlan directory exists without wlan_mac.bin. wpa_supplicant
@@ -69,17 +73,18 @@ probe = "http://connect.rom.miui.com/generate_204"
 server = "https://update.miui.com/updates/miotaV3.php"
 
 # The stock build the recovery is made on: the Chinese system's
-# OS3.0.307.0, whose full update package on the phone maker's own download
+# OS4.0.7.0, whose full update package on the phone maker's own download
 # server holds the recovery partition the recovery is built on top of.
 [stock]
-version = "OS3.0.307.0.WPKCNXM"
-package = "https://bkt-sgp-miui-ota-update-alisgp.oss-ap-southeast-1.aliyuncs.com/OS3.0.307.0.WPKCNXM/annibale-ota_full-OS3.0.307.0.WPKCNXM-user-16.0-94dcf5f934.zip"
-recovery = "a14d83b627ab4786881b0e88999f2800f33d251a9a174320954897c29ebc0ebe"
+version = "OS4.0.7.0.XPKCNXM"
+package = "https://bkt-sgp-miui-ota-update-alisgp.oss-ap-southeast-1.aliyuncs.com/OS4.0.7.0.XPKCNXM/annibale-ota_full-OS4.0.7.0.XPKCNXM-user-17.0-a54fa9e0f5.zip"
+recovery = "bdb15873fdac85995b85e124753761c23d9f9a0362ba430a60c6307ab073dcf8"
 
-# qcom-hv-haptics (qcom,hv-haptics in its dtbo), whose driver says the
-# motor's resonant frequency as the 17 Ultra's does; the click is made from
-# samples at that frequency, and the strengths are the 17 Ultra's. Neither
-# is yet tried on this phone's motor.
+# qcom-hv-haptics (qcom,hv-haptics@f000 in its OS4.0.7.0 dtbo, and
+# qcom-hv-haptics.ko in vendor_boot's modules.load.recovery), whose driver
+# says the motor's resonant frequency as the 17 Ultra's does; the click is
+# made from samples at that frequency, and the strengths are the 17
+# Ultra's. Neither is yet tried on this phone's motor.
 [haptics]
 resonance = "/sys/class/qcom-haptics/lra_frequency_hz"
 strength = { lightest = 0.25, strongest = 0.75 }
